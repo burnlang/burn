@@ -402,6 +402,49 @@ pub unsafe fun float32Text(bits: int): string {
 
 /** `v` in decimal, made without `to_str`, which uses this. */
 pub unsafe fun intText(v: int): string {
+    var s = intStr(v)
+    var out = __str(s)
+    release(s)
+    return out
+}
+
+/** `v` in decimal as a new string object, written in place. */
+pub unsafe fun intStr(v: int): int {
+    if (v == -9223372036854775807 - 1) {
+        return intStrSlow(v)
+    }
+    var x = v
+    var neg = x < 0
+    if (neg) {
+        x = -x
+    }
+    var n = 1
+    var y = x
+    while (y >= 10) {
+        y = y / 10
+        n += 1
+    }
+    if (neg) {
+        n += 1
+    }
+    var s = strAlloc(n)
+    var at = s + STR_BYTES + n
+    while (true) {
+        at -= 1
+        st8(at, 48 + x % 10)
+        x = x / 10
+        if (x == 0) {
+            break
+        }
+    }
+    if (neg) {
+        st8(s + STR_BYTES, 45)
+    }
+    setFlags(s, flagsOf(s) | F_ASCII)
+    return s
+}
+
+unsafe fun intStrSlow(v: int): int {
     var buf = zalloc(32)
     var i = 31
     var x = v
@@ -425,9 +468,7 @@ pub unsafe fun intText(v: int): string {
     }
     var s = strNew(buf + i, 31 - i)
     cFree(buf)
-    var out = __str(s)
-    release(s)
-    return out
+    return s
 }
 
 /** An unsigned 64-bit number in decimal. */

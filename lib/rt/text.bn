@@ -845,6 +845,9 @@ pub unsafe fun toStr(v: int, t: int): int {
     if (t == TID_STR) {
         return retain(v)
     }
+    if (t == TID_INT) {
+        return intStr(v)
+    }
     var text = valueText(v, t, false, 0)
     return retain(__addr(text))
 }

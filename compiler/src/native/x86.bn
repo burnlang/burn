@@ -1203,7 +1203,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             e("call rax")
             popArgs(n)
         } else if (k is HKind.Rt) {
-            if (!inlineNum(k.name, k.args) && !inlineMem(k.name, k.args) && !inlinePush(k.name, k.args)) {
+            if (!inlineNum(k.name, k.args) && !inlineMem(k.name, k.args) && !inlinePush(k.name, k.args) && !inlineStrLen(k.name, k.args)) {
                 rtCall(k.name, k.args)
             }
         } else if (k is HKind.Spawn) {
@@ -1365,6 +1365,22 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             e("movq xmm0, rax\n    cvtsd2ss xmm0, xmm0\n    movss dword ptr [r8 + rcx*4], xmm0")
         }
         indexCold(bad, "rdx", loc)
+    }
+
+    /** `len` of a string without calling the runtime when it is ASCII, where its length in bytes is its length in characters. */
+    fun inlineStrLen(f: string, args: [HExpr]): bool {
+        if (f != "StrLen" || len(args) != 1) {
+            return false
+        }
+        expr(args[0])
+        var slow = l()
+        var done = l()
+        e("test byte ptr [rax + 2], 2")
+        e("jz ${slow}")
+        e("mov rax, qword ptr [rax + 16]")
+        lbl(done)
+        addCold("${slow}:\n    call ${stub("StrLen")}\n    jmp ${done}\n")
+        return true
     }
 
     /** `push` without calling the runtime while the array has room: stores the element, retaining it when it is counted. */
