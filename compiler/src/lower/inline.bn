@@ -133,6 +133,82 @@ fun isConstant(e: HExpr): bool {
     return k is HKind.Int || k is HKind.Float || k is HKind.Bool || k is HKind.Str || k is HKind.Null || k is HKind.TypeId || k is HKind.LocId
 }
 
+/** How many times body `e` reads parameter `k`. */
+fun uses(e: HExpr, k: int): int {
+    var x = e.kind
+    if (x is HKind.Local) {
+        if (x.slot == k) {
+            return 1
+        }
+        return 0
+    }
+    var n = 0
+    for c in kids(e) {
+        n += uses(c, k)
+    }
+    return n
+}
+
+/** Whether `e` changes no variable, field or element, so moving where it runs changes nothing it reads. */
+fun noWrites(e: HExpr): bool {
+    var k = e.kind
+    if (k is HKind.SetLocal || k is HKind.SetGlobal || k is HKind.SetField || k is HKind.SetIndex || k is HKind.Seq || k is HKind.Spawn) {
+        return false
+    }
+    for c in kids(e) {
+        if (!noWrites(c)) {
+            return false
+        }
+    }
+    return true
+}
+
+/**
+ * Whether everything in body `e` off the path to its one read of parameter `k` is a constant or another parameter,
+ * so that the argument for `k` still runs before anything else the body does.
+ */
+fun spineTo(e: HExpr, k: int): bool {
+    var x = e.kind
+    if (x is HKind.Local) {
+        return true
+    }
+    if (x is HKind.And || x is HKind.Or) {
+        return false
+    }
+    for c in kids(e) {
+        var ck = c.kind
+        if (uses(c, k) > 0) {
+            if (!spineTo(c, k)) {
+                return false
+            }
+        } else if (!(isConstant(c) || ck is HKind.Local)) {
+            return false
+        }
+    }
+    return true
+}
+
+/**
+ * Whether the arguments can go straight into the body without temporaries: every argument but one is a constant or
+ * a variable, and the body reads the parameter of that one exactly once, before doing anything else.
+ */
+fun directArg(body: HExpr, args: [HExpr]): bool {
+    var at = -1
+    for i in 0..len(args) {
+        var a = args[i]
+        if (!(isConstant(a) || a.kind is HKind.Local)) {
+            if (at >= 0) {
+                return false
+            }
+            at = i
+        }
+    }
+    if (at < 0 || !noWrites(args[at]) || uses(body, at) != 1) {
+        return false
+    }
+    return spineTo(body, at)
+}
+
 def type Inliner {
     Types types
     [Body?] bodies
@@ -156,7 +232,7 @@ fun callSite(n: Inliner, e: HExpr, fid: int, args: [HExpr]): HExpr? {
     }
     [HExpr] reps = []
     [HStmt] pre = []
-    if (simple) {
+    if (simple || directArg(b.value, args)) {
         reps = args
     } else {
         for a in args {

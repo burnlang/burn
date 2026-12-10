@@ -120,6 +120,30 @@ pub fun isConst(e: HExpr): bool {
     return k is HKind.Int || k is HKind.TypeId || k is HKind.LocId || k is HKind.Float || k is HKind.Bool || k is HKind.Str || k is HKind.Null || k is HKind.FuncRef
 }
 
+/** The constant offset of memory address `a` when it is `base + n` with a small `n`, else 0; `memBase` gives the base. */
+pub fun memOffset(a: HExpr): int {
+    var k = a.kind
+    if (k is HKind.Binary && (k.op is HBinOp.IAdd || k.op is HBinOp.WAdd)) {
+        var r = k.right.kind
+        if (r is HKind.Int && r.value > -2147483648 && r.value < 2147483647) {
+            return r.value
+        }
+    }
+    return 0
+}
+
+/** The part of memory address `a` that `memOffset` leaves: the base before a constant offset, or `a` itself. */
+pub fun memBase(a: HExpr): HExpr {
+    var k = a.kind
+    if (k is HKind.Binary && (k.op is HBinOp.IAdd || k.op is HBinOp.WAdd)) {
+        var r = k.right.kind
+        if (r is HKind.Int && r.value > -2147483648 && r.value < 2147483647) {
+            return k.left
+        }
+    }
+    return a
+}
+
 pub fun isSimple(e: HExpr): bool {
     var k = e.kind
     return isConst(e) || k is HKind.Local || k is HKind.Global

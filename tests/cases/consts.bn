@@ -1,0 +1,23 @@
+const LIMIT = 10
+const NEG = -7
+const HALF = 0.5
+const NEG_F = -2.25
+const ON = true
+const TITLE = "sum"
+const SMALL: int8 = 5
+const MIN = -9223372036854775807 - 1
+
+fun scaled(x: int): float {
+    return (x as float) * HALF + NEG_F
+}
+
+fun main() {
+    var t = 0
+    for i in 0..LIMIT {
+        t += i * NEG
+    }
+    print(TITLE, t, scaled(LIMIT), ON, !ON)
+    print(SMALL, SMALL + SMALL, MIN, MIN + 1)
+    var words = [TITLE, TITLE]
+    print(words, LIMIT * LIMIT, 8 * LIMIT + 1)
+}
