@@ -23,12 +23,12 @@ priv const KEY_ANY = 2
 /** A new, empty map of type `t`. */
 pub unsafe fun mapNew(t: int): int {
     var p = allocObj(K_MAP, t, HDR + 8)
-    var d = zalloc(56)
+    var d = dataAlloc(56)
     var cap = 8
-    st64(d + D_KEYS, zalloc(8 * cap))
-    st64(d + D_VALS, zalloc(8 * cap))
+    st64(d + D_KEYS, dataAlloc(8 * cap))
+    st64(d + D_VALS, dataAlloc(8 * cap))
     st64(d + D_CAP, cap)
-    st64(d + D_TABLE, zalloc(16 * 16))
+    st64(d + D_TABLE, dataAlloc(16 * 16))
     st64(d + D_SLOTS, 16)
     st64(p + HDR, d)
     st64(d + D_MODE, keyModeOf(t))
@@ -116,13 +116,26 @@ unsafe fun keyBits(mode: int, k: int): int {
     return k
 }
 
+/** A hash of the `n` bytes at `p`, eight bytes at a time. */
 unsafe fun hashBytes(p: int, n: int): int {
-    var h = -3750763034362895579
-    for i in 0..n {
-        h = h ^ ld8(p + i)
-        h = wrappingMul(h, 1099511628211)
+    var h = -3750763034362895579 ^ n
+    var i = 0
+    while (i + 8 <= n) {
+        h = wrappingMul(h ^ ld64(p + i), -7046029254386353131)
+        h = h ^ (h >>> 31)
+        i += 8
     }
-    return h
+    if (i < n) {
+        var t = 0
+        var sh = 0
+        while (i < n) {
+            t = t | (ld8(p + i) << sh)
+            sh += 8
+            i += 1
+        }
+        h = wrappingMul(h ^ t, -7046029254386353131)
+    }
+    return hashBits(h)
 }
 
 unsafe fun hashBits(v: int): int {
@@ -225,8 +238,8 @@ unsafe fun tableInsert(d: int, h: int, pos: int) {
 
 unsafe fun rebuild(m: int, slots: int) {
     var d = dataOf(m)
-    cFree(ld64(d + D_TABLE))
-    st64(d + D_TABLE, zalloc(16 * slots))
+    dataFree(ld64(d + D_TABLE), 16 * ld64(d + D_SLOTS))
+    st64(d + D_TABLE, dataAlloc(16 * slots))
     st64(d + D_SLOTS, slots)
     var mode = keyMode(m)
     var keys = ld64(d + D_KEYS)
@@ -241,9 +254,9 @@ pub unsafe fun mapAppend(m: int, k: int, v: int) {
     var n = ld64(d + D_LEN)
     var cap = ld64(d + D_CAP)
     if (n == cap) {
+        st64(d + D_KEYS, dataGrow(ld64(d + D_KEYS), 8 * cap, 16 * cap))
+        st64(d + D_VALS, dataGrow(ld64(d + D_VALS), 8 * cap, 16 * cap))
         cap *= 2
-        st64(d + D_KEYS, grow(ld64(d + D_KEYS), 8 * cap))
-        st64(d + D_VALS, grow(ld64(d + D_VALS), 8 * cap))
         st64(d + D_CAP, cap)
     }
     st64(ld64(d + D_KEYS) + 8 * n, k)
@@ -308,9 +321,10 @@ pub unsafe fun mapFree(p: int) {
     if (d == 0) {
         return
     }
-    cFree(ld64(d + D_KEYS))
-    cFree(ld64(d + D_VALS))
-    cFree(ld64(d + D_TABLE))
-    cFree(d)
+    var cap = ld64(d + D_CAP)
+    dataFree(ld64(d + D_KEYS), 8 * cap)
+    dataFree(ld64(d + D_VALS), 8 * cap)
+    dataFree(ld64(d + D_TABLE), 16 * ld64(d + D_SLOTS))
+    dataFree(d, 56)
     st64(p + HDR, 0)
 }
