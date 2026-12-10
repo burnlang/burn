@@ -1085,6 +1085,13 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
             divConst(bk.value, op is HBinOp.IMod)
             return
         }
+        if (op is HBinOp.FCmp && a.ty == T_FLOAT && b.ty == T_FLOAT && fpure(a, 0) && fpure(b, 1)) {
+            fx(a, 0)
+            fx(b, 1)
+            e("fcmp d0, d1")
+            e("cset x0, ${fcond(op.cmp)}")
+            return
+        }
         operands(a, b)
         if (op is HBinOp.IAdd) {
             checked("add x0, x0, x1", "adds x0, x0, x1", op.loc)
@@ -1141,12 +1148,130 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
         }
     }
 
+    /**
+     * Whether float expression `x` can be computed in registers d`d` and up without calls: numbers, float locals,
+     * float fields of locals, arithmetic and `sqrt`. Only d0 to d5 are used, which no calling convention keeps.
+     */
+    fun fpure(x: HExpr, d: int): bool {
+        if (d > 5 || x.ty != T_FLOAT) {
+            return false
+        }
+        var k = x.kind
+        if (k is HKind.Float || k is HKind.Local) {
+            return true
+        }
+        if (k is HKind.GetField) {
+            return k.obj.kind is HKind.Local
+        }
+        if (k is HKind.Binary) {
+            var op = k.op
+            return (op is HBinOp.FAdd || op is HBinOp.FSub || op is HBinOp.FMul || op is HBinOp.FDiv) && fpure(k.left, d) && fpure(k.right, d + 1)
+        }
+        if (k is HKind.Unary) {
+            return k.op is HUnOp.FNeg && fpure(k.value, d)
+        }
+        if (k is HKind.Rt && k.name == "FMath" && len(k.args) == 2) {
+            var a0 = k.args[0].kind
+            return a0 is HKind.Int && a0.value == 0 && fpure(k.args[1], d)
+        }
+        return false
+    }
+
+    /** The register that holds the object of local `slot`, loading it into x9 when the local is in memory. */
+    fun objBase(slot: int): string {
+        var r = regOf(slot)
+        if (r != "") {
+            return r
+        }
+        loadLocal("x9", slot)
+        return "x9"
+    }
+
+    /** Computes float expression `x` (for which `fpure` holds) into d`d`. */
+    fun fx(x: HExpr, d: int): void {
+        var r = "d${d}"
+        var k = x.kind
+        if (k is HKind.Float) {
+            imm("x9", floatToBits(k.value))
+            e("fmov ${r}, x9")
+            return
+        }
+        if (k is HKind.Local) {
+            var g = regOf(k.slot)
+            if (g != "") {
+                e("fmov ${r}, ${g}")
+            } else {
+                mem("ldr", r, "x29", slotOff(k.slot))
+            }
+            return
+        }
+        if (k is HKind.GetField) {
+            var o = k.obj.kind
+            if (o is HKind.Local) {
+                mem("ldr", r, objBase(o.slot), 16 + 8 * k.index)
+            }
+            return
+        }
+        if (k is HKind.Unary) {
+            fx(k.value, d)
+            e("fneg ${r}, ${r}")
+            return
+        }
+        if (k is HKind.Rt) {
+            fx(k.args[1], d)
+            e("fsqrt ${r}, ${r}")
+            return
+        }
+        if (k is HKind.Binary) {
+            var op = k.op
+            var ins = "fdiv"
+            if (op is HBinOp.FAdd) {
+                ins = "fadd"
+            } else if (op is HBinOp.FSub) {
+                ins = "fsub"
+            } else if (op is HBinOp.FMul) {
+                ins = "fmul"
+            }
+            fx(k.left, d)
+            fx(k.right, d + 1)
+            e("${ins} ${r}, ${r}, d${d + 1}")
+        }
+    }
+
+    /** Computes a float operation entirely in floating-point registers when it can, leaving the result in x0. */
+    fun floatExpr(x: HExpr): bool {
+        var k = x.kind
+        if (!(k is HKind.Binary || k is HKind.Rt || k is HKind.Unary) || !fpure(x, 0)) {
+            return false
+        }
+        fx(x, 0)
+        e("fmov x0, d0")
+        return true
+    }
+
     fun expr(x: HExpr): void {
         if (simpleLoad(x, "x0")) {
             return
         }
+        if (x.ty == T_FLOAT && floatExpr(x)) {
+            return
+        }
         var k = x.kind
         if (k is HKind.SetLocal) {
+            if (x.ty == T_FLOAT && fpure(k.value, 0)) {
+                var v = k.value.kind
+                if (v is HKind.Binary || v is HKind.Rt || v is HKind.Unary) {
+                    fx(k.value, 0)
+                    var g = regOf(k.slot)
+                    if (g != "") {
+                        e("fmov ${g}, d0")
+                    } else {
+                        mem("str", "d0", "x29", slotOff(k.slot))
+                    }
+                    e("fmov x0, d0")
+                    return
+                }
+            }
             expr(k.value)
             storeLocal("x0", k.slot)
         } else if (k is HKind.SetGlobal) {
@@ -1231,7 +1356,12 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
             mem("ldr", "x0", "x0", 16 + 8 * k.index)
         } else if (k is HKind.SetField) {
             var at = 16 + 8 * k.index
-            if (isSimple(k.value)) {
+            var ok2 = k.obj.kind
+            if (ok2 is HKind.Local && fpure(k.value, 0)) {
+                fx(k.value, 0)
+                mem("str", "d0", objBase(ok2.slot), at)
+                e("fmov x0, d0")
+            } else if (isSimple(k.value)) {
                 expr(k.obj)
                 simpleLoad(k.value, "x1")
                 mem("str", "x1", "x0", at)
