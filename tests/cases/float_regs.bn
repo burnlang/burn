@@ -1,0 +1,46 @@
+import "std/math"
+
+def struct P(x: float, y: float, m: float) {}
+
+fun dist(a: P, b: P): float {
+    var dx = a.x - b.x
+    var dy = a.y - b.y
+    return sqrt(dx * dx + dy * dy)
+}
+
+fun deep(a: float, b: float): float {
+    return a + (b * (a - (b / (a + (b * (a - (b + (a * (b - 1.5)))))))))
+}
+
+fun twice(v: float): float {
+    return v * 2.0
+}
+
+fun main() {
+    var a = new P(1.0, 2.0, 3.0)
+    var b = new P(4.0, 6.0, 0.5)
+    print(dist(a, b))
+    a.x += b.x * b.m
+    a.y -= -b.y / 4.0
+    print(a.x, a.y)
+    var s = 0.0
+    for i in 0..10 {
+        var f = i as float
+        s = s + f * 0.5 - twice(f) / 4.0 + sqrt(f)
+    }
+    print(s)
+    print(deep(2.0, 3.0))
+    var z = 0.0
+    var nz = -z
+    print(nz, 1.0 / nz)
+    var nan = sqrt(-1.0)
+    print(nan == nan, nan != nan, nan < 1.0, nan >= 1.0)
+    print(a.x > b.x, a.y <= b.y, dist(a, b) == dist(b, a))
+    if (a.x * 2.0 > b.y + 1.0) {
+        print("bigger")
+    } else {
+        print("smaller")
+    }
+    var big = 1e308
+    print(big * 10.0, - (big * 10.0))
+}

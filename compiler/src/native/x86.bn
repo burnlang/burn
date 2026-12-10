@@ -75,6 +75,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     int lastCut = 0
     int saveAt = 0
     int params = 0
+    int pendingPop = 0
 
     fun sym(name: string): string {
         return t.prefix + name
@@ -129,10 +130,30 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
 
     /** Adds `text` to the assembly. */
     fun put(text: string) {
+        flushPop()
         out += text
     }
 
-    fun e(s: string) {
+    fun flushPop() {
+        if (pendingPop > 0) {
+            out += "    add rsp, ${pendingPop}\n"
+            pendingPop = 0
+        }
+    }
+
+    fun e(line: string) {
+        var s = line
+        if (pendingPop > 0) {
+            if (s == "push rax") {
+                if (pendingPop > 8) {
+                    out += "    add rsp, ${pendingPop - 8}\n"
+                }
+                pendingPop = 0
+                s = "mov qword ptr [rsp], rax"
+            } else {
+                flushPop()
+            }
+        }
         lines += 1
         out += "    "
         out += s
@@ -140,6 +161,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     }
 
     fun lbl(name: string) {
+        flushPop()
         out += name
         out += ":\n"
     }
@@ -400,6 +422,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         stmts(f.body)
         e("xor eax, eax")
         leaveFunc()
+        flushPop()
         out += cold
         cold = ""
     }
@@ -875,7 +898,8 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
 
     fun popArgs(n: int) {
         if (n > 0) {
-            e("add rsp, ${8 * n}")
+            flushPop()
+            pendingPop = 8 * n
         }
     }
 
@@ -1046,6 +1070,12 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             divConst(bk.value, op is HBinOp.IMod)
             return
         }
+        if (op is HBinOp.FCmp && a.ty == T_FLOAT && b.ty == T_FLOAT && fpure(a, 0) && fpure(b, 1)) {
+            fx(a, 0)
+            fx(b, 1)
+            fcmpRegs(op.cmp)
+            return
+        }
         operands(a, b)
         if (op is HBinOp.IAdd) {
             e("add rax, rcx")
@@ -1104,9 +1134,138 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         }
     }
 
+    /**
+     * Whether float expression `x` can be computed in SSE registers xmm`d` and up without calls: numbers, float locals,
+     * float fields of locals, arithmetic and `sqrt`. Only xmm0 to xmm5 are used, which no calling convention keeps.
+     */
+    fun fpure(x: HExpr, d: int): bool {
+        if (d > 5 || x.ty != T_FLOAT) {
+            return false
+        }
+        var k = x.kind
+        if (k is HKind.Float || k is HKind.Local) {
+            return true
+        }
+        if (k is HKind.GetField) {
+            return k.obj.kind is HKind.Local
+        }
+        if (k is HKind.Binary) {
+            var op = k.op
+            return (op is HBinOp.FAdd || op is HBinOp.FSub || op is HBinOp.FMul || op is HBinOp.FDiv) && fpure(k.left, d) && fpure(k.right, d + 1)
+        }
+        if (k is HKind.Unary) {
+            return k.op is HUnOp.FNeg && fpure(k.value, d)
+        }
+        if (k is HKind.Rt && k.name == "FMath" && len(k.args) == 2) {
+            var a0 = k.args[0].kind
+            return a0 is HKind.Int && a0.value == 0 && fpure(k.args[1], d)
+        }
+        return false
+    }
+
+    /** The memory or register operand that holds float `x` when it is a local or a field of one, or "" otherwise; may load the object into rax. */
+    fun foperand(x: HExpr): string {
+        var k = x.kind
+        if (k is HKind.Local) {
+            var at = loc(k.slot)
+            if (startsWith(at, "qword")) {
+                return at
+            }
+            return ""
+        }
+        if (k is HKind.GetField) {
+            var o = k.obj.kind
+            if (o is HKind.Local) {
+                var base = loc(o.slot)
+                if (startsWith(base, "qword")) {
+                    e("mov rax, ${base}")
+                    base = "rax"
+                }
+                return "qword ptr [${base} + ${16 + 8 * k.index}]"
+            }
+        }
+        return ""
+    }
+
+    /** Computes float expression `x` (for which `fpure` holds) into xmm`d`. */
+    fun fx(x: HExpr, d: int): void {
+        var r = "xmm${d}"
+        var k = x.kind
+        if (k is HKind.Float) {
+            var b = floatToBits(k.value)
+            if (b == 0) {
+                e("xorps ${r}, ${r}")
+            } else {
+                e("movabs rax, ${b}")
+                e("movq ${r}, rax")
+            }
+            return
+        }
+        if (k is HKind.Local) {
+            var at = loc(k.slot)
+            if (startsWith(at, "qword")) {
+                e("movsd ${r}, ${at}")
+            } else {
+                e("movq ${r}, ${at}")
+            }
+            return
+        }
+        if (k is HKind.GetField) {
+            e("movsd ${r}, ${foperand(x)}")
+            return
+        }
+        if (k is HKind.Unary) {
+            fx(k.value, d)
+            e("movq rax, ${r}")
+            e("btc rax, 63")
+            e("movq ${r}, rax")
+            return
+        }
+        if (k is HKind.Rt) {
+            fx(k.args[1], d)
+            e("sqrtsd ${r}, ${r}")
+            return
+        }
+        if (k is HKind.Binary) {
+            var op = k.op
+            var ins = "divsd"
+            if (op is HBinOp.FAdd) {
+                ins = "addsd"
+            } else if (op is HBinOp.FSub) {
+                ins = "subsd"
+            } else if (op is HBinOp.FMul) {
+                ins = "mulsd"
+            }
+            fx(k.left, d)
+            var m = foperand(k.right)
+            if (m != "") {
+                e("${ins} ${r}, ${m}")
+                return
+            }
+            fx(k.right, d + 1)
+            e("${ins} ${r}, xmm${d + 1}")
+        }
+    }
+
+    /** Computes a float operation entirely in SSE registers when it can, leaving the result in rax. */
+    fun floatExpr(x: HExpr): bool {
+        var k = x.kind
+        if (!(k is HKind.Binary || k is HKind.Rt || k is HKind.Unary) || !fpure(x, 0)) {
+            return false
+        }
+        fx(x, 0)
+        e("movq rax, xmm0")
+        return true
+    }
+
     fun fcmp(k: Cmp) {
         e("movq xmm0, rax")
         e("movq xmm1, rcx")
+        fcmpRegs(k)
+    }
+
+    /** Compares xmm0 with xmm1, leaving 1 or 0 in rax. */
+    fun fcmpRegs(k: Cmp) {
         if (k == Cmp.Eq) {
             e("ucomisd xmm0, xmm1")
             e("sete al")
@@ -1137,8 +1296,25 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         if (simpleLoad(x, "rax")) {
             return
         }
+        if (x.ty == T_FLOAT && floatExpr(x)) {
+            return
+        }
         var k = x.kind
         if (k is HKind.SetLocal) {
+            if (x.ty == T_FLOAT && fpure(k.value, 0)) {
+                var v = k.value.kind
+                if (v is HKind.Binary || v is HKind.Rt || v is HKind.Unary) {
+                    fx(k.value, 0)
+                    var dst = loc(k.slot)
+                    if (startsWith(dst, "qword")) {
+                        e("movsd ${dst}, xmm0")
+                    } else {
+                        e("movq ${dst}, xmm0")
+                    }
+                    e("movq rax, xmm0")
+                    return
+                }
+            }
             expr(k.value)
             e("mov ${loc(k.slot)}, rax")
         } else if (k is HKind.SetGlobal) {
@@ -1231,7 +1407,17 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             e("mov rax, qword ptr [rax + ${16 + 8 * k.index}]")
         } else if (k is HKind.SetField) {
             var at = 16 + 8 * k.index
-            if (isSimple(k.value)) {
+            var ok2 = k.obj.kind
+            if (ok2 is HKind.Local && fpure(k.value, 0)) {
+                fx(k.value, 0)
+                var base = loc(ok2.slot)
+                if (startsWith(base, "qword")) {
+                    e("mov rcx, ${base}")
+                    base = "rcx"
+                }
+                e("movsd qword ptr [${base} + ${at}], xmm0")
+                e("movq rax, xmm0")
+            } else if (isSimple(k.value)) {
                 expr(k.obj)
                 simpleLoad(k.value, "rcx")
                 e("mov qword ptr [rax + ${at}], rcx")
