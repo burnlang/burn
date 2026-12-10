@@ -1,0 +1,13 @@
+import "std/result"
+
+fun parse(s: string): Result<int, string> {
+    return Result.Ok(1)
+}
+
+fun other(s: string): Result<int, bool> {
+    return Result.Ok(parse(s)?)
+}
+
+fun main() {
+    print(other("2"))
+}

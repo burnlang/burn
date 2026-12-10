@@ -2409,6 +2409,9 @@ def struct Parser(toks: [Token]) {
                 advance()
                 advance()
                 cur = expr(ExprKind.NotNull(cur), join(cur.span, prevSpan()))
+            } else if (t.kind == Kind.Question && !t.nl) {
+                advance()
+                cur = expr(ExprKind.Try(cur), join(cur.span, prevSpan()))
             } else {
                 return cur
             }

@@ -172,6 +172,8 @@ fun collectExpr(e: Expr, out: {string: bool}): void {
         collectExpr(k.value, out)
     } else if (k is ExprKind.NotNull) {
         collectExpr(k.value, out)
+    } else if (k is ExprKind.Try) {
+        collectExpr(k.value, out)
     } else if (k is ExprKind.Is) {
         collectExpr(k.value, out)
     } else if (k is ExprKind.As) {

@@ -114,6 +114,8 @@ fun walk(e: Expr, depth: int, n: Names): void {
         walk(k.value, depth, n)
     } else if (k is ExprKind.NotNull) {
         walk(k.value, depth, n)
+    } else if (k is ExprKind.Try) {
+        walk(k.value, depth, n)
     } else if (k is ExprKind.Is) {
         walk(k.value, depth, n)
     } else if (k is ExprKind.As) {

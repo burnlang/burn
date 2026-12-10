@@ -136,6 +136,8 @@ priv def struct Gen(c: Checker, p: HProgram) {
     int label = 0
     [Labels] loops = []
     int indent = 0
+    int inSeq = 0
+    bool needsRet = false
 
     fun line(s: string) {
         out += repeat("  ", indent)
@@ -187,7 +189,13 @@ priv def struct Gen(c: Checker, p: HProgram) {
                 }
                 line("let ${join(ls, ", ")};")
             }
+            var bodyAt = len(out)
+            needsRet = false
             stmts(f.body)
+            if (needsRet) {
+                var body = substring(out, bodyAt, len(out))
+                out = substring(out, 0, bodyAt) + "  try {\n" + body + "  } catch (e) { if (e instanceof $Ret) return e.v; throw e; }\n"
+            }
             indent = 0
             out += "}\n"
         }
@@ -239,10 +247,15 @@ priv def struct Gen(c: Checker, p: HProgram) {
             line("}")
         } else if (s is HStmt.Return) {
             var v = s.value
+            var value = "0"
             if (v != null) {
-                line("return ${expr(v)};")
+                value = expr(v)
+            }
+            if (inSeq > 0) {
+                needsRet = true
+                line("throw new $Ret(${value});")
             } else {
-                line("return 0;")
+                line("return ${value};")
             }
         } else if (s is HStmt.Break) {
             line("break ${loops[len(loops) - 1].brk};")
@@ -387,7 +400,9 @@ priv def struct Gen(c: Checker, p: HProgram) {
         var savedIndent = indent
         out = ""
         indent = 0
+        inSeq += 1
         stmts(ss)
+        inSeq -= 1
         var body = out
         out = saved
         indent = savedIndent

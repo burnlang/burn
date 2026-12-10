@@ -1,0 +1,108 @@
+/**
+ * The result of something that can fail in an expected way: the value, or an
+ * error that says what went wrong.
+ *
+ * Write `?` after a `Result` to take its value, or to return its error from
+ * the function right away; the function must return a `Result` too.
+ *
+ * @since 26.1
+ * @example
+ *     fun parsePort(text: string): Result<int, string> {
+ *         if !isInt(text) {
+ *             return Result.Err("`${text}` is not a number")
+ *         }
+ *         return Result.Ok(toInt(text))
+ *     }
+ *
+ *     fun address(host: string, port: string): Result<string, string> {
+ *         return Result.Ok("${host}:${parsePort(port)?}")
+ *     }
+ */
+pub def enum Result<T, E> {
+    Ok(value: T),
+    Err(error: E)
+}
+
+/**
+ * Tells whether a result holds a value.
+ *
+ * @param r the result
+ * @return `true` for `Result.Ok`
+ * @since 26.1
+ */
+pub fun isOk<T, E>(r: Result<T, E>): bool {
+    return r is Result.Ok
+}
+
+/**
+ * Tells whether a result holds an error.
+ *
+ * @param r the result
+ * @return `true` for `Result.Err`
+ * @since 26.1
+ */
+pub fun isErr<T, E>(r: Result<T, E>): bool {
+    return r is Result.Err
+}
+
+/**
+ * Takes the value of a result, or a fallback when it holds an error.
+ *
+ * @param r the result
+ * @param fallback what to give for an error
+ * @return the value, or `fallback`
+ * @since 26.1
+ * @example
+ *     unwrapOr(parsePort("http"), 80)  // 80
+ */
+pub fun unwrapOr<T, E>(r: Result<T, E>, fallback: T): T {
+    return match r {
+        Result.Ok(v) => v
+        Result.Err(e) => fallback
+    }
+}
+
+/**
+ * The value of a result, or `null` when it holds an error.
+ *
+ * @param r the result
+ * @return the value, or `null`
+ * @since 26.1
+ */
+pub fun okValue<T, E>(r: Result<T, E>): T? {
+    if r is Result.Ok {
+        return r.value
+    }
+    return null
+}
+
+/**
+ * The error of a result, or `null` when it holds a value.
+ *
+ * @param r the result
+ * @return the error, or `null`
+ * @since 26.1
+ */
+pub fun errValue<T, E>(r: Result<T, E>): E? {
+    if r is Result.Err {
+        return r.error
+    }
+    return null
+}
+
+/**
+ * Turns a value that may be `null` into a result.
+ *
+ * @param value the value
+ * @param error the error to give when `value` is `null`
+ * @return `Result.Ok(value)`, or `Result.Err(error)` for `null`
+ * @since 26.1
+ * @example
+ *     okOr(users["ada"], "no such user")
+ */
+pub fun okOr<T, E>(value: T?, error: E): Result<T, E> {
+    if value == null {
+        return Result.Err(error)
+    }
+    return Result.Ok(value)
+}

@@ -1,0 +1,7 @@
+fun plain(x: int): int? {
+    return x?
+}
+
+fun main() {
+    print(plain(3))
+}

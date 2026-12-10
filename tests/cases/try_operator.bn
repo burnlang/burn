@@ -1,0 +1,75 @@
+import "std/result"
+
+def struct Config(port: int, host: string) {}
+
+fun parseInt2(s: string): Result<int, string> {
+    if (!isInt(s)) {
+        return Result.Err("`${s}` is not a number")
+    }
+    return Result.Ok(toInt(s))
+}
+
+fun parsePort(s: string): Result<int, string> {
+    var n = parseInt2(s)?
+    if (n < 1 || n > 65535) {
+        return Result.Err("${n} is not a port")
+    }
+    return Result.Ok(n)
+}
+
+fun parseConfig(port: string, host: string): Result<Config, string> {
+    return Result.Ok(new Config(parsePort(port)?, host))
+}
+
+fun sum(a: string, b: string): Result<int, string> {
+    return Result.Ok(parseInt2(a)? + parseInt2(b)?)
+}
+
+fun firstChar(s: string?): string? {
+    var t = s?
+    if (len(t) == 0) {
+        return null
+    }
+    return substring(t, 0, 1)
+}
+
+fun lookup(m: {string: string}, a: string): string? {
+    var b = m[a]?
+    var c = m[b]?
+    return c
+}
+
+fun count(xs: [string]): Result<int, string> {
+    var total = 0
+    for x in xs {
+        total += parseInt2(x)?
+    }
+    return Result.Ok(total)
+}
+
+fun parsePortText(text: string): Result<int, string> {
+    if (!isInt(text)) {
+        return Result.Err("`${text}` is not a number")
+    }
+    return Result.Ok(toInt(text))
+}
+
+fun address(host: string, port: string): Result<string, string> {
+    return Result.Ok("${host}:${parsePortText(port)?}")
+}
+
+fun main() {
+    print(parseConfig("8080", "localhost"), parseConfig("http", "x"), parseConfig("99999", "y"))
+    print(sum("1", "2"), sum("1", "b"), sum("a", "b"))
+    print(firstChar("hello"), firstChar(null), firstChar(""))
+    var m = {"a": "b", "b": "c"}
+    print(lookup(m, "a"), lookup(m, "b"), lookup(m, "z"))
+    print(count(["1", "2", "3"]), count(["1", "x", "3"]))
+
+    print(address("localhost", "80"), address("x", "http"))
+    var r = parsePortText("8080")
+    print(isOk(r), isErr(r), unwrapOr(parsePortText("y"), 80), okValue(r), errValue(parsePortText("z")))
+    {string: int} users = {"ada": 1}
+    Result<int, string> found = okOr(users["ada"], "no such user")
+    print(found, okOr(users["bob"], "no such user"))
+}

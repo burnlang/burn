@@ -538,6 +538,11 @@ def struct Writer() {
                 expr("", x)
                 close()
             }
+            ExprKind.Try(x) => {
+                open(label, "Try ${s}")
+                expr("", x)
+                close()
+            }
             ExprKind.New(t, targs, args) => {
                 open(label, "New ${id(t)} ${s}")
                 for a in targs {

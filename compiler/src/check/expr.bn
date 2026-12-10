@@ -515,6 +515,9 @@ fun exprInner(c: Checker, e: Expr, expected: int?): HExpr {
     if (k is ExprKind.NotNull) {
         return notNullExpr(c, k.value, span)
     }
+    if (k is ExprKind.Try) {
+        return tryExpr(c, k.value, span)
+    }
     if (k is ExprKind.New) {
         return newExpr(c, k.ty, k.targs, k.args, span, expected)
     }
@@ -2016,6 +2019,104 @@ pub fun rawVar(c: Checker, e: Expr): HExpr? {
         }
     }
     return null
+}
+
+/** The `Ok` and `Err` variant types of `t` when it is an instance of a generic enum like `Result`: two variants of those names with one field each. */
+fun resultParts(c: Checker, t: int): [int]? {
+    var en = c.types.variantsOf(t)
+    if (en == null || c.instanceOf[t] == null || len(en.variants) != 2) {
+        return null
+    }
+    var ok = -1
+    var err = -1
+    for v in en.variants {
+        var rec = c.types.records[v.record]
+        if (len(rec.fields) != 1) {
+            return null
+        }
+        if (v.name == "Ok") {
+            ok = rec.ty
+        } else if (v.name == "Err") {
+            err = rec.ty
+        }
+    }
+    if (ok < 0 || err < 0) {
+        return null
+    }
+    return [ok, err]
+}
+
+fun onlyField(c: Checker, t: int): int {
+    var rec = c.types.recordOf(t)
+    if (rec == null || len(rec.fields) == 0) {
+        return T_ERROR
+    }
+    return rec.fields[0].ty
+}
+
+/**
+ * `value?`: the value inside an `Ok`, or else a return of the `Err` from the function; for an optional value, the
+ * value when it is not null, or else a return of `null`.
+ */
+fun tryExpr(c: Checker, x: Expr, span: SrcSpan): HExpr {
+    var h = exprOf(c, x, null)
+    if (h.ty == T_ERROR) {
+        return errExpr()
+    }
+    if (len(c.fx) == 0 || c.ctx().isInit) {
+        c.error(span, "`?` can only be used inside a function")
+        return errExpr()
+    }
+    var ret = c.ctx().ret
+    if (ret == null) {
+        var d = c.errorDiag(span, "`?` needs the function to declare its return type")
+        d.diag.helps.push("declare it, such as `: Result<int, string>`, so that `?` knows what to return")
+        c.emit(d)
+        return errExpr()
+    }
+    var rt0 = ret
+    var from = h.ty
+    var slot = c.newLocal(from)
+    var tmp = local(slot, from)
+    [HStmt] stmts = [HStmt.Eval(setLocal(slot, h, from))]
+    var parts = resultParts(c, from)
+    if (parts != null) {
+        var rparts = resultParts(c, rt0)
+        var io1 = c.instanceOf[from]
+        var io2 = c.instanceOf[rt0]
+        if (rparts == null || io1 == null || io2 == null || io1.gid != io2.gid) {
+            var d = c.errorDiag(span, "`?` on ${c.show(from)} returns its error, but the function returns ${c.show(rt0)}")
+            d.diag.helps.push("make the function return a ${c.show(from)}, or handle the error with `match`")
+            c.emit(d)
+            return errExpr()
+        }
+        var errTy = onlyField(c, parts[1])
+        var retErrTy = onlyField(c, rparts[1])
+        var errVal = hexpr(HKind.GetField(retype(tmp, parts[1]), 0), errTy)
+        var conv = tryCoerce(c, errVal, retErrTy)
+        if (conv == null) {
+            c.error(span, "`?` cannot return the error: it is ${c.show(errTy)}, but the function's errors are ${c.show(retErrTy)}")
+            return errExpr()
+        }
+        var test = rt("IsType", [tmp, tid(from), tid(parts[1])], T_BOOL)
+        stmts.push(HStmt.If(test, [HStmt.Return(hexpr(HKind.NewStruct(rparts[1], [conv]), rt0))], []))
+        var okTy = onlyField(c, parts[0])
+        return hexpr(HKind.Seq(stmts, hexpr(HKind.GetField(retype(tmp, parts[0]), 0), okTy)), okTy)
+    }
+    var fk = c.types.kindOf(from)
+    if (fk is Ty.Optional) {
+        if (!c.types.isNullable(rt0)) {
+            var d = c.errorDiag(span, "`?` on ${c.show(from)} returns `null`, but the function returns ${c.show(rt0)}")
+            d.diag.helps.push("make the function return an optional type, or use `??` to give a fallback")
+            c.emit(d)
+            return errExpr()
+        }
+        var isNull = equality(c, true, tmp, hexpr(HKind.Null, T_NULL), span)
+        stmts.push(HStmt.If(isNull, [HStmt.Return(hexpr(HKind.Null, rt0))], []))
+        return hexpr(HKind.Seq(stmts, payloadConv(c, tmp, from, fk.inner)), fk.inner)
+    }
+    c.error(span, "`?` works on a Result or an optional value, not on ${c.show(from)}")
+    return errExpr()
 }
 
 /** The type `te` names, where `G.Variant` of a generic enum `G` means that variant of the instance `operand` has. */
