@@ -1,0 +1,9 @@
+def enum Result<T, E> {
+    Ok(value: T),
+    Err(error: E)
+}
+
+fun main() {
+    var r = Result.Ok(1)
+    print(r)
+}

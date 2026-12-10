@@ -292,7 +292,7 @@ pub fun defName(d: Def): Ident {
         Def.Alias(name, ty) => name
         Def.Interface(name, methods, tparams) => name
         Def.Struct(s) => s.name
-        Def.Enum(name, variants) => name
+        Def.Enum(name, variants, tparams) => name
         Def.Annotation(name, fields) => name
     }
 }
@@ -305,6 +305,9 @@ pub fun defTparams(d: Def): [Ident] {
         return d.s.tparams
     }
     if (d is Def.Interface) {
+        return d.tparams
+    }
+    if (d is Def.Enum) {
         return d.tparams
     }
     return []
@@ -1583,6 +1586,34 @@ pub def struct Checker(loaded: Loaded) {
             fillDefFor(g.module, g.d, it)
             tenv = slice(tenv, 0, len(tenv) - 1)
             return it
+        }
+        var gd = g.d
+        if (gd is Def.Enum) {
+            var ename = "${dname.name}<${joinWith(shown, ", ")}>"
+            var ei = types.newIface(IfaceDef { name: ename, methods: [], module: g.module, span: spanIn(g.module, dname.span), ty: 0, variants: [] })
+            var et = types.ifaces[ei].ty
+            g.instances.push(GenericInstance { targs: targs, target: et })
+            instanceOf[et] = InstanceOf { gid: gid, targs: targs }
+            [EnumVariant] vs = []
+            for v in gd.variants {
+                var vrec = newRecordDef("${ename}.${v.name.name}", g.module, spanIn(g.module, v.name.span))
+                vrec.implements = [ei]
+                var vri = types.newRecord(vrec)
+                vs.push(EnumVariant { name: v.name.name, span: spanIn(g.module, v.name.span), record: vri })
+            }
+            ifaceSlotBase[ei] = 0
+            types.ifaces[ei].variants = vs
+            var enames = defTparams(gd)
+            {string: int} eenv = {}
+            for i in 0..len(enames) {
+                if (i < len(targs)) {
+                    eenv[enames[i].name] = targs[i]
+                }
+            }
+            tenv.push(eenv)
+            fillDefFor(g.module, gd, et)
+            tenv = slice(tenv, 0, len(tenv) - 1)
+            return et
         }
         var rec = newRecordDef("${dname.name}<${joinWith(shown, ", ")}>", g.module, spanIn(g.module, dname.span))
         rec.isClass = g.d is Def.Struct

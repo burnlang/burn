@@ -889,7 +889,7 @@ def struct Parser(toks: [Token]) {
             return null
         }
         [Ident] tparams = []
-        if (kw == "struct" || kw == "class" || kw == "type" || kw == "record" || kw == "interface" || kw == "trait") {
+        if (kw == "struct" || kw == "class" || kw == "type" || kw == "record" || kw == "interface" || kw == "trait" || kw == "enum") {
             var tp = typeParams()
             if (tp == null) {
                 return null
@@ -1000,7 +1000,7 @@ def struct Parser(toks: [Token]) {
             if (expect(Kind.RBrace, "`}`") == null) {
                 return null
             }
-            return Def.Enum(name, variants)
+            return Def.Enum(name, variants, tparams)
         }
         err(kwSpan, "unknown definition kind `${kw}` (expected `type`, `interface`, `struct`, `enum`, `annotation` or `fun`)")
         return null

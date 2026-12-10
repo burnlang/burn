@@ -177,6 +177,130 @@ pub fun typeIdent(c: Checker, e: Expr): int? {
     return c.lookupTypeName(m, k.name, c.sp(e.span))
 }
 
+/** The generic enum that expression `e` names, such as `Result` in `Result.Ok(1)`, when it is not a variable. */
+pub fun genericEnumIdent(c: Checker, e: Expr): int? {
+    var k = e.kind
+    if (!(k is ExprKind.Ident)) {
+        return null
+    }
+    if (c.peekLocal(k.name) != null || selfField(c, k.name) != null) {
+        return null
+    }
+    var m = c.curModule()
+    if (c.lookupValueEntry(m, k.name) != null || c.typesNamed(m, k.name)) {
+        return null
+    }
+    var gid = c.lookupGenericType(m, k.name)
+    if (gid == null) {
+        return null
+    }
+    if (c.genericTypes[gid].d is Def.Enum) {
+        return gid
+    }
+    return null
+}
+
+/**
+ * A variant of generic enum `gid`, such as `Result.Ok(1)`: of the instance the context expects, or else of the one
+ * its arguments give, which must settle every type parameter.
+ */
+fun genericVariant(c: Checker, gid: int, name: Ident, args: [Expr], called: bool, span: SrcSpan, expected: int?): HExpr {
+    var d = c.genericTypes[gid].d
+    if (!(d is Def.Enum)) {
+        return errExpr()
+    }
+    if (expected != null) {
+        var et = c.types.unwrapOptional(expected)
+        var io = c.instanceOf[et]
+        if (io != null && io.gid == gid) {
+            return variantValue(c, et, name, args, called, span)
+        }
+    }
+    Variant? found = null
+    for v in d.variants {
+        if (found == null && v.name.name == name.name) {
+            found = v
+        }
+    }
+    if (found == null) {
+        c.error(c.sp(name.span), "enum ${d.name.name} has no variant `${name.name}`")
+        evalAll(c, args)
+        return errExpr()
+    }
+    var names = d.tparams
+    [int] got = []
+    for t in names {
+        got.push(-1)
+    }
+    [HExpr?] pre = []
+    var fs = found.fields ?? []
+    for i in 0..len(args) {
+        HExpr? h = null
+        if (i < len(fs)) {
+            var tk = fs[i].ty.kind
+            if (tk is TypeKind.Named && len(tk.args) == 0) {
+                for j in 0..len(names) {
+                    if (names[j].name == tk.name) {
+                        var x = exprOf(c, args[i], null)
+                        h = x
+                        if (got[j] < 0 && x.ty != T_NULL && x.ty != T_ERROR) {
+                            got[j] = x.ty
+                        }
+                        break
+                    }
+                }
+            }
+        }
+        pre.push(h)
+    }
+    for j in 0..len(names) {
+        if (got[j] < 0) {
+            var d2 = c.errorDiag(span, "cannot tell what `${names[j].name}` is in `${d.name.name}.${name.name}` here")
+            d2.diag.helps.push("give the value a declared type, such as `${d.name.name}<...> x = ${d.name.name}.${name.name}${shownArgs(called)}`, or return it from a function that declares one")
+            c.emit(d2)
+            for i in 0..len(args) {
+                if (pre[i] == null) {
+                    exprOf(c, args[i], null)
+                }
+            }
+            return errExpr()
+        }
+    }
+    var inst = c.instantiateType(gid, got, span)
+    var en = c.types.variantsOf(inst)
+    if (en == null) {
+        return errExpr()
+    }
+    var vi = 0
+    for i in 0..len(en.variants) {
+        if (en.variants[i].name == name.name) {
+            vi = i
+        }
+    }
+    var rec = c.types.records[en.variants[vi].record]
+    if (len(args) != len(rec.fields)) {
+        return variantValue(c, inst, name, args, called, span)
+    }
+    [HExpr] vals = []
+    for i in 0..len(args) {
+        var ft = rec.fields[i].ty
+        var given = pre[i]
+        if (given != null) {
+            vals.push(coerce(c, given, ft, c.sp(args[i].span)))
+        } else {
+            vals.push(coerce(c, exprOf(c, args[i], ft), ft, c.sp(args[i].span)))
+        }
+    }
+    return hexpr(HKind.NewStruct(rec.ty, vals), inst)
+}
+
+fun shownArgs(called: bool): string {
+    if (called) {
+        return "(...)"
+    }
+    return ""
+}
+
 pub fun callExpr(c: Checker, callee: Expr, args: [Expr], span: SrcSpan, expected: int?): HExpr {
     var ck = callee.kind
     var cspan = c.sp(callee.span)
@@ -386,6 +510,10 @@ fun evalAll(c: Checker, args: [Expr]) {
 
 pub fun methodCall(c: Checker, obj: Expr, name: Ident, args: [Expr], span: SrcSpan, expected: int?): HExpr {
     var nspan = c.sp(name.span)
+    var ge = genericEnumIdent(c, obj)
+    if (ge != null) {
+        return genericVariant(c, ge, name, args, true, span, expected)
+    }
     var tt = typeIdent(c, obj)
     if (tt != null) {
         if (c.types.variantsOf(tt) != null) {
@@ -627,8 +755,12 @@ fun lengthName(n: string): bool {
     return n == "length" || n == "size" || n == "len"
 }
 
-pub fun fieldExpr(c: Checker, obj: Expr, name: Ident, span: SrcSpan): HExpr {
+pub fun fieldExpr(c: Checker, obj: Expr, name: Ident, span: SrcSpan, expected: int?): HExpr {
     var nspan = c.sp(name.span)
+    var ge = genericEnumIdent(c, obj)
+    if (ge != null) {
+        return genericVariant(c, ge, name, [], false, span, expected)
+    }
     var tt = typeIdent(c, obj)
     if (tt != null) {
         if (c.types.variantsOf(tt) != null) {

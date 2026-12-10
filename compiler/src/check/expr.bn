@@ -472,7 +472,7 @@ fun exprInner(c: Checker, e: Expr, expected: int?): HExpr {
         return callExpr(c, k.callee, k.args, span, expected)
     }
     if (k is ExprKind.Field) {
-        return fieldExpr(c, k.obj, k.name, span)
+        return fieldExpr(c, k.obj, k.name, span, expected)
     }
     if (k is ExprKind.Index) {
         return indexExpr(c, k.obj, k.index, span)
@@ -488,7 +488,7 @@ fun exprInner(c: Checker, e: Expr, expected: int?): HExpr {
     }
     if (k is ExprKind.Is) {
         var h = exprRaw(c, k.value)
-        var t = c.resolveType(k.ty)
+        var t = typeAgainst(c, k.ty, h.ty)
         return isCheck(c, h, t, span)
     }
     if (k is ExprKind.As) {
@@ -2016,6 +2016,30 @@ pub fun rawVar(c: Checker, e: Expr): HExpr? {
         }
     }
     return null
+}
+
+/** The type `te` names, where `G.Variant` of a generic enum `G` means that variant of the instance `operand` has. */
+pub fun typeAgainst(c: Checker, te: TypeExpr, operand: int): int {
+    var k = te.kind
+    if (k is TypeKind.Named && len(k.args) == 0) {
+        var parts = split(k.name, ".")
+        if (len(parts) == 2) {
+            var base = c.types.unwrapOptional(operand)
+            var io = c.instanceOf[base]
+            var gid = c.lookupGenericType(c.curModule(), parts[0])
+            if (io != null && gid != null && io.gid == gid) {
+                var en = c.types.variantsOf(base)
+                if (en != null) {
+                    for v in en.variants {
+                        if (v.name == parts[1]) {
+                            return c.types.records[v.record].ty
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return c.resolveType(te)
 }
 
 pub fun exprRaw(c: Checker, e: Expr): HExpr {
