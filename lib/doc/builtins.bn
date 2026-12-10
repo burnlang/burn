@@ -1506,6 +1506,80 @@ fun typeOf(value: any): string
 fun annotationsOf(value: any): [any]
 
 /**
+ * Returns the names of the public fields of a struct or type value.
+ *
+ * The fields come in declaration order: constructor parameters, then the
+ * fields of the body, with inherited fields first. Private fields are left
+ * out. For `any` and interface values the type at runtime is used, and other
+ * values, such as numbers, arrays or `null`, give an empty list.
+ *
+ * @param value the value to inspect
+ * @return the field names
+ * @see getField
+ * @see setField
+ * @group Types
+ * @since 26.1
+ * @example
+ *     // def struct User(name: string, age: int) {}
+ *     fieldNames(new User("Ada", 36))  // ["name", "age"]
+ */
+fun fieldNames(value: any): [string]
+
+/**
+ * Returns the value of a public field, found by name.
+ *
+ * @param value the struct or type value
+ * @param name the name of the field
+ * @return the field's value, or `null` when the value has no public field of that name
+ * @see fieldNames
+ * @see setField
+ * @group Types
+ * @since 26.1
+ * @example
+ *     var u = new User("Ada", 36)
+ *     getField(u, "age")   // 36
+ *     getField(u, "nope")  // null
+ */
+fun getField(value: any, name: string): any
+
+/**
+ * Sets a public field, found by name, when the new value has the field's type.
+ *
+ * An `int` is accepted for a `float` field, and `null` for an optional field.
+ *
+ * @param value the struct or type value
+ * @param name the name of the field
+ * @param newValue the value to store
+ * @return `true` when the field was set, `false` when there is no such public field or the value has another type
+ * @see getField
+ * @group Types
+ * @since 26.1
+ * @example
+ *     var u = new User("Ada", 36)
+ *     setField(u, "age", 37)     // true, u.age is 37
+ *     setField(u, "age", "old")  // false
+ */
+fun setField(value: any, name: string, newValue: any): bool
+
+/**
+ * Returns the annotations declared on a field.
+ *
+ * Works like `annotationsOf` for a single field, including constructor
+ * parameters and fields inherited from a parent struct.
+ *
+ * @param value the struct or type value
+ * @param name the name of the field
+ * @return the annotation values, empty when there are none
+ * @see annotationsOf
+ * @group Types
+ * @since 26.1
+ * @example
+ *     // def struct User(@Json("user_name") name: string) {}
+ *     fieldAnnotations(new User("Ada"), "name")  // [Json { name: "user_name" }]
+ */
+fun fieldAnnotations(value: any, name: string): [any]
+
+/**
  * Returns the command-line arguments of the program.
  *
  * The program name and the file name are not included.

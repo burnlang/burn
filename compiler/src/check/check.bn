@@ -563,6 +563,7 @@ pub def struct Checker(loaded: Loaded) {
     {int: int} ifaceSlotBase = {}
     {int: bool} annotationTypes = {}
     {int: [HirAnnotation]} typeAnns = {}
+    {int: {string: [HirAnnotation]}} fieldAnns = {}
     {int: string} deprecatedTypes = {}
     {int: StructDecl} structDecls = {}
     [AbstractSig] abstractSigs = []
@@ -2505,17 +2506,28 @@ pub def struct Checker(loaded: Loaded) {
         } else if (d is Def.Struct) {
             fields = d.s.fields
         }
+        {string: [HirAnnotation]} byField = {}
         for f in fields {
             if (len(f.annotations) > 0) {
-                resolveAnnotations(mi, f.annotations, Site.Field)
+                var fa = resolveAnnotations(mi, f.annotations, Site.Field)
+                if (len(fa) > 0) {
+                    byField[f.name.name] = fa
+                }
             }
         }
         if (d is Def.Struct) {
-            for a in d.s.paramAnns {
+            for i in 0..len(d.s.paramAnns) {
+                var a = d.s.paramAnns[i]
                 if (len(a) > 0) {
-                    resolveAnnotations(mi, a, Site.Field)
+                    var pa = resolveAnnotations(mi, a, Site.Field)
+                    if (len(pa) > 0 && i < len(d.s.params)) {
+                        byField[d.s.params[i].name.name] = pa
+                    }
                 }
             }
+        }
+        if (len(byField) > 0) {
+            fieldAnns[t] = byField
         }
     }
 

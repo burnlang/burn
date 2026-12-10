@@ -1,0 +1,79 @@
+def annotation Json {
+    string name
+}
+
+def annotation Hidden
+
+def struct User(@Json("user_name") name: string, age: int) {
+    @Hidden
+    string? email = null
+    priv int secret = 7
+    [string] tags = []
+}
+
+def struct Admin(name: string, age: int, level: int) : User(name, age) {
+    bool root = false
+}
+
+def type Point {
+    float x
+    float y
+}
+
+def struct Box<T>(value: T) {
+    int count = 1
+}
+
+def enum Color { Red, Green }
+
+def interface Named {
+    fun label(): string
+}
+
+def struct Pet(name: string) :: Named {
+    fun label(): string {
+        return "pet " + name
+    }
+}
+
+fun dump(v: any) {
+    [string] parts = []
+    for f in fieldNames(v) {
+        parts.push("${f}=${getField(v, f)}")
+    }
+    print(typeOf(v), parts)
+}
+
+fun main() {
+    var u = new User("ada", 36)
+    print(fieldNames(u))
+    print(getField(u, "name"), getField(u, "age"), getField(u, "secret"), getField(u, "nope"))
+    print(setField(u, "age", 37), setField(u, "age", "old"), setField(u, "email", "a@b.c"), u.age, u.email)
+    print(setField(u, "email", null), u.email, setField(u, "tags", ["x"]), u.tags)
+    print(fieldAnnotations(u, "name"), fieldAnnotations(u, "email"), fieldAnnotations(u, "age"))
+    for a in fieldAnnotations(u, "name") {
+        if (a is Json) {
+            print("json name:", a.name)
+        }
+    }
+    var ad = new Admin("root", 50, 9)
+    dump(ad)
+    dump(u)
+    User asUser = ad
+    print(fieldNames(asUser), fieldAnnotations(asUser, "name"))
+    var p = Point { x: 1.5, y: -2.0 }
+    dump(p)
+    print(setField(p, "x", 3), setField(p, "x", 3.25), p.x)
+    Named n = new Pet("rex")
+    print(fieldNames(n), getField(n, "name"))
+    dump(42)
+    dump("text")
+    User? none = null
+    print(fieldNames(none), getField(none, "name"))
+    print(u.fieldNames(), u.getField("age"))
+    var b = new Box<int>(5)
+    print(fieldNames(b), getField(b, "value"), setField(b, "value", 9), b.value)
+    any boxed = new Box<string>("hi")
+    print(fieldNames(boxed), getField(boxed, "value"))
+    print(fieldNames(Color.Red), getField([1, 2], "x"), fieldAnnotations(b, "value"))
+}
