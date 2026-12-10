@@ -314,10 +314,9 @@ pub unsafe fun allocObj(kind: int, tid: int, size: int): int {
         safePoint()
     }
     var p = 0
-    if (rcMt == 0 && sz <= FREE_MAX && freeLists != 0) {
-        p = takeFree(sz)
-    }
-    if (p == 0) {
+    if (sz <= FREE_MAX) {
+        p = slabAlloc(sz)
+    } else {
         p = zalloc(sz)
     }
     var track = 0
@@ -363,8 +362,13 @@ pub unsafe fun resizeObj(p: int, size: int): int {
         fatalError("out of memory: a single value is larger than 4 GB", -1)
     }
     var old = sizeOf(p)
-    if (checking()) {
-        var q = zalloc(sz)
+    if (checking() || old <= FREE_MAX || sz <= FREE_MAX) {
+        var q = 0
+        if (sz <= FREE_MAX) {
+            q = slabAlloc(sz)
+        } else {
+            q = zalloc(sz)
+        }
         var keep = old
         if (sz < keep) {
             keep = sz
@@ -663,7 +667,7 @@ unsafe fun dropChildren(o: int, ws: int) {
     }
     var t = tidOf(o)
     if (k == K_ARRAY) {
-        if (kindOf(t) == D_ARRAY && ld8(o + 3) == 0 && managed(descA(t))) {
+        if (ld8(o + 3) == 0 && managedFields(t) != 0) {
             var n = ld64(o + ARR_LEN)
             var data = ld64(o + ARR_DATA)
             for i in 0..n {
@@ -778,59 +782,80 @@ pub unsafe fun freeObj(p: int) {
         cMemset(p + HDR, 238, size - HDR)
         return
     }
-    if (!giveFree(p, size)) {
+    if (size <= FREE_MAX) {
+        slabFree(p, size)
+    } else {
         cFree(p)
     }
 }
 
 var freeLists = 0
-var freeBytes = 0
+var slabNext = 0
+var slabEnd = 0
 
-/** The size of the largest objects kept for reuse, and how many bytes of them are kept at most. */
+/**
+ * Objects of up to FREE_MAX bytes are carved out of SLAB_SIZE blocks, and freed ones are kept in a list per size for
+ * the next object of that size, instead of going through malloc and free each time.
+ */
 const FREE_MAX = 128
-const FREE_KEEP = 16777216
+const SLAB_SIZE = 262144
 
-/** A freed object of `sz` bytes to reuse, cleared, or 0: small objects are kept while only one thread runs. */
-unsafe fun takeFree(sz: int): int {
-    if (sz > FREE_MAX || freeLists == 0 || multi()) {
-        return 0
-    }
-    var at = freeLists + ((sz >> 4) << 3)
-    var p = ld64(at)
-    if (p == 0) {
-        return 0
-    }
-    st64(at, ld64(p))
-    freeBytes -= sz
-    if (sz > 32) {
-        cMemset(p, 0, sz)
-        return p
-    }
-    st64(p, 0)
-    st64(p + 8, 0)
-    if (sz == 32) {
-        st64(p + 16, 0)
-        st64(p + 24, 0)
-    }
-    return p
+unsafe fun slabLock(): int {
+    return counterBlock() + 32
 }
 
-/** Keeps freed object `p` of `sz` bytes for `takeFree`, or gives false when it should go back to C. */
-unsafe fun giveFree(p: int, sz: int): bool {
-    if (sz > FREE_MAX || sz < 16 || rcMt != 0 || checkMode != 0) {
-        return false
-    }
-    if (freeBytes + sz > FREE_KEEP) {
-        return false
+/** Cleared memory for an object of `sz` bytes, a multiple of 16 no larger than FREE_MAX. */
+unsafe fun slabAlloc(sz: int): int {
+    var mt = rcMt != 0
+    if (mt) {
+        lock(slabLock())
     }
     if (freeLists == 0) {
         freeLists = zalloc(8 * (FREE_MAX / 16 + 1))
     }
     var at = freeLists + ((sz >> 4) << 3)
+    var p = ld64(at)
+    if (p != 0) {
+        st64(at, ld64(p))
+        if (mt) {
+            unlock(slabLock())
+        }
+        if (sz > 32) {
+            cMemset(p, 0, sz)
+            return p
+        }
+        st64(p, 0)
+        st64(p + 8, 0)
+        if (sz == 32) {
+            st64(p + 16, 0)
+            st64(p + 24, 0)
+        }
+        return p
+    }
+    if (slabNext + sz > slabEnd) {
+        slabNext = zalloc(SLAB_SIZE)
+        slabEnd = slabNext + SLAB_SIZE
+    }
+    p = slabNext
+    slabNext += sz
+    if (mt) {
+        unlock(slabLock())
+    }
+    return p
+}
+
+/** Keeps the memory of freed object `p` of `sz` bytes, which came from `slabAlloc`, for the next object of that size. */
+unsafe fun slabFree(p: int, sz: int) {
+    var mt = rcMt != 0
+    if (mt) {
+        lock(slabLock())
+    }
+    var at = freeLists + ((sz >> 4) << 3)
     st64(p, ld64(at))
     st64(at, p)
-    freeBytes += sz
-    return true
+    if (mt) {
+        unlock(slabLock())
+    }
 }
 
 /** Runs the cycle collector now, for `gc()`. */
@@ -858,7 +883,7 @@ unsafe fun kidsOf(p: int): int {
     }
     var t = tidOf(p)
     if (k == K_ARRAY) {
-        if (kindOf(t) != D_ARRAY || ld8(p + 3) != 0 || !managed(descA(t))) {
+        if (ld8(p + 3) != 0 || managedFields(t) == 0) {
             return 0
         }
         var n = ld64(p + ARR_LEN)
@@ -876,11 +901,33 @@ unsafe fun kidsOf(p: int): int {
         return kidBuf
     }
     if (k == K_STRUCT) {
-        if (kindOf(t) != D_RECORD) {
+        var mask = managedFields(t)
+        if (mask == 0) {
             return 0
         }
-        var nf = fieldCount(t)
         var n = (sizeOf(p) - HDR) / 8
+        if (mask > 0) {
+            if (n < 62) {
+                mask = mask & ((1 << n) - 1)
+            }
+            kidRoom(n)
+            var c = 0
+            var at = p + HDR
+            while (mask != 0) {
+                if ((mask & 1) != 0) {
+                    var w = ld64(at)
+                    if (w != 0) {
+                        st64(kidBuf + 8 + 8 * c, w)
+                        c += 1
+                    }
+                }
+                mask = mask >> 1
+                at += 8
+            }
+            st64(kidBuf, c)
+            return kidBuf
+        }
+        var nf = fieldCount(t)
         if (nf < n) {
             n = nf
         }
