@@ -76,6 +76,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     int saveAt = 0
     int params = 0
     int pendingPop = 0
+    string held = ""
 
     fun sym(name: string): string {
         return t.prefix + name
@@ -100,7 +101,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     /** Starts the code of `name`: in a section of its own on Linux, so that the linker can leave it out when nothing uses it. */
     fun textSection(name: string) {
         if (t.macos || t.windows) {
-            out += ".text\n"
+            put(".text\n")
         } else {
             put(".section .text.${name},\"ax\",@progbits\n")
         }
@@ -123,7 +124,8 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     /** Marks a place where the assembly can be cut into pieces that are assembled in parallel, every 150000 lines. */
     fun cutPoint() {
         if (split && lines - lastCut > 150000) {
-            out += "${CUT}\n"
+            flushPop()
+            put("${CUT}\n")
             lastCut = lines
         }
     }
@@ -135,6 +137,12 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     }
 
     fun flushPop() {
+        if (held != "") {
+            out += "    "
+            out += held
+            out += "\n"
+            held = ""
+        }
         if (pendingPop > 0) {
             out += "    add rsp, ${pendingPop}\n"
             pendingPop = 0
@@ -155,9 +163,35 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             }
         }
         lines += 1
-        out += "    "
-        out += s
-        out += "\n"
+        if (held != "") {
+            if (held == "xor eax, eax" && overwritesRax(s)) {
+                held = s
+                return
+            }
+            if (startsWith(held, "mov ") && endsWith(held, ", rax") && s == "mov rax, ${substring(held, 4, len(held) - 5)}") {
+                return
+            }
+            out += "    "
+            out += held
+            out += "\n"
+        }
+        held = s
+    }
+
+    /** Whether instruction `s` sets rax without reading it, so a `xor eax, eax` just before it can go. */
+    fun overwritesRax(s: string): bool {
+        if (s == "xor eax, eax") {
+            return true
+        }
+        var rest = ""
+        if (startsWith(s, "mov rax, ") || startsWith(s, "lea rax, ") || startsWith(s, "mov eax, ")) {
+            rest = substring(s, 9, len(s))
+        } else if (startsWith(s, "movabs rax, ")) {
+            rest = substring(s, 12, len(s))
+        } else {
+            return false
+        }
+        return !namesAx(rest)
     }
 
     fun lbl(name: string) {
@@ -238,7 +272,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     fun emitAll(meta: [int]) {
         var exps = exports()
         if (p.library) {
-            out += ".intel_syntax noprefix\n.text\n"
+            put(".intel_syntax noprefix\n.text\n")
         } else {
             var entry = ENTRY
             if (t.windows) {
@@ -264,21 +298,21 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             }
         }
         if (t.macos) {
-            out += ".section __TEXT,__const\n"
+            put(".section __TEXT,__const\n")
         } else if (t.windows) {
-            out += ".section .rdata,\"dr\"\n"
+            put(".section .rdata,\"dr\"\n")
         } else {
-            out += ".section .rodata\n"
+            put(".section .rodata\n")
         }
-        out += ".p2align 4\n"
+        put(".p2align 4\n")
         if (!p.library) {
             put("${glob("burn_meta_len")}burn_meta_len:\n    .quad ${len(meta)}\n")
             put("${glob("burn_nglobals")}burn_nglobals:\n    .quad ${p.globals}\n")
-            out += "${glob("burn_meta")}burn_meta:\n"
+            put("${glob("burn_meta")}burn_meta:\n")
             byteLines(meta)
         }
         for i in 0..len(p.libs) {
-            out += ".p2align 4\n"
+            put(".p2align 4\n")
             put("${glob("burn_lib_${i}_len")}burn_lib_${i}_len:\n    .quad ${len(p.libs[i])}\n")
             put("${glob("burn_lib_${i}")}burn_lib_${i}:\n")
             byteLines(p.libs[i])
@@ -295,7 +329,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
                 put("${glob("burn_export_name_${k}")}burn_export_name_${k}:\n")
                 textBytes(exps[k].name)
             }
-            out += "${glob("burn_mixins")}burn_mixins:\n"
+            put("${glob("burn_mixins")}burn_mixins:\n")
             textBytes(mixinModule(p.funcs))
         }
         var strs = p.checker.strings
@@ -306,28 +340,28 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             if (isAscii(s)) {
                 flags = 3
             }
-            out += ".p2align 4\n"
+            put(".p2align 4\n")
             put("${glob("bs_${i}")}bs_${i}:\n")
             put("    .byte 1, 0, ${flags}, 0\n")
-            out += "    .long 6\n"
+            put("    .long 6\n")
             put("    .long ${24 + n + 1}, 0\n")
             put("    .quad ${n}\n")
             textBytes(s)
         }
         if (t.macos) {
-            out += ".section __DATA,__const\n"
+            put(".section __DATA,__const\n")
         } else if (t.windows) {
-            out += ".section .rdata,\"dr\"\n"
+            put(".section .rdata,\"dr\"\n")
         } else {
-            out += ".section .data.rel.ro\n"
+            put(".section .data.rel.ro\n")
         }
         if (len(p.libs) > 0) {
-            out += ".p2align 3\nburn_exports:\n"
+            put(".p2align 3\nburn_exports:\n")
             for k in 0..len(exps) {
                 put("    .quad burn_export_name_${k}, bf_${exps[k].func}, ${exps[k].argc}\n")
             }
             if (len(exps) == 0) {
-                out += "    .quad 0\n"
+                put("    .quad 0\n")
             }
         }
         var ntypes = p.checker.types.count()
@@ -340,7 +374,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             for im in slots[i].impls {
                 table[im.ty] = "bf_${im.func}"
             }
-            out += ".p2align 3\n"
+            put(".p2align 3\n")
             put("${glob("bi_${i}")}bi_${i}:\n")
             var at = 0
             while (at < len(table)) {
@@ -353,21 +387,21 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             }
         }
         if (t.macos) {
-            out += ".section __DATA,__bss\n"
+            put(".section __DATA,__bss\n")
         } else {
-            out += ".bss\n"
+            put(".bss\n")
         }
-        out += ".p2align 4\n"
+        put(".p2align 4\n")
         put(glob(globSym) + globalsData(p, globSym, t.prefix))
         if (!t.macos && !t.windows) {
-            out += ".section .note.GNU-stack,\"\",@progbits\n"
+            put(".section .note.GNU-stack,\"\",@progbits\n")
         }
     }
 
     fun func(f: HFunc) {
         cutPoint()
         textSection("bf_${fid}")
-        out += ".p2align 4\n"
+        put(".p2align 4\n")
         put("${glob("bf_${fid}")}bf_${fid}:\n")
         put(debugLabel(f, fid))
         var ext = f.external
@@ -423,7 +457,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         e("xor eax, eax")
         leaveFunc()
         flushPop()
-        out += cold
+        put(cold)
         cold = ""
     }
 
@@ -529,7 +563,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     fun cExportThunk(i: int, f: HFunc, name: string) {
         textSection(sym(name))
         put(".globl ${sym(name)}\n")
-        out += ".p2align 4\n"
+        put(".p2align 4\n")
         put("${sym(name)}:\n")
         e("push rbp")
         e("mov rbp, rsp")
@@ -696,7 +730,8 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
                     ops.push(mem(slot))
                 }
                 for line in asmLines(code, ops) {
-                    e(line)
+                    lines += 1
+                    put("    ${line}\n")
                 }
                 stmts(s.post)
             } else {
@@ -1867,7 +1902,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     fun emitStubs() {
         for f in keys(stubs) {
             textSection("burn_cs_${f}")
-            out += ".p2align 4\n"
+            put(".p2align 4\n")
             put("${glob("burn_cs_${f}")}burn_cs_${f}:\n")
             e("push rbp")
             e("mov rbp, rsp")
@@ -1889,9 +1924,15 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     }
 }
 
+/** Whether operand text `s` mentions rax or eax. */
+priv fun namesAx(s: string): bool {
+    return len(split(s, "ax")) > 1
+}
+
 /** The x86-64 assembly of a program, like `generate` in `x86.rs`; `meta` holds its encoded types and locations. */
 pub fun generateX86(p: NativeProgram, meta: [int], t: AsmTarget): string {
     var g = new Gen(p, t)
     g.emitAll(meta)
+    g.flushPop()
     return g.out
 }
