@@ -279,7 +279,8 @@ var maskCount = 0
 
 /**
  * The fields of record `t` that hold objects, as bits (bit `i` for field `i`), or -1 when the record has more than
- * 62 fields; 0 for a type that is not a record. Kept per type, since freeing an object asks for it every time.
+ * 62 fields; 1 for an array type whose elements are objects, and 0 for other types. Kept per type, since freeing an
+ * object and collecting cycles ask for it every time.
  */
 pub unsafe fun managedFields(t: int): int {
     if (current == maskMeta && t >= 0 && t < maskCount) {
@@ -303,7 +304,11 @@ unsafe fun findManagedFields(t: int): int {
         maskMeta = m
     }
     var mask = 0
-    if (kindOf(t) == D_RECORD) {
+    if (kindOf(t) == D_ARRAY) {
+        if (managed(descA(t))) {
+            mask = 1
+        }
+    } else if (kindOf(t) == D_RECORD) {
         var nf = fieldCount(t)
         if (nf > 62) {
             mask = -1
