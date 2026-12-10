@@ -9,7 +9,7 @@ import "numeric.bn"
 import "structs.bn"
 import "types.bn"
 
-pub const BUILTIN_NAMES = ["print", "println", "eprint", "write", "input", "readStdin", "toString", "str", "toInt", "toFloat", "parseInt", "parseFloat", "isInt", "isNumber", "len", "length", "size", "push", "append", "pop", "insert", "remove", "contains", "indexOf", "join", "reverse", "sort", "slice", "copy", "clear", "keys", "values", "has", "get", "substring", "charAt", "split", "trim", "upper", "lower", "toUpper", "toLower", "toUpperCase", "toLowerCase", "startsWith", "endsWith", "replace", "repeat", "chars", "charCode", "isLetter", "isDigit", "isAlphanumeric", "isWhitespace", "fromCharCode", "bytes", "fromBytes", "sqrt", "pow", "abs", "floor", "ceil", "round", "min", "max", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "log", "log10", "exp", "random", "randomInt", "seed", "now", "nowMs", "millis", "clock", "sleep", "typeOf", "annotationsOf", "parseJSON", "toJSON", "readFile", "writeFile", "appendFile", "fileExists", "env", "args", "exit", "panic", "assert", "gc", "wrappingAdd", "wrappingSub", "wrappingMul", "__localTime", "__httpRequest", "__exec", "__fsOp", "__listDir", "__cwd", "__fail", "__mem", "__memLoadFloat", "__memStoreFloat", "__addr", "__str", "__cfun"]
+pub const BUILTIN_NAMES = ["print", "println", "eprint", "write", "input", "readStdin", "toString", "str", "toInt", "toFloat", "parseInt", "parseFloat", "isInt", "isNumber", "len", "length", "size", "push", "append", "pop", "insert", "remove", "contains", "indexOf", "join", "reverse", "sort", "slice", "copy", "clear", "keys", "values", "has", "get", "substring", "charAt", "split", "trim", "upper", "lower", "toUpper", "toLower", "toUpperCase", "toLowerCase", "startsWith", "endsWith", "replace", "repeat", "chars", "charCode", "isLetter", "isDigit", "isAlphanumeric", "isWhitespace", "fromCharCode", "bytes", "fromBytes", "sqrt", "pow", "abs", "floor", "ceil", "round", "min", "max", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "log", "log10", "exp", "random", "randomInt", "seed", "now", "nowMs", "millis", "clock", "sleep", "typeOf", "annotationsOf", "fieldNames", "getField", "setField", "fieldAnnotations", "parseJSON", "toJSON", "readFile", "writeFile", "appendFile", "fileExists", "env", "args", "exit", "panic", "assert", "gc", "wrappingAdd", "wrappingSub", "wrappingMul", "__localTime", "__httpRequest", "__exec", "__fsOp", "__listDir", "__cwd", "__fail", "__mem", "__memLoadFloat", "__memStoreFloat", "__addr", "__str", "__cfun"]
 
 pub const NO_STD_HELP = "this program is built without the standard library (`std = false` in burn.toml, or `--no-std`); only the built-in core is available, so remove that setting to use it"
 
@@ -166,6 +166,18 @@ pub fun builtinSignature(name: string): string {
     }
     if (name == "annotationsOf") {
         return "annotationsOf(value): [any], the annotations declared on the value's type"
+    }
+    if (name == "fieldNames") {
+        return "fieldNames(value): [string], the names of the public fields of a struct or type value"
+    }
+    if (name == "getField") {
+        return "getField(value, name): any, the value of a public field, or null"
+    }
+    if (name == "setField") {
+        return "setField(value, name, newValue): bool, sets a public field when the value has its type"
+    }
+    if (name == "fieldAnnotations") {
+        return "fieldAnnotations(value, name): [any], the annotations declared on a field"
     }
     if (name == "parseJSON") {
         return "parseJSON(text: string): any"
@@ -336,7 +348,7 @@ fun builtinWith(c: Checker, name: string, recv: HExpr?, recvSpan: SrcSpan, args:
         return null
     }
     if (recv != null) {
-        var generic = name == "toString" || name == "str" || name == "typeOf" || name == "toJSON"
+        var generic = name == "toString" || name == "str" || name == "typeOf" || name == "toJSON" || name == "fieldNames" || name == "getField" || name == "setField" || name == "fieldAnnotations"
         var rk = c.types.kindOf(recv.ty)
         if (!generic && (rk is Ty.Record || rk is Ty.Interface || rk is Ty.Enum || rk is Ty.Func || rk is Ty.Future)) {
             return null
@@ -1042,6 +1054,39 @@ fun builtinWith(c: Checker, name: string, recv: HExpr?, recvSpan: SrcSpan, args:
             return errExpr()
         }
         return annotationsOf(c, barg(c, xs[0], null))
+    }
+    if (name == "fieldNames") {
+        if (!arity(c, name, n, 1, 1, span)) {
+            return errExpr()
+        }
+        return reflect(c, barg(c, xs[0], null), Reflect.Names, T_ARR_STR, hexpr(HKind.NewArray(T_ARR_STR, []), T_ARR_STR), span)
+    }
+    if (name == "getField" || name == "fieldAnnotations") {
+        if (!arity(c, name, n, 2, 2, span)) {
+            return errExpr()
+        }
+        var v = barg(c, xs[0], null)
+        var obj = c.newLocal(v.ty)
+        var key = c.newLocal(T_STR)
+        [HStmt] pre = [HStmt.Eval(setLocal(obj, v, v.ty)), HStmt.Eval(setLocal(key, bargTo(c, xs[1], T_STR), T_STR))]
+        if (name == "getField") {
+            var got = reflect(c, local(obj, v.ty), Reflect.Get(key), T_ANY, coerce(c, hexpr(HKind.Null, T_NULL), T_ANY, span), span)
+            return hexpr(HKind.Seq(pre, got), T_ANY)
+        }
+        var anns = reflect(c, local(obj, v.ty), Reflect.Anns(key), T_ARR_ANY, hexpr(HKind.NewArray(T_ARR_ANY, []), T_ARR_ANY), span)
+        return hexpr(HKind.Seq(pre, anns), T_ARR_ANY)
+    }
+    if (name == "setField") {
+        if (!arity(c, name, n, 3, 3, span)) {
+            return errExpr()
+        }
+        var v = barg(c, xs[0], null)
+        var obj = c.newLocal(v.ty)
+        var key = c.newLocal(T_STR)
+        var val = c.newLocal(T_ANY)
+        [HStmt] pre = [HStmt.Eval(setLocal(obj, v, v.ty)), HStmt.Eval(setLocal(key, bargTo(c, xs[1], T_STR), T_STR)), HStmt.Eval(setLocal(val, bargTo(c, xs[2], T_ANY), T_ANY))]
+        var done = reflect(c, local(obj, v.ty), Reflect.Set(key, val), T_BOOL, hexpr(HKind.Bool(false), T_BOOL), span)
+        return hexpr(HKind.Seq(pre, done), T_BOOL)
     }
     if (name == "panic") {
         if (!arity(c, name, n, 0, 1, span)) {

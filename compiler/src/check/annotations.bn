@@ -209,3 +209,193 @@ pub fun checkMixins(c: Checker) {
         }
     }
 }
+
+/** What a reflection builtin does with the record a value turns out to be. */
+def enum Reflect {
+    Names,
+    Get(name: int),
+    Set(name: int, value: int),
+    Anns(name: int)
+}
+
+/** The type ids of all records, by record index. */
+fun recordTypes(c: Checker): [int] {
+    [int] out = []
+    for i in 0..len(c.types.records) {
+        out.push(-1)
+    }
+    for t in 0..c.types.count() {
+        var k = c.types.kindOf(t)
+        if (k is Ty.Record && k.index < len(out) && out[k.index] < 0) {
+            out[k.index] = t
+        }
+    }
+    return out
+}
+
+fun recordDepth(c: Checker, ri: int): int {
+    var n = 0
+    var cur = c.types.records[ri].parent
+    while (cur != null && n < 64) {
+        n += 1
+        cur = c.types.records[cur].parent
+    }
+    return n
+}
+
+/** The records a value of static type `from` can be at run time, ancestors before descendants. */
+fun reflectCandidates(c: Checker, from: int): [int] {
+    var t = c.types.unwrapOptional(from)
+    var k = c.types.kindOf(t)
+    if (!(k is Ty.Record || k is Ty.Interface || k is Ty.Any)) {
+        return []
+    }
+    var tys = recordTypes(c)
+    [int] found = []
+    [int] depths = []
+    for ri in 0..len(tys) {
+        var rt = tys[ri]
+        var rec = c.types.records[ri]
+        if (rt < 0 || rec.isAbstract || rec.isStatic) {
+            continue
+        }
+        if (k is Ty.Any || rt == t || c.types.implements(rt, t)) {
+            found.push(rt)
+            depths.push(recordDepth(c, ri))
+        }
+    }
+    [int] out = []
+    var d = 0
+    while (len(out) < len(found) && d <= 64) {
+        for i in 0..len(found) {
+            if (depths[i] == d) {
+                out.push(found[i])
+            }
+        }
+        d += 1
+    }
+    return out
+}
+
+/** The annotations on field `name` of record type `rt`, looking through the structs it extends. */
+fun fieldAnnsOf(c: Checker, rt: int, name: string): [HirAnnotation] {
+    var tys = recordTypes(c)
+    var k = c.types.kindOf(rt)
+    if (!(k is Ty.Record)) {
+        return []
+    }
+    int? cur = k.index
+    var steps = 0
+    while (cur != null && steps < 64) {
+        var ri = cur
+        var byField = c.fieldAnns[tys[ri]]
+        if (byField != null) {
+            var anns = byField[name]
+            if (anns != null) {
+                return anns
+            }
+        }
+        cur = c.types.records[ri].parent
+        steps += 1
+    }
+    return []
+}
+
+fun reflectBody(c: Checker, op: Reflect, rty: int, obj: HExpr, res: int, span: SrcSpan): [HStmt] {
+    var rec = c.types.recordOf(rty)
+    if (rec == null) {
+        return []
+    }
+    [HStmt] out = []
+    if (op is Reflect.Names) {
+        [HExpr] names = []
+        for f in rec.fields {
+            if (!f.private) {
+                names.push(c.strLit(f.name))
+            }
+        }
+        out.push(HStmt.Eval(setLocal(res, hexpr(HKind.NewArray(T_ARR_STR, names), T_ARR_STR), T_ARR_STR)))
+        return out
+    }
+    for i in 0..len(rec.fields) {
+        var f = rec.fields[i]
+        if (f.private) {
+            continue
+        }
+        [HStmt] then = []
+        var nameSlot = 0
+        if (op is Reflect.Get) {
+            nameSlot = op.name
+            var v = hexpr(HKind.GetField(obj, i), f.ty)
+            then.push(HStmt.Eval(setLocal(res, coerce(c, v, T_ANY, span), T_ANY)))
+        } else if (op is Reflect.Set) {
+            nameSlot = op.name
+            var given = local(op.value, T_ANY)
+            var done = HStmt.Eval(setLocal(res, hexpr(HKind.Bool(true), T_BOOL), T_BOOL))
+            if (f.ty == T_ANY) {
+                then.push(HStmt.Eval(hexpr(HKind.SetField(obj, i, given), T_ANY)))
+                then.push(done)
+            } else {
+                var inner = c.types.unwrapOptional(f.ty)
+                var test = rt("IsType", [given, tid(T_ANY), tid(inner)], T_BOOL)
+                var cast = rt("Cast", [given, tid(T_ANY), tid(inner), c.locExpr(span)], inner)
+                var stored = tryCoerce(c, cast, f.ty) ?? cast
+                then.push(HStmt.If(test, [HStmt.Eval(hexpr(HKind.SetField(obj, i, stored), f.ty)), done], []))
+                if (inner == T_FLOAT) {
+                    var isInt = rt("IsType", [given, tid(T_ANY), tid(T_INT)], T_BOOL)
+                    var asInt = rt("Cast", [given, tid(T_ANY), tid(T_INT), c.locExpr(span)], T_INT)
+                    var widened = hexpr(HKind.Conv(Conv.IntToFloat, asInt), T_FLOAT)
+                    var storedF = tryCoerce(c, widened, f.ty) ?? widened
+                    then.push(HStmt.If(isInt, [HStmt.Eval(hexpr(HKind.SetField(obj, i, storedF), f.ty)), done], []))
+                }
+                if (inner != f.ty) {
+                    var isNull = equality(c, true, given, hexpr(HKind.Null, T_NULL), span)
+                    then.push(HStmt.If(isNull, [HStmt.Eval(hexpr(HKind.SetField(obj, i, hexpr(HKind.Null, f.ty)), f.ty)), done], []))
+                }
+            }
+        } else if (op is Reflect.Anns) {
+            nameSlot = op.name
+            [HExpr] items = []
+            for a in fieldAnnsOf(c, rty, f.name) {
+                var inst = annotationInstance(c, a)
+                if (inst != null) {
+                    items.push(inst)
+                }
+            }
+            if (len(items) == 0) {
+                continue
+            }
+            then.push(HStmt.Eval(setLocal(res, hexpr(HKind.NewArray(T_ARR_ANY, items), T_ARR_ANY), T_ARR_ANY)))
+        }
+        var same = rt("StrEq", [local(nameSlot, T_STR), c.strLit(f.name)], T_BOOL)
+        out.push(HStmt.If(same, then, []))
+    }
+    return out
+}
+
+/**
+ * `fieldNames`, `getField`, `setField` and `fieldAnnotations`: code that finds the record the value is at run time,
+ * testing the records it can be from the most general to the most specific, and then the field by name.
+ */
+pub fun reflect(c: Checker, h: HExpr, op: Reflect, resTy: int, initial: HExpr, span: SrcSpan): HExpr {
+    var from = h.ty
+    var slot = c.newLocal(from)
+    var res = c.newLocal(resTy)
+    [HStmt] stmts = [HStmt.Eval(setLocal(slot, h, from)), HStmt.Eval(setLocal(res, initial, resTy))]
+    var fk = c.types.kindOf(from)
+    for t in reflectCandidates(c, from) {
+        var obj = payloadConv(c, local(slot, from), from, t)
+        var body = reflectBody(c, op, t, obj, res, span)
+        if (len(body) == 0) {
+            continue
+        }
+        if (fk is Ty.Record && t == from) {
+            for s in body {
+                stmts.push(s)
+            }
+        } else {
+            stmts.push(HStmt.If(rt("IsType", [local(slot, from), tid(from), tid(t)], T_BOOL), body, []))
+        }
+    }
+    return hexpr(HKind.Seq(stmts, local(res, resTy)), resTy)
+}

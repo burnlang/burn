@@ -1,0 +1,19 @@
+["name", "age", "email", "tags"]
+ada 36 null null
+true false true 37 a@b.c
+true null true ["x"]
+[Json { name: "user_name" }] [Hidden {}] []
+json name: user_name
+Admin ["name=root", "age=50", "email=null", "tags=[]", "level=9", "root=false"]
+User ["name=ada", "age=37", "email=null", "tags=[\"x\"]"]
+["name", "age", "email", "tags", "level", "root"] [Json { name: "user_name" }]
+Point ["x=1.5", "y=-2.0"]
+true true 3.25
+["name"] rex
+int []
+string []
+[] null
+["name", "age", "email", "tags"] 37
+["value", "count"] 5 true 9
+["value", "count"] hi
+[] null []
