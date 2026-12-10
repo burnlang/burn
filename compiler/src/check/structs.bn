@@ -349,6 +349,119 @@ pub fun checkOverrides(c: Checker) {
     }
 }
 
+/** Whether struct `ri` may be extended by a generic struct, so that calls through it must go through virtual slots. */
+pub fun extendTarget(c: Checker, ri: int): bool {
+    if (has(c.extendedRecords, ri)) {
+        return true
+    }
+    var inst = c.instanceOf[c.types.records[ri].ty]
+    return inst != null && has(c.extendedGenerics, inst.gid)
+}
+
+/** Gives struct `ri` a virtual slot for each of its methods and abstract methods that has none yet. */
+fun makeSlots(c: Checker, ri: int) {
+    var rec = c.types.records[ri]
+    [SlotName] names = []
+    for n in keys(rec.methods) {
+        names.push(SlotName { name: n, value: len(c.funcs[rec.methods[n] ?? 0].params) })
+    }
+    for s in c.abstractSigs {
+        if (s.record == ri) {
+            names.push(SlotName { name: s.name, value: len(s.params) + 1 })
+        }
+    }
+    for x in sortSlotNames(names) {
+        if (has(c.vslots, "${ri} ${x.name}")) {
+            continue
+        }
+        var slot = len(c.slots)
+        c.slots.push(IfaceSlot { name: "${rec.name}.${x.name}", argc: x.value, impls: [] })
+        c.vslots["${ri} ${x.name}"] = slot
+        c.vslotSet[slot] = true
+    }
+}
+
+/** Puts the methods of struct `ri` into the virtual slots of it and its ancestors, and notes its overrides. */
+fun linkMethods(c: Checker, ri: int) {
+    var rec = c.types.records[ri]
+    if (!rec.isAbstract && !rec.isStatic) {
+        [int] chain = [ri]
+        for a in c.types.ancestors(ri) {
+            chain.push(a)
+        }
+        for a in chain {
+            [SlotName] names = []
+            for key in keys(c.vslots) {
+                var prefix = "${a} "
+                if (startsWith(key, prefix)) {
+                    names.push(SlotName { name: substring(key, len(prefix)), value: c.vslots[key] ?? 0 })
+                }
+            }
+            for x in sortSlotNames(names) {
+                var fid = rec.methods[x.name]
+                if (fid != null) {
+                    c.slots[x.value].impls.push(SlotImpl { ty: rec.ty, func: fid })
+                }
+            }
+        }
+    }
+    var p = rec.parent
+    if (p == null) {
+        return
+    }
+    [SlotName] own = []
+    for n in keys(rec.methods) {
+        var f = rec.methods[n] ?? 0
+        if (c.funcs[f].selfTy == rec.ty) {
+            own.push(SlotName { name: n, value: f })
+        }
+    }
+    for x in sortSlotNames(own) {
+        c.overrides.push(Override { rec: ri, parent: p, name: x.name, func: x.value })
+    }
+    if (rec.isAbstract) {
+        return
+    }
+    for n in abstractNames(c, ri) {
+        var sig = c.abstractSig(ri, n)
+        if (sig == null) {
+            continue
+        }
+        var owner = ""
+        var ancestors = c.types.ancestors(ri)
+        var i = len(ancestors) - 1
+        while (i >= 0) {
+            if (c.abstractSig(ancestors[i], n) != null) {
+                owner = c.types.records[ancestors[i]].name
+                break
+            }
+            i -= 1
+        }
+        var want = methodSigStr(c, sig.params, sig.ret, sig.isAsync)
+        var at = byteIndexOf(want, "fun(")
+        var add = want
+        if (at >= 0) {
+            add = "${substring(want, 0, at)}fun ${n}(${substring(want, at + 4)}"
+        }
+        c.errorNote(rec.span, "struct `${rec.name}` does not implement abstract method `${owner}.${n}`", "add `${add}` with a body")
+    }
+}
+
+/**
+ * Links a generic struct's instance that is completed after the other structs were linked: it inherits from its
+ * parent, gets virtual slots when generic structs may extend it, and fills the slots of its ancestors.
+ */
+pub fun linkLateStruct(c: Checker, ri: int) {
+    var p = c.types.records[ri].parent
+    if (p != null) {
+        inheritMembers(c, ri, p)
+    }
+    if (extendTarget(c, ri)) {
+        makeSlots(c, ri)
+    }
+    linkMethods(c, ri)
+}
+
 pub fun checkStructs(c: Checker) {
     var order = structOrder(c)
     {int: bool} parents = {}
@@ -361,89 +474,14 @@ pub fun checkStructs(c: Checker) {
     }
     for ri in order {
         var rec = c.types.records[ri]
-        if (!rec.isAbstract && !has(parents, ri)) {
-            continue
-        }
-        [SlotName] names = []
-        for n in keys(rec.methods) {
-            names.push(SlotName { name: n, value: len(c.funcs[rec.methods[n] ?? 0].params) })
-        }
-        for s in c.abstractSigs {
-            if (s.record == ri) {
-                names.push(SlotName { name: s.name, value: len(s.params) + 1 })
-            }
-        }
-        for x in sortSlotNames(names) {
-            var slot = len(c.slots)
-            c.slots.push(IfaceSlot { name: "${rec.name}.${x.name}", argc: x.value, impls: [] })
-            c.vslots["${ri} ${x.name}"] = slot
-            c.vslotSet[slot] = true
+        if (rec.isAbstract || has(parents, ri) || extendTarget(c, ri)) {
+            makeSlots(c, ri)
         }
     }
     for ri in order {
-        var rec = c.types.records[ri]
-        if (!rec.isAbstract && !rec.isStatic) {
-            [int] chain = [ri]
-            for a in c.types.ancestors(ri) {
-                chain.push(a)
-            }
-            for a in chain {
-                [SlotName] names = []
-                for key in keys(c.vslots) {
-                    var prefix = "${a} "
-                    if (startsWith(key, prefix)) {
-                        names.push(SlotName { name: substring(key, len(prefix)), value: c.vslots[key] ?? 0 })
-                    }
-                }
-                for x in sortSlotNames(names) {
-                    var fid = rec.methods[x.name]
-                    if (fid != null) {
-                        c.slots[x.value].impls.push(SlotImpl { ty: rec.ty, func: fid })
-                    }
-                }
-            }
-        }
-        var p = rec.parent
-        if (p == null) {
-            continue
-        }
-        [SlotName] own = []
-        for n in keys(rec.methods) {
-            var f = rec.methods[n] ?? 0
-            if (c.funcs[f].selfTy == rec.ty) {
-                own.push(SlotName { name: n, value: f })
-            }
-        }
-        for x in sortSlotNames(own) {
-            c.overrides.push(Override { rec: ri, parent: p, name: x.name, func: x.value })
-        }
-        if (rec.isAbstract) {
-            continue
-        }
-        for n in abstractNames(c, ri) {
-            var sig = c.abstractSig(ri, n)
-            if (sig == null) {
-                continue
-            }
-            var owner = ""
-            var ancestors = c.types.ancestors(ri)
-            var i = len(ancestors) - 1
-            while (i >= 0) {
-                if (c.abstractSig(ancestors[i], n) != null) {
-                    owner = c.types.records[ancestors[i]].name
-                    break
-                }
-                i -= 1
-            }
-            var want = methodSigStr(c, sig.params, sig.ret, sig.isAsync)
-            var at = byteIndexOf(want, "fun(")
-            var add = want
-            if (at >= 0) {
-                add = "${substring(want, 0, at)}fun ${n}(${substring(want, at + 4)}"
-            }
-            c.errorNote(rec.span, "struct `${rec.name}` does not implement abstract method `${owner}.${n}`", "add `${add}` with a body")
-        }
+        linkMethods(c, ri)
     }
+    c.structsLinked = true
 }
 
 pub fun buildCtors(c: Checker) {

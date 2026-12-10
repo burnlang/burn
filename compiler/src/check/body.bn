@@ -380,7 +380,54 @@ pub fun completeInstances(c: Checker) {
     }
 }
 
-fun completeInstance(c: Checker, p: PendingInstance) {
+/** Completes the instance with record `ri` now if it is still waiting, for a struct that extends it. */
+pub fun completePending(c: Checker, ri: int): void {
+    for i in 0..len(c.pendingInstances) {
+        var p = c.pendingInstances[i]
+        if (p.record == ri) {
+            [PendingInstance] rest = []
+            for k in 0..len(c.pendingInstances) {
+                if (k != i) {
+                    rest.push(c.pendingInstances[k])
+                }
+            }
+            c.pendingInstances = rest
+            completeInstance(c, p)
+            return
+        }
+    }
+}
+
+/** Notes which structs and generic structs a generic struct extends, so that they get virtual slots before any call is checked. */
+fun noteGenericParents(c: Checker) {
+    for gid in 0..len(c.genericTypes) {
+        var g = c.genericTypes[gid]
+        var d = g.d
+        if (!(d is Def.Struct)) {
+            continue
+        }
+        var ext = d.s.extends
+        if (ext == null) {
+            continue
+        }
+        var pg = c.lookupGenericType(g.module, ext.name.name)
+        if (pg != null) {
+            c.extendedGenerics[pg] = true
+            continue
+        }
+        var saved = len(c.diags)
+        var t = c.lookupTypeName(g.module, ext.name.name, c.spanIn(g.module, ext.name.span))
+        c.truncateDiags(saved)
+        if (t != null) {
+            var k = c.types.kindOf(t)
+            if (k is Ty.Record) {
+                c.extendedRecords[k.index] = true
+            }
+        }
+    }
+}
+
+fun completeInstance(c: Checker, p: PendingInstance): void {
     var g = c.genericTypes[p.gid]
     var mi = g.module
     var t = c.types.records[p.record].ty
@@ -396,6 +443,10 @@ fun completeInstance(c: Checker, p: PendingInstance) {
     c.fillDefFor(mi, g.d, t)
     var d = g.d
     if (d is Def.Struct) {
+        var parent = c.types.records[p.record].parent
+        if (parent != null) {
+            completePending(c, parent)
+        }
         [int] state = []
         for i in 0..len(c.types.records) {
             state.push(0)
@@ -419,9 +470,14 @@ fun completeInstance(c: Checker, p: PendingInstance) {
         for f in members {
             c.instSites[f] = InstanceSite { name: rec.name, span: p.span }
         }
-        checkRecordConformance(c, p.record)
-        if (rec.ctor != null) {
-            buildCtor(c, p.record)
+        if (c.structsLinked) {
+            linkLateStruct(c, p.record)
+        }
+        if (c.structsReady) {
+            checkRecordConformance(c, p.record)
+            if (rec.ctor != null) {
+                buildCtor(c, p.record)
+            }
         }
     }
     popCtx(c)
@@ -752,6 +808,8 @@ fun checkWith(c: Checker): CheckResult {
         }
     }
     c.declare()
+    noteGenericParents(c)
+    completeInstances(c)
     checkStructs(c)
     finishChecking(c)
     checkOverrides(c)

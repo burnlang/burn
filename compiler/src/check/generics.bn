@@ -78,14 +78,29 @@ fun bindName(c: Checker, n: string, actual: int, binds: {string: int}) {
 }
 
 fun unifyNamed(c: Checker, n: string, args: [TypeExpr], actual: int, names: [string], binds: {string: int}) {
-    var inst = c.instanceOf[actual]
-    if (inst != null) {
+    [int] candidates = [actual]
+    var rk = c.types.kindOf(actual)
+    if (rk is Ty.Record) {
+        for a in c.types.ancestors(rk.index) {
+            candidates.push(c.types.records[a].ty)
+        }
+    }
+    var generic = false
+    for t in candidates {
+        var inst = c.instanceOf[t]
+        if (inst == null) {
+            continue
+        }
+        generic = true
         var tn = defName(c.genericTypes[inst.gid].d).name
         if (tn == n && len(inst.targs) == len(args)) {
             for i in 0..len(args) {
                 unify(c, args[i], inst.targs[i], names, binds)
             }
+            return
         }
+    }
+    if (generic) {
         return
     }
     var k = c.types.kindOf(actual)
