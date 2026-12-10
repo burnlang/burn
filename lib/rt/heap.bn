@@ -729,7 +729,12 @@ pub unsafe fun releaseZero(p: int): int {
     while (true) {
         if (ld8(o) != K_STR) {
             if (ws == 0) {
-                ws = zalloc(24)
+                if (spareWs != 0 && rcMt == 0) {
+                    ws = spareWs
+                    spareWs = 0
+                } else {
+                    ws = zalloc(24)
+                }
             }
             dropChildren(o, ws)
         }
@@ -749,6 +754,15 @@ pub unsafe fun releaseZero(p: int): int {
         o = ld64(ld64(ws) + 8 * n)
     }
     var w = ld64(ws)
+    if (spareWs == 0 && rcMt == 0) {
+        if (ld64(ws + 16) > 4096) {
+            cFree(w)
+            st64(ws, 0)
+            st64(ws + 16, 0)
+        }
+        spareWs = ws
+        return 0
+    }
     if (w != 0) {
         cFree(w)
     }
@@ -756,14 +770,26 @@ pub unsafe fun releaseZero(p: int): int {
     return 0
 }
 
+/** The work list of the last `releaseZero`, kept empty for the next one: its buffer, length and capacity. */
+var spareWs = 0
+
 /** Gives the memory of object `p` back. */
 pub unsafe fun freeObj(p: int) {
     var k = ld8(p)
     if (k == K_ARRAY) {
-        unaccount(ld64(p + ARR_CAP) * elemWidth(ld8(p + 3)))
+        var bytes = ld64(p + ARR_CAP) * elemWidth(ld8(p + 3))
+        unaccount(bytes)
         var data = ld64(p + ARR_DATA)
         if (data != 0) {
-            cFree(data)
+            if (bytes < 8) {
+                bytes = 8
+            }
+            bytes = (bytes + 15) & -16
+            if (bytes <= FREE_MAX) {
+                slabFree(data, bytes)
+            } else {
+                cFree(data)
+            }
         }
     } else if (k == K_MAP) {
         mapFree(p)
@@ -842,6 +868,15 @@ unsafe fun slabAlloc(sz: int): int {
         unlock(slabLock())
     }
     return p
+}
+
+/** Cleared memory for `bytes` bytes of array elements: from a slab when it is small enough, else from malloc. */
+unsafe fun dataAlloc(bytes: int): int {
+    var sz = (bytes + 15) & -16
+    if (sz <= FREE_MAX) {
+        return slabAlloc(sz)
+    }
+    return zalloc(bytes)
 }
 
 /** Keeps the memory of freed object `p` of `sz` bytes, which came from `slabAlloc`, for the next object of that size. */
@@ -1299,7 +1334,7 @@ pub unsafe fun arrayNew(t: int, n: int): int {
     if (bytes < 8) {
         bytes = 8
     }
-    st64(p + ARR_DATA, zalloc(bytes))
+    st64(p + ARR_DATA, dataAlloc(bytes))
     st64(p + ARR_LEN, n)
     st64(p + ARR_CAP, cap)
     account(cap * elemWidth(code))
@@ -1434,8 +1469,16 @@ pub unsafe fun arrayReserve(p: int, need: int) {
     if (newBytes < 8) {
         newBytes = 8
     }
-    var data = grow(ld64(p + ARR_DATA), newBytes)
-    cMemset(data + oldBytes, 0, newBytes - oldBytes)
+    var data = 0
+    if (((oldBytes + 15) & -16) <= FREE_MAX) {
+        var old = ld64(p + ARR_DATA)
+        data = dataAlloc(newBytes)
+        cMemcpy(data, old, oldBytes)
+        slabFree(old, (oldBytes + 15) & -16)
+    } else {
+        data = grow(ld64(p + ARR_DATA), newBytes)
+        cMemset(data + oldBytes, 0, newBytes - oldBytes)
+    }
     st64(p + ARR_DATA, data)
     st64(p + ARR_CAP, newCap)
     account((newCap - cap) * w)
