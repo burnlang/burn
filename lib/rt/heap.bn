@@ -784,12 +784,7 @@ pub unsafe fun freeObj(p: int) {
             if (bytes < 8) {
                 bytes = 8
             }
-            bytes = (bytes + 15) & -16
-            if (bytes <= FREE_MAX) {
-                slabFree(data, bytes)
-            } else {
-                cFree(data)
-            }
+            dataFree(data, bytes)
         }
     } else if (k == K_MAP) {
         mapFree(p)
@@ -823,7 +818,7 @@ var slabEnd = 0
  * Objects of up to FREE_MAX bytes are carved out of SLAB_SIZE blocks, and freed ones are kept in a list per size for
  * the next object of that size, instead of going through malloc and free each time.
  */
-const FREE_MAX = 128
+const FREE_MAX = 256
 const SLAB_SIZE = 262144
 
 unsafe fun slabLock(): int {
@@ -870,13 +865,36 @@ unsafe fun slabAlloc(sz: int): int {
     return p
 }
 
-/** Cleared memory for `bytes` bytes of array elements: from a slab when it is small enough, else from malloc. */
-unsafe fun dataAlloc(bytes: int): int {
+/** Cleared memory for `bytes` bytes of array elements or map entries: from a slab when it is small enough, else from malloc. */
+pub unsafe fun dataAlloc(bytes: int): int {
     var sz = (bytes + 15) & -16
     if (sz <= FREE_MAX) {
         return slabAlloc(sz)
     }
     return zalloc(bytes)
+}
+
+/** Gives back memory of `bytes` bytes from `dataAlloc`. */
+pub unsafe fun dataFree(p: int, bytes: int) {
+    var sz = (bytes + 15) & -16
+    if (sz <= FREE_MAX) {
+        slabFree(p, sz)
+    } else {
+        cFree(p)
+    }
+}
+
+/** Moves memory of `oldBytes` bytes from `dataAlloc` into `newBytes` bytes, more than before, with the new part cleared. */
+pub unsafe fun dataGrow(p: int, oldBytes: int, newBytes: int): int {
+    if (((oldBytes + 15) & -16) <= FREE_MAX) {
+        var q = dataAlloc(newBytes)
+        cMemcpy(q, p, oldBytes)
+        slabFree(p, (oldBytes + 15) & -16)
+        return q
+    }
+    var q = grow(p, newBytes)
+    cMemset(q + oldBytes, 0, newBytes - oldBytes)
+    return q
 }
 
 /** Keeps the memory of freed object `p` of `sz` bytes, which came from `slabAlloc`, for the next object of that size. */
@@ -1011,9 +1029,35 @@ unsafe fun kidRoom(n: int) {
     }
 }
 
+var spareStack = 0
+var spareCap = 0
+var takenCap = 0
+
+/** A work stack for the cycle collector, the spare one when it is free; `takenCap` says how many entries it holds. */
+unsafe fun takeStack(): int {
+    if (spareStack != 0) {
+        var st = spareStack
+        takenCap = spareCap
+        spareStack = 0
+        return st
+    }
+    takenCap = 64
+    return zalloc(8 * 64)
+}
+
+/** Gives back a work stack from `takeStack` with room for `cap` entries, keeping it as the spare when there is none. */
+unsafe fun giveStack(st: int, cap: int) {
+    if (spareStack == 0 && cap <= 65536) {
+        spareStack = st
+        spareCap = cap
+        return
+    }
+    cFree(st)
+}
+
 unsafe fun markGray(p: int) {
-    var stack = zalloc(8 * 64)
-    var cap = 64
+    var stack = takeStack()
+    var cap = takenCap
     var n = 1
     st64(stack, p)
     while (n > 0) {
@@ -1042,12 +1086,12 @@ unsafe fun markGray(p: int) {
             }
         }
     }
-    cFree(stack)
+    giveStack(stack, cap)
 }
 
 unsafe fun scanBlack(p: int) {
-    var stack = zalloc(8 * 64)
-    var cap = 64
+    var stack = takeStack()
+    var cap = takenCap
     var n = 1
     st64(stack, p)
     setMark(p, BLACK)
@@ -1074,12 +1118,12 @@ unsafe fun scanBlack(p: int) {
             }
         }
     }
-    cFree(stack)
+    giveStack(stack, cap)
 }
 
 unsafe fun scan(p: int) {
-    var stack = zalloc(8 * 64)
-    var cap = 64
+    var stack = takeStack()
+    var cap = takenCap
     var n = 1
     st64(stack, p)
     while (n > 0) {
@@ -1108,7 +1152,7 @@ unsafe fun scan(p: int) {
             }
         }
     }
-    cFree(stack)
+    giveStack(stack, cap)
 }
 
 var garbage = 0
@@ -1116,8 +1160,8 @@ var garbageCount = 0
 var garbageCap = 0
 
 unsafe fun collectWhite(p: int) {
-    var stack = zalloc(8 * 64)
-    var cap = 64
+    var stack = takeStack()
+    var cap = takenCap
     var n = 1
     st64(stack, p)
     while (n > 0) {
@@ -1148,7 +1192,7 @@ unsafe fun collectWhite(p: int) {
         st64(garbage + 8 * garbageCount, s)
         garbageCount += 1
     }
-    cFree(stack)
+    giveStack(stack, cap)
 }
 
 /** Finds groups of objects that only refer to each other and frees them, like `collect_cycles`. */
@@ -1469,17 +1513,7 @@ pub unsafe fun arrayReserve(p: int, need: int) {
     if (newBytes < 8) {
         newBytes = 8
     }
-    var data = 0
-    if (((oldBytes + 15) & -16) <= FREE_MAX) {
-        var old = ld64(p + ARR_DATA)
-        data = dataAlloc(newBytes)
-        cMemcpy(data, old, oldBytes)
-        slabFree(old, (oldBytes + 15) & -16)
-    } else {
-        data = grow(ld64(p + ARR_DATA), newBytes)
-        cMemset(data + oldBytes, 0, newBytes - oldBytes)
-    }
-    st64(p + ARR_DATA, data)
+    st64(p + ARR_DATA, dataGrow(ld64(p + ARR_DATA), oldBytes, newBytes))
     st64(p + ARR_CAP, newCap)
     account((newCap - cap) * w)
 }
