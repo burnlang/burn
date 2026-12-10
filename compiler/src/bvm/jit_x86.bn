@@ -43,6 +43,9 @@ const V_CONST = 1
 const V_LOCAL = 2
 const V_RAX = 3
 
+/** The second opcode byte of `addsd`, `subsd`, `mulsd` and `divsd`, in the order of `OP_FADD` to `OP_FDIV`. */
+const FLOAT_OPS = [88, 92, 89, 94]
+
 fun rexw(a: Asm, reg: int, rm: int) {
     a.byte(72 | ((reg >> 3) << 2) | (rm >> 3))
 }
@@ -954,6 +957,57 @@ pub def struct JobX86(fi: int, prog: int, h: Helpers, macos: bool) :: Job(fi, pr
             a.patch(s2, a.pos())
             fallback(pc, [RAX])
             a.patch(done, a.pos())
+            drop(1)
+            push(V_ACC, 0)
+            return d
+        }
+        if (k >= OP_FADD && k <= OP_FDIV) {
+            take([d - 2, d - 1], [RAX, RCX])
+            bytesOf([102, 72, 15, 110, 192, 102, 72, 15, 110, 201], a)
+            bytesOf([242, 15, FLOAT_OPS[k - OP_FADD], 193], a)
+            bytesOf([102, 72, 15, 126, 192], a)
+            drop(2)
+            push(V_ACC, 0)
+            return d - 1
+        }
+        if (k == OP_FCMP) {
+            take([d - 2, d - 1], [RAX, RCX])
+            bytesOf([102, 72, 15, 110, 192, 102, 72, 15, 110, 201], a)
+            if (x == 0) {
+                bytesOf([102, 15, 46, 193, 15, 148, 192, 15, 155, 193, 32, 200], a)
+            } else if (x == 1) {
+                bytesOf([102, 15, 46, 193, 15, 149, 192, 15, 154, 193, 8, 200], a)
+            } else if (x == 2) {
+                bytesOf([102, 15, 46, 200, 15, 151, 192], a)
+            } else if (x == 3) {
+                bytesOf([102, 15, 46, 200, 15, 147, 192], a)
+            } else if (x == 4) {
+                bytesOf([102, 15, 46, 193, 15, 151, 192], a)
+            } else {
+                bytesOf([102, 15, 46, 193, 15, 147, 192], a)
+            }
+            bytesOf([15, 182, 192], a)
+            drop(2)
+            push(V_ACC, 0)
+            return d - 1
+        }
+        if (k == OP_FNEG) {
+            take([d - 1], [RAX])
+            bytesOf([72, 15, 186, 248, 63], a)
+            drop(1)
+            push(V_ACC, 0)
+            return d
+        }
+        if (k == OP_I2F) {
+            take([d - 1], [RAX])
+            bytesOf([242, 72, 15, 42, 192, 102, 72, 15, 126, 192], a)
+            drop(1)
+            push(V_ACC, 0)
+            return d
+        }
+        if (k == OP_F2I) {
+            take([d - 1], [RAX])
+            bytesOf([102, 72, 15, 110, 192, 242, 72, 15, 44, 192], a)
             drop(1)
             push(V_ACC, 0)
             return d

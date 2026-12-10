@@ -1187,6 +1187,11 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
             } else {
                 e("fmov d0, x0")
                 e("fcvtzs x0, d0")
+                e("fcmp d0, d0")
+                e("movz x16, #0x8000, lsl #48")
+                e("csel x0, x16, x0, vs")
+                e("cmn x0, #1")
+                e("csel x0, x16, x0, vs")
             }
         } else if (k is HKind.Call) {
             var size = argArea(k.args)

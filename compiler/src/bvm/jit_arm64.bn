@@ -49,6 +49,18 @@ const SMULH = 0x9B407C00
 
 const KIND_FREED = 238
 
+/** `fadd`, `fsub`, `fmul` and `fdiv` of d0 and d1 into d0, in the order of `OP_FADD` to `OP_FDIV`. */
+const FLOAT_OPS = [0x1E612800, 0x1E613800, 0x1E610800, 0x1E611800]
+
+/** `cset x9` after `fcmp d0, d1` for ==, !=, <, <=, > and >=, false when either is NaN except for !=. */
+const FLOAT_CSET = [0x9A9F17E9, 0x9A9F07E9, 0x9A9F57E9, 0x9A9F87E9, 0x9A9FD7E9, 0x9A9FB7E9]
+
+/**
+ * `fcvtzs x9, d0`, then the smallest int for NaN and numbers out of range like on x86-64 and in the interpreter,
+ * where arm64 would give 0 or the largest int.
+ */
+const FLOAT_TO_INT = [0x9E780009, 0x1E602000, 0xD2F00010, 0x9A896209, 0xB100053F, 0x9A896209]
+
 fun ins(a: Asm, w: int) {
     a.i32(w)
 }
@@ -1006,6 +1018,51 @@ pub def struct JobA64(fi: int, prog: int, h: Helpers, macos: bool) :: Job(fi, pr
             patch(a, s2, a.pos())
             fallback(pc, [ACC])
             patch(a, done, a.pos())
+            drop(1)
+            push(V_ACC, 0)
+            return d
+        }
+        if (k >= OP_FADD && k <= OP_FDIV) {
+            take([d - 2, d - 1], [ACC, T1])
+            ins(a, 0x9E670120)
+            ins(a, 0x9E670141)
+            ins(a, FLOAT_OPS[k - OP_FADD])
+            ins(a, 0x9E660009)
+            drop(2)
+            push(V_ACC, 0)
+            return d - 1
+        }
+        if (k == OP_FCMP) {
+            take([d - 2, d - 1], [ACC, T1])
+            ins(a, 0x9E670120)
+            ins(a, 0x9E670141)
+            ins(a, 0x1E612000)
+            ins(a, FLOAT_CSET[x])
+            drop(2)
+            push(V_ACC, 0)
+            return d - 1
+        }
+        if (k == OP_FNEG) {
+            take([d - 1], [ACC])
+            ins(a, 0xD2410129)
+            drop(1)
+            push(V_ACC, 0)
+            return d
+        }
+        if (k == OP_I2F) {
+            take([d - 1], [ACC])
+            ins(a, 0x9E620120)
+            ins(a, 0x9E660009)
+            drop(1)
+            push(V_ACC, 0)
+            return d
+        }
+        if (k == OP_F2I) {
+            take([d - 1], [ACC])
+            ins(a, 0x9E670120)
+            for w in FLOAT_TO_INT {
+                ins(a, w)
+            }
             drop(1)
             push(V_ACC, 0)
             return d
