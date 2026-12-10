@@ -795,19 +795,22 @@ unsafe fun takeFree(sz: int): int {
     if (sz > FREE_MAX || freeLists == 0 || multi()) {
         return 0
     }
-    var at = freeLists + 8 * (sz / 16)
+    var at = freeLists + ((sz >> 4) << 3)
     var p = ld64(at)
     if (p == 0) {
         return 0
     }
     st64(at, ld64(p))
     freeBytes -= sz
-    var q = p
-    var end = p + sz
-    while (q < end) {
-        st64(q, 0)
-        st64(q + 8, 0)
-        q += 16
+    if (sz > 32) {
+        cMemset(p, 0, sz)
+        return p
+    }
+    st64(p, 0)
+    st64(p + 8, 0)
+    if (sz == 32) {
+        st64(p + 16, 0)
+        st64(p + 24, 0)
     }
     return p
 }
@@ -823,7 +826,7 @@ unsafe fun giveFree(p: int, sz: int): bool {
     if (freeLists == 0) {
         freeLists = zalloc(8 * (FREE_MAX / 16 + 1))
     }
-    var at = freeLists + 8 * (sz / 16)
+    var at = freeLists + ((sz >> 4) << 3)
     st64(p, ld64(at))
     st64(at, p)
     freeBytes += sz

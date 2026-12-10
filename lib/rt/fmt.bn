@@ -431,8 +431,9 @@ pub unsafe fun intStr(v: int): int {
     var at = s + STR_BYTES + n
     while (true) {
         at -= 1
-        st8(at, 48 + x % 10)
-        x = x / 10
+        var q = x / 10
+        st8(at, 48 + (x - q * 10))
+        x = q
         if (x == 0) {
             break
         }
