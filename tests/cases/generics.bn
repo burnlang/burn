@@ -191,3 +191,68 @@ var tools = new Tools()
 [string] nothing = tools.empty()
 print(Tools.firstOf(["a", "b"]), Tools.firstOf([7, 8]), tools.pick(["x", "y"], 1), tools.pick([1.5, 2.5], 0), len(nothing))
 print(new Named("n").with(1), new Special("s").with("str"))
+
+def struct Animal(name: string) {
+    fun speak(): string {
+        return name + " makes a sound"
+    }
+
+    fun describe(): string {
+        return "I am " + name
+    }
+}
+
+def struct Pet<T>(name: string, toy: T) : Animal(name) {
+    fun speak(): string {
+        return name + " plays with ${toy}"
+    }
+
+    fun favorite(): T {
+        return toy
+    }
+}
+
+def struct Base<T>(value: T) {
+    fun get(): T {
+        return value
+    }
+
+    fun show(): string {
+        return "base ${value}"
+    }
+}
+
+def struct Derived<T>(value: T, extra: int) : Base<T>(value) {
+    fun show(): string {
+        return "derived ${value} ${extra}"
+    }
+}
+
+def struct Fancy<T>(value: T) : Derived<T>(value, 0) {
+    fun show(): string {
+        return "fancy ${value}"
+    }
+}
+
+def struct IntBase(v: int) : Base<int>(v) {
+}
+
+fun talk(a: Animal): string {
+    return a.speak()
+}
+
+fun showBase<T>(b: Base<T>): string {
+    return b.show()
+}
+
+var pet = new Pet<string>("rex", "ball")
+print(pet.speak(), pet.describe(), pet.favorite())
+print(talk(pet), talk(new Animal("cat")))
+var derived = new Derived<int>(3, 4)
+print(derived.get(), derived.show(), showBase(derived))
+Base<int> asBase = derived
+print(asBase.show(), asBase is Derived<int>)
+var intBase = new IntBase(9)
+print(intBase.get(), intBase.show())
+Base<string> fancy = new Fancy<string>("s")
+print(fancy.show(), showBase(new Fancy<float>(0.5)), fancy.get())

@@ -568,6 +568,9 @@ pub def struct Checker(loaded: Loaded) {
     {int: bool} staticPrivate = {}
     [GenericFn] genericFns = []
     {int: {string: int}} genericMethods = {}
+    {int: bool} extendedRecords = {}
+    {int: bool} extendedGenerics = {}
+    bool structsLinked = false
     [GenericType] genericTypes = []
     [{string: int}] tenv = []
     [PendingInstance] pendingInstances = []
@@ -1716,10 +1719,6 @@ pub def struct Checker(loaded: Loaded) {
             seen.push(t.name)
         }
         if (d is Def.Struct) {
-            var ext = d.s.extends
-            if (ext != null) {
-                error(spanIn(mi, ext.name.span), "generic structs cannot extend other structs yet")
-            }
             if (d.s.kind != StructKind.Normal) {
                 error(span, "abstract and static structs cannot have type parameters")
             }
@@ -2104,6 +2103,7 @@ pub def struct Checker(loaded: Loaded) {
         state[ri] = 1
         var p = types.records[ri].parent
         if (p != null) {
+            completePending(self, p)
             linkStruct(p, state)
             if (state[ri] == 1 && types.records[ri].parent != null) {
                 inheritFields(ri, p)
