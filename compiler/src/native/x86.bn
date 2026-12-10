@@ -962,6 +962,9 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     }
 
     fun immBinary(op: HBinOp, a: HExpr, b: HExpr): bool {
+        if (imm(b) == null && imm(a) != null && (op is HBinOp.IAdd || op is HBinOp.WAdd || op is HBinOp.IMul || op is HBinOp.BitAnd || op is HBinOp.BitOr || op is HBinOp.BitXor)) {
+            return immBinary(op, b, a)
+        }
         var v = imm(b)
         if (v == null) {
             return false
@@ -1719,31 +1722,49 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             return false
         }
         var op = k0.value
+        var base = memBase(args[1])
+        var off = memOffset(args[1])
+        var at = "[rax]"
+        if (off != 0) {
+            at = "[rax + ${off}]"
+        }
         if (op <= 6 || op == 11) {
-            expr(args[1])
+            expr(base)
             if (op == 3) {
-                e("movzx eax, byte ptr [rax]")
+                e("movzx eax, byte ptr ${at}")
             } else if (op == 4) {
-                e("movzx eax, word ptr [rax]")
+                e("movzx eax, word ptr ${at}")
             } else if (op == 5) {
-                e("mov eax, dword ptr [rax]")
+                e("mov eax, dword ptr ${at}")
             } else {
-                e("mov rax, qword ptr [rax]")
+                e("mov rax, qword ptr ${at}")
             }
             return true
         }
-        expr(args[1])
-        e("push rax")
-        expr(args[2])
-        e("pop rcx")
-        if (op == 7) {
-            e("mov byte ptr [rcx], al")
-        } else if (op == 8) {
-            e("mov word ptr [rcx], ax")
-        } else if (op == 9) {
-            e("mov dword ptr [rcx], eax")
+        var v = args[2]
+        var src = ["cl", "cx", "ecx", "rcx"]
+        if (isSimple(v)) {
+            expr(base)
+            simpleLoad(v, "rcx")
+        } else if (isSimple(base)) {
+            expr(v)
+            e("mov rcx, rax")
+            simpleLoad(base, "rax")
         } else {
-            e("mov qword ptr [rcx], rax")
+            expr(base)
+            e("push rax")
+            expr(v)
+            e("mov rcx, rax")
+            e("pop rax")
+        }
+        if (op == 7) {
+            e("mov byte ptr ${at}, ${src[0]}")
+        } else if (op == 8) {
+            e("mov word ptr ${at}, ${src[1]}")
+        } else if (op == 9) {
+            e("mov dword ptr ${at}, ${src[2]}")
+        } else {
+            e("mov qword ptr ${at}, ${src[3]}")
         }
         e("xor eax, eax")
         return true

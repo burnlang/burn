@@ -730,6 +730,9 @@ fun varDecl(c: Checker, name: Ident, ty: TypeExpr?, init: Expr?, isConst: bool, 
             var sym = e.sym
             if (sym is ValSym.Global && sameSpan(e.span, nspan)) {
                 c.globals[sym.id].ty = t
+                if (isConst) {
+                    c.globals[sym.id].value = literalValue(value, t)
+                }
                 bindFutures(c, mark, GLOBAL_KEY + sym.id, t)
                 if (narrowable(c, t, vty)) {
                     ctx.narrow[GLOBAL_KEY + sym.id] = vty
@@ -882,4 +885,26 @@ fun forIn(c: Checker, binding: Ident, index: Ident?, iter: ForIter, body: Block,
     c.ctx().narrow = before
     popScope(c)
     return out
+}
+
+/** The number or bool that constant initializer `v` of type `t` always gives, so reads can use it directly; null for anything else. */
+fun literalValue(v: HExpr, t: int): HExpr? {
+    if (v.ty != t) {
+        return null
+    }
+    var k = v.kind
+    if (k is HKind.Int || k is HKind.Float || k is HKind.Bool) {
+        return v
+    }
+    if (k is HKind.Unary) {
+        var x = k.value.kind
+        var op = k.op
+        if (op is HUnOp.INeg && x is HKind.Int && x.value != -9223372036854775807 - 1) {
+            return hexpr(HKind.Int(-x.value), t)
+        }
+        if (op is HUnOp.FNeg && x is HKind.Float) {
+            return hexpr(HKind.Float(-x.value), t)
+        }
+    }
+    return null
 }

@@ -85,6 +85,7 @@ pub def type GlobalInfo {
     bool isConst
     int module
     SrcSpan span
+    HExpr? value
 }
 
 pub def type StructDecl {
@@ -2730,7 +2731,7 @@ pub def struct Checker(loaded: Loaded) {
                 ty = literalType(sv.init)
             }
             var g = len(globals)
-            globals.push(GlobalInfo { name: "${name.name}.${n}", ty: ty, isConst: sv.isConst, module: mi, span: spanIn(mi, sv.name.span) })
+            globals.push(GlobalInfo { name: "${name.name}.${n}", ty: ty, isConst: sv.isConst, module: mi, span: spanIn(mi, sv.name.span), value: null })
             if (sv.vis == Vis.Priv) {
                 staticPrivate[g] = true
             }
@@ -3182,7 +3183,7 @@ pub def struct Checker(loaded: Loaded) {
             var sk = kind.stmt.kind
             if (sk is StmtKind.Var) {
                 var g = len(globals)
-                globals.push(GlobalInfo { name: sk.name.name, ty: null, isConst: sk.isConst, module: mi, span: spanIn(mi, sk.name.span) })
+                globals.push(GlobalInfo { name: sk.name.name, ty: null, isConst: sk.isConst, module: mi, span: spanIn(mi, sk.name.span), value: null })
                 addValue(mi, sk.name.name, ValSym.Global(g), item.vis, spanIn(mi, sk.name.span))
                 if (len(item.annotations) > 0) {
                     for a in resolveAnnotations(mi, item.annotations, Site.Global) {

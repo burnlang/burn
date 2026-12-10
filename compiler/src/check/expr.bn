@@ -329,6 +329,10 @@ pub fun invalidateGlobals(c: Checker) {
 }
 
 pub fun readGlobal(c: Checker, g: int, t: int): HExpr {
+    var lit = c.globals[g].value
+    if (lit != null) {
+        return hexpr(lit.kind, lit.ty)
+    }
     var e = hexpr(HKind.Global(g), t)
     if (len(c.fx) == 0) {
         return e
