@@ -1,0 +1,31 @@
+fun ops(a: float, b: float): string {
+    var s = "${a + b} ${a - b} ${a * b} ${a / b} ${-a}"
+    s += " ${a == b} ${a != b} ${a < b} ${a <= b} ${a > b} ${a >= b}"
+    return s
+}
+
+fun conv(x: float): int {
+    return toInt(x)
+}
+
+fun main() {
+    var nan = 0.0 / 0.0
+    var inf = 1.0 / 0.0
+    [float] xs = [1.5, -2.25, 0.0, -0.0, nan, inf, -inf, 1e300, 3.0]
+    for round in 0..3 {
+        for a in xs {
+            for b in xs {
+                print(ops(a, b))
+            }
+            if (a == a && a < 1e15 && a > -1e15) {
+                print(conv(a), toFloat(conv(a)))
+            }
+        }
+    }
+    print(conv(-1.99), conv(1.99), conv(123456789.75), conv(-0.5))
+    var acc = 0.0
+    for i in 0..1000 {
+        acc = acc * 0.5 + toFloat(i % 7) - 1.25
+    }
+    print(acc)
+}
