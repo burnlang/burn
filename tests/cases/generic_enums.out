@@ -1,0 +1,15 @@
+ok 12
+value 12
+err not a number: x
+Result<float, string>.Ok(2.5)
+some a
+Maybe<string>.Nothing Maybe<string>.Some("a")
+Maybe<int>.Some Maybe<int>.Some(3)
+bare ok 1
+bare err not a number: y
+bare ok 5
+6
+ok 3 err no
+Result<Result<int, string>, bool>.Ok(Result<int, string>.Ok(4)) Result<Result<int, string>, bool>.Err(true)
+inner 8
+List<string>.Cons

@@ -341,7 +341,7 @@ pub fun condOf(c: Checker, e: Expr): Cond {
     }
     if (k is ExprKind.Is) {
         var h = exprRaw(c, k.value)
-        var t = c.resolveType(k.ty)
+        var t = typeAgainst(c, k.ty, h.ty)
         [Narrow] whenTrue = []
         [Narrow] whenFalse = []
         var slot = localOf(c, k.value)

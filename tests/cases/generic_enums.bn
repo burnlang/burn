@@ -1,0 +1,98 @@
+def enum Result<T, E> {
+    Ok(value: T),
+    Err(error: E)
+}
+
+def enum Maybe<T> {
+    Some(value: T),
+    Nothing
+}
+
+def enum List<T> {
+    Cons(head: T, tail: List<T>),
+    Empty
+}
+
+fun sum(l: List<int>): int {
+    return match l {
+        List.Cons(h, t) => h + sum(t)
+        List.Empty => 0
+    }
+}
+
+fun show(r: Result<[int], string>): string {
+    return match r {
+        Result.Ok(xs) => "ok ${len(xs)}"
+        Result.Err(e) => "err ${e}"
+    }
+}
+
+fun wrap(x: int): Result<Result<int, string>, bool> {
+    if (x < 0) {
+        return Result.Err(true)
+    }
+    return Result.Ok(Result.Ok(x))
+}
+
+fun parse(s: string): Result<int, string> {
+    if (!isInt(s)) {
+        return Result.Err("not a number: " + s)
+    }
+    return Result.Ok(toInt(s))
+}
+
+fun first(xs: [string]): Maybe<string> {
+    if (len(xs) == 0) {
+        return Maybe.Nothing
+    }
+    return Maybe.Some(xs[0])
+}
+
+fun describe(r: Result<int, string>): string {
+    return match r {
+        Result.Ok(v) => "ok ${v}"
+        Result.Err(e) => "err ${e}"
+    }
+}
+
+fun main() {
+    for s in ["12", "x"] {
+        var r = parse(s)
+        print(describe(r))
+        if (r is Result.Ok) {
+            print("value", r.value)
+        }
+    }
+    Result<float, string> f = Result.Ok(2.5)
+    print(f)
+    var m = first(["a", "b"])
+    match m {
+        Maybe.Some(v) => print("some", v)
+        Maybe.Nothing => print("nothing")
+    }
+    var n = first([])
+    print(n, m)
+    var inferred = Maybe.Some(3)
+    print(typeOf(inferred), inferred)
+    [Result<int, string>] all = [parse("1"), parse("y"), Result.Ok(5)]
+    for x in all {
+        match x {
+            Ok(v) => print("bare ok", v)
+            Err(e) => print("bare err", e)
+        }
+    }
+
+    List<int> l = List.Cons(1, List.Cons(2, List.Cons(3, List.Empty)))
+    print(sum(l))
+    print(show(Result.Ok([1, 2, 3])), show(Result.Err("no")))
+    print(wrap(4), wrap(-1))
+    var w = wrap(7)
+    if (w is Result.Ok) {
+        var inner = w.value
+        if (inner is Result.Ok) {
+            print("inner", inner.value + 1)
+        }
+    }
+    var names = List.Cons("a", List.Empty)
+    print(typeOf(names))
+}

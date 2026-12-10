@@ -201,7 +201,7 @@ def struct Writer() {
                 close()
             }
             Def.Struct(s) => structDef(s)
-            Def.Enum(name, variants) => {
+            Def.Enum(name, variants, tparams) => {
                 open("", "Enum ${id(name)}")
                 for v in variants {
                     open("variant", id(v.name))

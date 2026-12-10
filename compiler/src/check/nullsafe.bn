@@ -76,7 +76,7 @@ pub fun safeGet(c: Checker, obj: Expr, name: Ident, args: [Expr]?, span: SrcSpan
     var tmp = bindTemp(c, o, narrowed, obj.span)
     HExpr access = errExpr()
     if (args == null) {
-        access = fieldExpr(c, tmp.read, name, span)
+        access = fieldExpr(c, tmp.read, name, span, null)
     } else {
         access = methodCall(c, tmp.read, name, args, span, null)
     }

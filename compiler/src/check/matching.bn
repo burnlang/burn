@@ -571,7 +571,7 @@ fun patternCond(c: Checker, pat: Pattern, val: HExpr, key: int?, tmp: int?, vari
         return PatResult { cond: andExpr(lo, hi), facts: facts, key: null, binds: [] }
     }
     if (pat is Pattern.Is) {
-        var t = c.resolveType(pat.ty)
+        var t = typeAgainst(c, pat.ty, val.ty)
         var cond = isCheck(c, val, t, c.sp(pat.ty.span))
         if (key != null) {
             var declared = declaredOf(c, key)
@@ -627,6 +627,12 @@ fun variantPattern(c: Checker, e: Expr, en: IfaceDef): VariantPat? {
     } else if (hk is ExprKind.Field) {
         if (typeIdent(c, hk.obj) == en.ty) {
             name = hk.name
+        } else {
+            var ge = genericEnumIdent(c, hk.obj)
+            var io = c.instanceOf[en.ty]
+            if (ge != null && io != null && io.gid == ge) {
+                name = hk.name
+            }
         }
     }
     if (name == null) {
