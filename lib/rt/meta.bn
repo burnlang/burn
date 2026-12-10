@@ -217,7 +217,10 @@ pub unsafe fun typeCount(): int {
 
 /** The kind of type `t` (`D_*`), `D_ERROR` for a type the table does not have. */
 pub unsafe fun kindOf(t: int): int {
-    var m = metaCurrent()
+    var m = current
+    if (m == 0) {
+        m = metaCurrent()
+    }
     if (t < 0 || t >= ld64(m + M_COUNT)) {
         return D_ERROR
     }
@@ -226,7 +229,10 @@ pub unsafe fun kindOf(t: int): int {
 
 /** The element type of an array, the key type of a map, the inner type of an optional or future, or the code of a sized number. */
 pub unsafe fun descA(t: int): int {
-    var m = metaCurrent()
+    var m = current
+    if (m == 0) {
+        m = metaCurrent()
+    }
     if (t < 0 || t >= ld64(m + M_COUNT)) {
         return 0
     }
@@ -235,7 +241,10 @@ pub unsafe fun descA(t: int): int {
 
 /** The value type of a map, or whether a record is a struct (`1`) rather than a plain type. */
 pub unsafe fun descB(t: int): int {
-    var m = metaCurrent()
+    var m = current
+    if (m == 0) {
+        m = metaCurrent()
+    }
     if (t < 0 || t >= ld64(m + M_COUNT)) {
         return 0
     }
@@ -243,7 +252,10 @@ pub unsafe fun descB(t: int): int {
 }
 
 pub unsafe fun info(t: int): int {
-    var m = metaCurrent()
+    var m = current
+    if (m == 0) {
+        m = metaCurrent()
+    }
     if (t < 0 || t >= ld64(m + M_COUNT)) {
         return 0
     }
@@ -259,6 +271,58 @@ pub unsafe fun managed(t: int): bool {
 pub unsafe fun isUnboxed(t: int): bool {
     var k = kindOf(t)
     return k == D_INT || k == D_FLOAT || k == D_NUM || k == D_BOOL || k == D_ENUM || k == D_FUNC || k == D_VOID
+}
+
+var maskMeta = 0
+var masks = 0
+var maskCount = 0
+
+/**
+ * The fields of record `t` that hold objects, as bits (bit `i` for field `i`), or -1 when the record has more than
+ * 62 fields; 0 for a type that is not a record. Kept per type, since freeing an object asks for it every time.
+ */
+pub unsafe fun managedFields(t: int): int {
+    if (current == maskMeta && t >= 0 && t < maskCount) {
+        var v = ld64(masks + 8 * t)
+        if (v != 0) {
+            return v >> 1
+        }
+    }
+    return findManagedFields(t)
+}
+
+unsafe fun findManagedFields(t: int): int {
+    var m = metaCurrent()
+    var count = ld64(m + M_COUNT)
+    if (m != maskMeta || count != maskCount) {
+        if (masks != 0) {
+            cFree(masks)
+        }
+        masks = zalloc(8 * count + 8)
+        maskCount = count
+        maskMeta = m
+    }
+    var mask = 0
+    if (kindOf(t) == D_RECORD) {
+        var nf = fieldCount(t)
+        if (nf > 62) {
+            mask = -1
+        } else {
+            for i in 0..nf {
+                if (managed(fieldType(t, i))) {
+                    mask = mask | (1 << i)
+                }
+            }
+        }
+    }
+    if (t >= 0 && t < maskCount) {
+        if (mask < 0) {
+            st64(masks + 8 * t, -1)
+        } else {
+            st64(masks + 8 * t, mask * 2 + 1)
+        }
+    }
+    return mask
 }
 
 pub unsafe fun fieldCount(t: int): int {

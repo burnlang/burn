@@ -26,6 +26,7 @@ def type Pass {
     [Temps] scopes
     [int] freeManaged
     [int] freeRaw
+    int takeSlot
 }
 
 /** Whether values of the type are reference counted, like `managed` in `own.rs`. */
@@ -208,6 +209,95 @@ fun reads(types: Types, e: HExpr, p: Probe): bool {
         return readsStmts(types, k.stmts, p) || reads(types, k.value, p)
     }
     return false
+}
+
+/** How many times `e` reads local `slot`, counting a read inside a loop as two. */
+fun countLocal(e: HExpr, slot: int): int {
+    var k = e.kind
+    if (k is HKind.Local) {
+        if (k.slot == slot) {
+            return 1
+        }
+        return 0
+    }
+    if (k is HKind.SetLocal) {
+        return countLocal(k.value, slot)
+    }
+    if (k is HKind.SetGlobal) {
+        return countLocal(k.value, slot)
+    }
+    if (k is HKind.Unary) {
+        return countLocal(k.value, slot)
+    }
+    if (k is HKind.Conv) {
+        return countLocal(k.value, slot)
+    }
+    if (k is HKind.GetField) {
+        return countLocal(k.obj, slot)
+    }
+    if (k is HKind.ArrLen) {
+        return countLocal(k.value, slot)
+    }
+    if (k is HKind.BoxVal) {
+        return countLocal(k.value, slot)
+    }
+    if (k is HKind.Retain) {
+        return countLocal(k.value, slot)
+    }
+    if (k is HKind.Release) {
+        return countLocal(k.value, slot)
+    }
+    if (k is HKind.Binary) {
+        return countLocal(k.left, slot) + countLocal(k.right, slot)
+    }
+    if (k is HKind.And) {
+        return countLocal(k.left, slot) + countLocal(k.right, slot)
+    }
+    if (k is HKind.Or) {
+        return countLocal(k.left, slot) + countLocal(k.right, slot)
+    }
+    if (k is HKind.Index) {
+        return countLocal(k.obj, slot) + countLocal(k.index, slot)
+    }
+    if (k is HKind.SetField) {
+        return countLocal(k.obj, slot) + countLocal(k.value, slot)
+    }
+    if (k is HKind.SetIndex) {
+        return countLocal(k.obj, slot) + countLocal(k.index, slot) + countLocal(k.value, slot)
+    }
+    if (k is HKind.Call) {
+        return countAll(k.args, slot)
+    }
+    if (k is HKind.CallIface) {
+        return countAll(k.args, slot)
+    }
+    if (k is HKind.Rt) {
+        return countAll(k.args, slot)
+    }
+    if (k is HKind.Spawn) {
+        return countAll(k.args, slot)
+    }
+    if (k is HKind.NewStruct) {
+        return countAll(k.args, slot)
+    }
+    if (k is HKind.NewArray) {
+        return countAll(k.items, slot)
+    }
+    if (k is HKind.CallIndirect) {
+        return countLocal(k.callee, slot) + countAll(k.args, slot)
+    }
+    if (k is HKind.Seq) {
+        return 2
+    }
+    return 0
+}
+
+fun countAll(xs: [HExpr], slot: int): int {
+    var n = 0
+    for x in xs {
+        n += countLocal(x, slot)
+    }
+    return n
 }
 
 fun writesLocal(types: Types, e: HExpr, slot: int): bool {
@@ -451,6 +541,11 @@ fun stmt(p: Pass, s: HStmt, out: [HStmt]): void {
         if (!isManaged(p, v.ty)) {
             pushScope(p)
             var v2 = expr(p, v, Want.Borrowed)
+            if (!hasOwned && !scopeHasTemps(p)) {
+                popScope(p, out)
+                out.push(HStmt.Return(v2))
+                return
+            }
             var t = v2.ty
             var tr = newSlot(p, t, false)
             out.push(HStmt.Eval(setL(tr, v2)))
@@ -535,8 +630,16 @@ fun assignLocal(p: Pass, s: int, ty: int, v: HExpr, out: [HStmt]) {
     }
     var safe = !writesLocal(p.types, v, s)
     var old = raw(p, ty)
+    var outer = p.takeSlot
+    var moves = safe && countLocal(v, s) == 1
+    if (moves) {
+        p.takeSlot = s
+    } else {
+        p.takeSlot = -1
+    }
     var v2 = expr(p, v, Want.Owned)
-    if (safe) {
+    p.takeSlot = outer
+    if (safe && !moves) {
         out.push(HStmt.Eval(setL(old, local(s, ty))))
         out.push(HStmt.Eval(setL(s, v2)))
     } else {
@@ -699,6 +802,11 @@ fun expr(p: Pass, e: HExpr, want: Want): HExpr {
     var k = e.kind
     if (k is HKind.Int || k is HKind.TypeId || k is HKind.LocId || k is HKind.Float || k is HKind.Bool || k is HKind.Str || k is HKind.Null || k is HKind.FuncRef) {
         return e
+    }
+    if (k is HKind.Local && k.slot == p.takeSlot && want == Want.Owned) {
+        p.takeSlot = -1
+        var tk = raw(p, ty)
+        return seqOf([HStmt.Eval(setL(tk, e)), HStmt.Eval(setL(k.slot, nullOf(ty)))], local(tk, ty))
     }
     if (k is HKind.Local || k is HKind.Global) {
         return borrowed(p, e, want)
@@ -967,7 +1075,7 @@ fun lowerFunc(types: Types, f: HFunc, mayFree: [bool]): HFunc {
     for i in 0..len(f.locals) {
         owned.push(managed(types, f.locals[i]) && (i >= nparams || assigned[i] || f.isAsync) && !borrowed[i])
     }
-    var p = Pass { types: types, locals: slice(f.locals, 0, len(f.locals)), owned: owned, scopes: [], freeManaged: [], freeRaw: [] }
+    var p = Pass { types: types, locals: slice(f.locals, 0, len(f.locals)), owned: owned, scopes: [], freeManaged: [], freeRaw: [], takeSlot: -1 }
     var out = block(p, f.body)
     if (!diverges(out)) {
         extend(out, releaseAll(p))

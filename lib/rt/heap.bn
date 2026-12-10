@@ -673,11 +673,26 @@ unsafe fun dropChildren(o: int, ws: int) {
         return
     }
     if (k == K_STRUCT) {
-        if (kindOf(t) != D_RECORD) {
+        var mask = managedFields(t)
+        if (mask == 0) {
+            return
+        }
+        var n = (sizeOf(o) - HDR) / 8
+        if (mask > 0) {
+            if (n < 62) {
+                mask = mask & ((1 << n) - 1)
+            }
+            var at = o + HDR
+            while (mask != 0) {
+                if ((mask & 1) != 0) {
+                    dropChild(ws, ld64(at))
+                }
+                mask = mask >> 1
+                at += 8
+            }
             return
         }
         var nf = fieldCount(t)
-        var n = (sizeOf(o) - HDR) / 8
         if (nf < n) {
             n = nf
         }
@@ -769,11 +784,11 @@ pub unsafe fun freeObj(p: int) {
 }
 
 var freeLists = 0
-var freeCounts = 0
+var freeBytes = 0
 
-/** The size of the largest objects kept for reuse, and how many of each size are kept at most. */
+/** The size of the largest objects kept for reuse, and how many bytes of them are kept at most. */
 const FREE_MAX = 128
-const FREE_KEEP = 4096
+const FREE_KEEP = 16777216
 
 /** A freed object of `sz` bytes to reuse, cleared, or 0: small objects are kept while only one thread runs. */
 unsafe fun takeFree(sz: int): int {
@@ -786,9 +801,14 @@ unsafe fun takeFree(sz: int): int {
         return 0
     }
     st64(at, ld64(p))
-    var ct = freeCounts + 8 * (sz / 16)
-    st64(ct, ld64(ct) - 1)
-    cMemset(p, 0, sz)
+    freeBytes -= sz
+    var q = p
+    var end = p + sz
+    while (q < end) {
+        st64(q, 0)
+        st64(q + 8, 0)
+        q += 16
+    }
     return p
 }
 
@@ -797,18 +817,16 @@ unsafe fun giveFree(p: int, sz: int): bool {
     if (sz > FREE_MAX || sz < 16 || rcMt != 0 || checkMode != 0) {
         return false
     }
+    if (freeBytes + sz > FREE_KEEP) {
+        return false
+    }
     if (freeLists == 0) {
         freeLists = zalloc(8 * (FREE_MAX / 16 + 1))
-        freeCounts = zalloc(8 * (FREE_MAX / 16 + 1))
-    }
-    var ct = freeCounts + 8 * (sz / 16)
-    if (ld64(ct) >= FREE_KEEP) {
-        return false
     }
     var at = freeLists + 8 * (sz / 16)
     st64(p, ld64(at))
     st64(at, p)
-    st64(ct, ld64(ct) + 1)
+    freeBytes += sz
     return true
 }
 

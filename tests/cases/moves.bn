@@ -1,0 +1,59 @@
+def struct Node(v: int, next: Node?) {}
+
+def struct Pair(left: string, right: [string]) {}
+
+fun build(n: int): Node? {
+    Node? head = null
+    for i in 0..n {
+        head = new Node(i, head)
+    }
+    return head
+}
+
+fun sum(n: Node?): int {
+    var t = 0
+    var cur = n
+    while (cur != null) {
+        t += cur.v
+        cur = cur.next
+    }
+    return t
+}
+
+fun pick(c: bool, a: Node?, b: Node?): Node? {
+    if (c) {
+        return a
+    }
+    return b
+}
+
+fun main() {
+    var h = build(100)
+    print(sum(h))
+    var keep = h
+    h = new Node(1000, h)
+    print(sum(h), sum(keep))
+    h = new Node(2000, pick(true, h, null))
+    print(sum(h))
+    var p = new Pair("a", ["b"])
+    var words = p.right
+    words = ["x", words[0]]
+    print(words, p.right)
+    var s = "start"
+    s = s + "/" + s
+    print(s)
+    [Node] all = []
+    var n = new Node(7, null)
+    n = new Node(8, n)
+    all.push(n)
+    n = new Node(9, n)
+    print(sum(n), sum(all[0]), len(all))
+    var cyc = new Node(1, null)
+    cyc = new Node(2, cyc)
+    var second = cyc.next
+    if (second != null) {
+        second.next = cyc
+    }
+    cyc = new Node(3, null)
+    print(cyc.v)
+}
