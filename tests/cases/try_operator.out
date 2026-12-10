@@ -1,0 +1,8 @@
+Result<Config, string>.Ok(Config { port: 8080, host: "localhost" }) Result<Config, string>.Err("`http` is not a number") Result<Config, string>.Err("99999 is not a port")
+Result<int, string>.Ok(3) Result<int, string>.Err("`b` is not a number") Result<int, string>.Err("`a` is not a number")
+h null null
+c null null
+Result<int, string>.Ok(6) Result<int, string>.Err("`x` is not a number")
+Result<string, string>.Ok("localhost:80") Result<string, string>.Err("`http` is not a number")
+true false 80 8080 `z` is not a number
+Result<int, string>.Ok(1) Result<int, string>.Err("no such user")

@@ -1,0 +1,13 @@
+import "std/result"
+
+fun parse(s: string): Result<int, string> {
+    return Result.Ok(1)
+}
+
+fun total(s: string): int {
+    return parse(s)?
+}
+
+fun main() {
+    print(total("1"))
+}

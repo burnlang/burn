@@ -323,6 +323,7 @@ pub def enum ExprKind {
     Await(value: Expr),
     Lambda(decl: FunDecl),
     NotNull(value: Expr),
+    Try(value: Expr),
     New(ty: Ident, targs: [TypeExpr], args: [Expr]),
     SafeGet(obj: Expr, name: Ident, args: [Expr]?),
     Coalesce(left: Expr, right: Expr),
