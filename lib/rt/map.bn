@@ -14,6 +14,7 @@ priv const D_LEN = 16
 priv const D_CAP = 24
 priv const D_TABLE = 32
 priv const D_SLOTS = 40
+priv const D_MODE = 48
 
 priv const KEY_PLAIN = 0
 priv const KEY_STRING = 1
@@ -22,7 +23,7 @@ priv const KEY_ANY = 2
 /** A new, empty map of type `t`. */
 pub unsafe fun mapNew(t: int): int {
     var p = allocObj(K_MAP, t, HDR + 8)
-    var d = zalloc(48)
+    var d = zalloc(56)
     var cap = 8
     st64(d + D_KEYS, zalloc(8 * cap))
     st64(d + D_VALS, zalloc(8 * cap))
@@ -30,6 +31,7 @@ pub unsafe fun mapNew(t: int): int {
     st64(d + D_TABLE, zalloc(16 * 16))
     st64(d + D_SLOTS, 16)
     st64(p + HDR, d)
+    st64(d + D_MODE, keyModeOf(t))
     return p
 }
 
@@ -69,8 +71,13 @@ pub unsafe fun mapValueType(m: int): int {
     return TID_INT
 }
 
-unsafe fun keyMode(m: int): int {
-    var k = kindOf(mapKeyType(m))
+/** How a map of type `t` compares its keys, kept in the map so that lookups do not ask the type table. */
+unsafe fun keyModeOf(t: int): int {
+    var kt = TID_STR
+    if (kindOf(t) == D_MAP) {
+        kt = descA(t)
+    }
+    var k = kindOf(kt)
     if (k == D_STR) {
         return KEY_STRING
     }
@@ -78,6 +85,10 @@ unsafe fun keyMode(m: int): int {
         return KEY_ANY
     }
     return KEY_PLAIN
+}
+
+unsafe fun keyMode(m: int): int {
+    return ld64(dataOf(m) + D_MODE)
 }
 
 /** Whether key `k` of a map with key mode `mode` is compared as bytes (a string) rather than as 64 bits. */
@@ -155,7 +166,10 @@ unsafe fun keysEqual(mode: int, a: int, b: int): bool {
 /** The position of key `k` in map `m`, or -1. */
 pub unsafe fun mapFind(m: int, k: int): int {
     var d = dataOf(m)
-    var mode = keyMode(m)
+    var mode = ld64(d + D_MODE)
+    if (mode == KEY_STRING) {
+        return findText(d, k)
+    }
     var h = keyHash(mode, k)
     var slots = ld64(d + D_SLOTS)
     var table = ld64(d + D_TABLE)
@@ -169,6 +183,30 @@ pub unsafe fun mapFind(m: int, k: int): int {
         }
         if (ld64(e) == h && keysEqual(mode, ld64(keys + 8 * (pos - 1)), k)) {
             return pos - 1
+        }
+        i = (i + 1) & (slots - 1)
+    }
+}
+
+/** `mapFind` for a map with string keys: compares lengths and bytes directly. */
+unsafe fun findText(d: int, k: int): int {
+    var n = ld64(k + STR_LEN)
+    var h = hashBytes(k + STR_BYTES, n) | 1
+    var slots = ld64(d + D_SLOTS)
+    var table = ld64(d + D_TABLE)
+    var keys = ld64(d + D_KEYS)
+    var i = h & (slots - 1)
+    while (true) {
+        var e = table + 16 * i
+        var pos = ld64(e + 8)
+        if (pos == 0) {
+            return -1
+        }
+        if (ld64(e) == h) {
+            var x = ld64(keys + 8 * (pos - 1))
+            if (x == k || (ld64(x + STR_LEN) == n && cMemcmp(x + STR_BYTES, k + STR_BYTES, n) == 0)) {
+                return pos - 1
+            }
         }
         i = (i + 1) & (slots - 1)
     }

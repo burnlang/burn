@@ -298,11 +298,28 @@ pub unsafe fun allocObj(kind: int, tid: int, size: int): int {
     if (sz > 4294967295) {
         fatalError("out of memory: a single value is larger than 4 GB", -1)
     }
-    var c = counterBlock()
-    if (ld64(c + 16) >= threshold() || ld64(c + 8) > maxHeap()) {
+    var c = counters
+    if (c == 0) {
+        c = counterBlock()
+    }
+    var limit = thresholdBytes
+    if (limit < 0) {
+        limit = threshold()
+    }
+    var most = maxHeapBytes
+    if (most < 0) {
+        most = maxHeap()
+    }
+    if (ld64(c + 16) >= limit || ld64(c + 8) > most) {
         safePoint()
     }
-    var p = zalloc(sz)
+    var p = 0
+    if (rcMt == 0 && sz <= FREE_MAX && freeLists != 0) {
+        p = takeFree(sz)
+    }
+    if (p == 0) {
+        p = zalloc(sz)
+    }
     var track = 0
     if (kind == K_BOX) {
         track = info(tid) & I_BOX_TRACK
@@ -316,7 +333,12 @@ pub unsafe fun allocObj(kind: int, tid: int, size: int): int {
     if (track != 0) {
         st8(p + 2, F_TRACK)
     }
-    account(sz)
+    if (rcMt == 0) {
+        st64(c + 8, ld64(c + 8) + sz)
+        st64(c + 16, ld64(c + 16) + sz)
+    } else {
+        account(sz)
+    }
     return p
 }
 
@@ -729,15 +751,65 @@ pub unsafe fun freeObj(p: int) {
     } else if (k == K_FUTURE) {
         futureFree(p)
     }
-    var size = sizeOf(p)
-    unaccount(size)
-    if (checking()) {
+    var size = ld32(p + 8)
+    if (rcMt == 0 && counters != 0) {
+        st64(counters + 8, ld64(counters + 8) - size)
+    } else {
+        unaccount(size)
+    }
+    if (checkMode == 1 || (checkMode < 0 && checking())) {
         st8(p, K_FREED)
         st32(p + 12, 57005)
         cMemset(p + HDR, 238, size - HDR)
         return
     }
-    cFree(p)
+    if (!giveFree(p, size)) {
+        cFree(p)
+    }
+}
+
+var freeLists = 0
+var freeCounts = 0
+
+/** The size of the largest objects kept for reuse, and how many of each size are kept at most. */
+const FREE_MAX = 128
+const FREE_KEEP = 4096
+
+/** A freed object of `sz` bytes to reuse, cleared, or 0: small objects are kept while only one thread runs. */
+unsafe fun takeFree(sz: int): int {
+    if (sz > FREE_MAX || freeLists == 0 || multi()) {
+        return 0
+    }
+    var at = freeLists + 8 * (sz / 16)
+    var p = ld64(at)
+    if (p == 0) {
+        return 0
+    }
+    st64(at, ld64(p))
+    var ct = freeCounts + 8 * (sz / 16)
+    st64(ct, ld64(ct) - 1)
+    cMemset(p, 0, sz)
+    return p
+}
+
+/** Keeps freed object `p` of `sz` bytes for `takeFree`, or gives false when it should go back to C. */
+unsafe fun giveFree(p: int, sz: int): bool {
+    if (sz > FREE_MAX || sz < 16 || rcMt != 0 || checkMode != 0) {
+        return false
+    }
+    if (freeLists == 0) {
+        freeLists = zalloc(8 * (FREE_MAX / 16 + 1))
+        freeCounts = zalloc(8 * (FREE_MAX / 16 + 1))
+    }
+    var ct = freeCounts + 8 * (sz / 16)
+    if (ld64(ct) >= FREE_KEEP) {
+        return false
+    }
+    var at = freeLists + 8 * (sz / 16)
+    st64(p, ld64(at))
+    st64(at, p)
+    st64(ct, ld64(ct) + 1)
+    return true
 }
 
 /** Runs the cycle collector now, for `gc()`. */

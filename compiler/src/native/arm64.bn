@@ -1208,7 +1208,7 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
             e("blr x16")
             addSp(size)
         } else if (k is HKind.Rt) {
-            if (!inlineNum(k.name, k.args) && !inlineMem(k.name, k.args) && !inlinePush(k.name, k.args)) {
+            if (!inlineNum(k.name, k.args) && !inlineMem(k.name, k.args) && !inlinePush(k.name, k.args) && !inlineStrLen(k.name, k.args)) {
                 rtCall(k.name, k.args)
             }
         } else if (k is HKind.Spawn) {
@@ -1391,6 +1391,23 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
         adr("x10", sym("burn_rc_mt"))
         e("ldrb w10, [x10]")
         e("cbnz w10, ${slow}")
+    }
+
+    /** `len` of a string without calling the runtime when it is ASCII, where its length in bytes is its length in characters. */
+    fun inlineStrLen(f: string, args: [HExpr]): bool {
+        if (f != "StrLen" || len(args) != 1) {
+            return false
+        }
+        expr(args[0])
+        var slow = l()
+        var done = l()
+        e("ldrb w9, [x0, #2]")
+        e("tst w9, #2")
+        e("b.eq ${slow}")
+        e("ldr x0, [x0, #16]")
+        lbl(done)
+        addCold("${slow}:\n    bl ${sym(rtSym("StrLen"))}\n    b ${done}\n")
+        return true
     }
 
     /** `push` without calling the runtime while the array has room: stores the element, retaining it when it is counted. */

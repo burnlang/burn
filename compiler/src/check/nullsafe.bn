@@ -97,6 +97,12 @@ pub fun safeGet(c: Checker, obj: Expr, name: Ident, args: [Expr]?, span: SrcSpan
     return hexpr(HKind.Seq([tmp.set, choice], local(res, opt)), opt)
 }
 
+/** Whether `h` is a constant or a variable, which can be evaluated before it is known to be needed. */
+fun plainValue(h: HExpr): bool {
+    var k = h.kind
+    return k is HKind.Int || k is HKind.Float || k is HKind.Bool || k is HKind.Str || k is HKind.Local || k is HKind.Global
+}
+
 pub fun coalesce(c: Checker, a: Expr, b: Expr, span: SrcSpan, expected: int?): HExpr {
     int? hint = null
     if (expected != null) {
@@ -127,6 +133,11 @@ pub fun coalesce(c: Checker, a: Expr, b: Expr, span: SrcSpan, expected: int?): H
     var rt = inner
     if (r.ty == T_NULL || (c.types.isNullable(r.ty) && r.ty != T_ANY && inner != T_ANY)) {
         rt = t
+    }
+    var lk = l.kind
+    if (lk is HKind.Rt && lk.name == "MapFind" && len(lk.args) == 3 && rt == inner && inner != T_ANY && !c.types.isNullable(inner) && plainValue(r)) {
+        var dflt = coerce(c, r, inner, c.sp(b.span))
+        return hexpr(HKind.Rt("MapGetOr", [lk.args[0], lk.args[1], dflt]), inner)
     }
     int? narrowed = null
     if (inner != T_ANY) {
