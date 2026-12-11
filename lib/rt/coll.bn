@@ -241,6 +241,12 @@ pub unsafe fun arrContains(a: int, v: int, et: int): int {
 
 @Extern("burn_arr_join")
 pub unsafe fun arrJoin(a: int, sep: int, et: int): int {
+    if (et == TID_STR) {
+        var j = joinStrings(a, sep)
+        if (j != 0) {
+            return j
+        }
+    }
     var b = bufNew()
     for i in 0..arrayLen(a) {
         if (i > 0) {
@@ -256,6 +262,121 @@ pub unsafe fun arrJoin(a: int, sep: int, et: int): int {
         }
     }
     return bufFinish(b)
+}
+
+/**
+ * `join` of an array of strings on x86-64, in hand-written assembly: adds up the lengths, allocates the result once
+ * and copies every piece and separator straight into it. Gives 0 on other targets, where `arrJoin` builds it in a
+ * buffer.
+ */
+unsafe fun joinStrings(a: int, sep: int): int {
+    var n = arrayLen(a)
+    var d = ld64(a + ARR_DATA)
+    var total = -1
+    var flags = 0
+    unsafe {
+        asm {
+            x86_64 {
+                mov r8, {d}
+                mov r9, {n}
+                xor eax, eax
+                xor r10d, r10d
+                mov r11d, 2
+            80:
+                cmp r10, r9
+                jge 81f
+                mov rcx, qword ptr [r8 + r10*8]
+                mov rdx, qword ptr [rcx + 16]
+                add rax, rdx
+                test rdx, rdx
+                jz 82f
+                movzx edx, byte ptr [rcx + 2]
+                and r11, rdx
+            82:
+                inc r10
+                jmp 80b
+            81:
+                mov {total}, rax
+                mov {flags}, r11
+            }
+            else {
+                total = -1
+            }
+        }
+    }
+    if (total < 0) {
+        return 0
+    }
+    var sl = ld64(sep + STR_LEN)
+    if (n > 1) {
+        total += sl * (n - 1)
+    }
+    var ascii = (flags & F_ASCII) != 0 && (sl == 0 || (flagsOf(sep) & F_ASCII) != 0)
+    var s = strAlloc(total)
+    var dst = s + STR_BYTES
+    var sb = sep + STR_BYTES
+    unsafe {
+        asm {
+            x86_64 {
+                mov r8, {d}
+                mov r9, {n}
+                mov r10, {dst}
+                xor r11d, r11d
+            90:
+                cmp r11, r9
+                jge 99f
+                test r11, r11
+                jz 91f
+                mov rcx, {sb}
+                mov rdx, {sl}
+                call 70f
+            91:
+                mov rcx, qword ptr [r8 + r11*8]
+                mov rdx, qword ptr [rcx + 16]
+                add rcx, 24
+                call 70f
+                inc r11
+                jmp 90b
+            70:
+                cmp rdx, 8
+                jb 72f
+            71:
+                cmp rdx, 8
+                jbe 73f
+                mov rax, qword ptr [rcx]
+                mov qword ptr [r10], rax
+                add rcx, 8
+                add r10, 8
+                sub rdx, 8
+                jmp 71b
+            73:
+                mov rax, qword ptr [rcx + rdx - 8]
+                mov qword ptr [r10 + rdx - 8], rax
+                add r10, rdx
+                ret
+            72:
+                test rdx, rdx
+                jz 74f
+                mov al, byte ptr [rcx]
+                mov byte ptr [r10], al
+                inc rcx
+                inc r10
+                dec rdx
+                jmp 72b
+            74:
+                ret
+            99:
+            }
+            else {
+                total = -1
+            }
+        }
+    }
+    if (ascii) {
+        setFlags(s, flagsOf(s) | F_ASCII)
+        return s
+    }
+    return strFinish(s)
 }
 
 @Extern("burn_arr_reverse")
