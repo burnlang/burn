@@ -1,0 +1,23 @@
+fun main() {
+    var nan = 0.0 / 0.0
+    [float] xs = [1.0, 2.0, nan, -1.5, 2.0]
+    float32 h = 0.5 as float32
+    for a in xs {
+        for b in xs {
+            var s = ""
+            if (a < b) { s += "lt " }
+            if (a <= b) { s += "le " }
+            if (a > b) { s += "gt " }
+            if (a >= b) { s += "ge " }
+            if (!(a < b)) { s += "!lt " }
+            if (!(a >= b)) { s += "!ge " }
+            if (a < b || a > b) { s += "ne " }
+            if (a < b && b > 0.0) { s += "and " }
+            print("${a} ${b}: ${s}")
+        }
+        if ((a as float32) < h) { print("f32 below") }
+    }
+    var i = 0.0
+    while (i < 3.0) { i += 1.0 }
+    print(i)
+}

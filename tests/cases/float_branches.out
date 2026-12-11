@@ -1,0 +1,27 @@
+1.0 1.0: le ge !lt 
+1.0 2.0: lt le !ge ne and 
+1.0 NaN: !lt !ge 
+1.0 -1.5: gt ge !lt ne 
+1.0 2.0: lt le !ge ne and 
+2.0 1.0: gt ge !lt ne 
+2.0 2.0: le ge !lt 
+2.0 NaN: !lt !ge 
+2.0 -1.5: gt ge !lt ne 
+2.0 2.0: le ge !lt 
+NaN 1.0: !lt !ge 
+NaN 2.0: !lt !ge 
+NaN NaN: !lt !ge 
+NaN -1.5: !lt !ge 
+NaN 2.0: !lt !ge 
+-1.5 1.0: lt le !ge ne and 
+-1.5 2.0: lt le !ge ne and 
+-1.5 NaN: !lt !ge 
+-1.5 -1.5: le ge !lt 
+-1.5 2.0: lt le !ge ne and 
+f32 below
+2.0 1.0: gt ge !lt ne 
+2.0 2.0: le ge !lt 
+2.0 NaN: !lt !ge 
+2.0 -1.5: gt ge !lt ne 
+2.0 2.0: le ge !lt 
+3.0
