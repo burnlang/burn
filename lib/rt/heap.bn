@@ -1770,6 +1770,16 @@ pub unsafe fun strIsAscii(s: int): bool {
 
 /** The packed element code of arrays of type `t`: 0 for 8-byte slots, or the code of a sized number other than uint64. */
 pub unsafe fun elemCode(t: int): int {
+    var cached = cachedCode(t)
+    if (cached != 0) {
+        return cached - 1
+    }
+    var code = findElemCode(t)
+    cacheCode(t, code)
+    return code
+}
+
+unsafe fun findElemCode(t: int): int {
     if (kindOf(t) != D_ARRAY) {
         return 0
     }
