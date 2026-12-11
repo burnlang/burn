@@ -114,7 +114,7 @@ Each program does the same work in every language and prints the same checksum:
 | particles: float32 vector math | 328 ms | 478 ms | 350 ms | 1754 ms |
 | bintrees: build and drop binary trees | 645 ms | 1267 ms | 100 ms | 2771 ms |
 
-`bench/run.sh <goose checkout>` builds and runs all of them. Closing this gap is on the [TODO list](TODO.md).
+`bench/run.sh` builds and runs all of them; the Rust and Goose versions are the suite's own, in `bench/rust` and `bench/goose`. Closing this gap is on the [TODO list](TODO.md).
 
 ## Documentation
 
