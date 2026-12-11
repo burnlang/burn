@@ -402,8 +402,238 @@ pub unsafe fun strSplit(s: int, sep: int): int {
     return out
 }
 
-/** `split` of ASCII string `s` at byte `c`: counts the pieces first, then fills an array of the right size. */
+/**
+ * `split` of ASCII string `s` at byte `c`: counts the pieces first, then fills an array of the right size. On x86-64
+ * both loops are hand-written assembly that look at eight bytes at a time, and the pieces are allocated the way
+ * compiled `new` allocates (see `fastBudget`); a piece of one byte or one the fast path cannot take goes through
+ * `asciiPiece`.
+ */
 unsafe fun splitAscii(s: int, c: int): int {
+    var n = ld64(s + STR_LEN)
+    var p = s + STR_BYTES
+    var ones = 72340172838076673
+    var hi = -9187201950435737472
+    var lo = 9187201950435737471
+    var rep = wrappingMul(c, ones)
+    var count = -1
+    unsafe {
+        asm {
+            x86_64 {
+                mov r8, {p}
+                mov r9, {n}
+                mov r10, {rep}
+                xor eax, eax
+                xor r11d, r11d
+            50:
+                lea rdx, [r11 + 8]
+                cmp rdx, r9
+                jg 52f
+                mov rcx, qword ptr [r8 + r11]
+                xor rcx, r10
+                mov rdx, rcx
+                and rdx, {lo}
+                add rdx, {lo}
+                or rdx, rcx
+                not rdx
+                and rdx, {hi}
+                shr rdx, 7
+                imul rdx, {ones}
+                shr rdx, 56
+                add rax, rdx
+                add r11, 8
+                jmp 50b
+            52:
+                cmp r11, r9
+                jge 53f
+                movzx edx, byte ptr [r8 + r11]
+                cmp rdx, {c}
+                jne 54f
+                inc rax
+            54:
+                inc r11
+                jmp 52b
+            53:
+                inc rax
+                mov {count}, rax
+            }
+            else {
+                count = -1
+            }
+        }
+    }
+    if (count < 0) {
+        return splitAsciiBurn(s, c)
+    }
+    var out = arrayNew(TID_ARR_STR, count)
+    var d = ld64(out + ARR_DATA)
+    var k = 0
+    var at = 0
+    while (k < count) {
+        var status = 1
+        var budget = fastBudget()
+        var next = fastSlabNext()
+        var send = fastSlabEnd()
+        var fl = fastFreeLists()
+        var endv = 0
+        var szv = 0
+        unsafe {
+            asm {
+                x86_64 {
+                    mov {status}, 0
+                    mov r8, {p}
+                    mov r9, {n}
+                    mov r11, {at}
+                60:
+                    mov rax, {k}
+                    cmp rax, {count}
+                    jge 79f
+                    lea rdx, [rax + 1]
+                    cmp rdx, {count}
+                    jl 61f
+                    mov r10, r9
+                    jmp 63f
+                61:
+                    mov r10, r11
+                62:
+                    lea rdx, [r10 + 8]
+                    cmp rdx, r9
+                    jg 64f
+                    mov rcx, qword ptr [r8 + r10]
+                    xor rcx, {rep}
+                    mov rdx, rcx
+                    sub rdx, {ones}
+                    not rcx
+                    and rdx, rcx
+                    and rdx, {hi}
+                    jnz 65f
+                    add r10, 8
+                    jmp 62b
+                65:
+                    bsf rdx, rdx
+                    shr rdx, 3
+                    add r10, rdx
+                    jmp 63f
+                64:
+                    movzx edx, byte ptr [r8 + r10]
+                    cmp rdx, {c}
+                    je 63f
+                    inc r10
+                    jmp 64b
+                63:
+                    mov {endv}, r10
+                    mov rcx, r10
+                    sub rcx, r11
+                    cmp rcx, 1
+                    je 78f
+                    lea rax, [rcx + 40]
+                    and rax, -16
+                    cmp rax, 256
+                    jg 78f
+                    cmp rax, {budget}
+                    jg 78f
+                    mov {szv}, rax
+                    shr rax, 4
+                    mov rdx, {fl}
+                    lea rdx, [rdx + rax*8]
+                    mov r10, qword ptr [rdx]
+                    test r10, r10
+                    jz 66f
+                    mov rax, qword ptr [r10]
+                    mov qword ptr [rdx], rax
+                    jmp 67f
+                66:
+                    mov r10, {next}
+                    mov rax, r10
+                    add rax, {szv}
+                    cmp rax, {send}
+                    jg 78f
+                    mov {next}, rax
+                67:
+                    mov rax, {szv}
+                    sub {budget}, rax
+                    movabs rdx, 25769934849
+                    mov qword ptr [r10], rdx
+                    movabs rdx, 4294967296
+                    or rdx, rax
+                    mov qword ptr [r10 + 8], rdx
+                    mov qword ptr [r10 + 16], rcx
+                    lea rdx, [r8 + r11]
+                    cmp rcx, 8
+                    jb 70f
+                    cmp rcx, 16
+                    ja 72f
+                    mov rax, qword ptr [rdx]
+                    mov qword ptr [r10 + 24], rax
+                    mov rax, qword ptr [rdx + rcx - 8]
+                    mov qword ptr [r10 + rcx + 16], rax
+                    jmp 74f
+                72:
+                    push r9
+                    xor r9d, r9d
+                73:
+                    mov rax, qword ptr [rdx + r9]
+                    mov qword ptr [r10 + r9 + 24], rax
+                    add r9, 8
+                    lea rax, [r9 + 8]
+                    cmp rax, rcx
+                    jb 73b
+                    mov rax, qword ptr [rdx + rcx - 8]
+                    mov qword ptr [r10 + rcx + 16], rax
+                    pop r9
+                    jmp 74f
+                70:
+                    cmp rcx, 4
+                    jb 71f
+                    mov eax, dword ptr [rdx]
+                    mov dword ptr [r10 + 24], eax
+                    mov eax, dword ptr [rdx + rcx - 4]
+                    mov dword ptr [r10 + rcx + 20], eax
+                    jmp 74f
+                71:
+                    test rcx, rcx
+                    jz 74f
+                    movzx eax, byte ptr [rdx]
+                    mov byte ptr [r10 + 24], al
+                    movzx eax, byte ptr [rdx + 1]
+                    mov byte ptr [r10 + 25], al
+                    movzx eax, byte ptr [rdx + rcx - 1]
+                    mov byte ptr [r10 + rcx + 23], al
+                74:
+                    mov byte ptr [r10 + rcx + 24], 0
+                    mov rax, {k}
+                    mov rdx, {d}
+                    mov qword ptr [rdx + rax*8], r10
+                    inc rax
+                    mov {k}, rax
+                    mov r11, {endv}
+                    inc r11
+                    jmp 60b
+                78:
+                    mov {status}, 1
+                79:
+                    mov {at}, r11
+                }
+                else {
+                    status = 1
+                }
+            }
+        }
+        fastTaken(budget, next)
+        if (status != 0) {
+            var end = n
+            if (k + 1 < count) {
+                end = cMemchr(p + at, c, n - at) - p
+            }
+            st64(d + 8 * k, asciiPiece(p + at, end - at))
+            k += 1
+            at = end + 1
+        }
+    }
+    return out
+}
+
+/** `splitAscii` in Burn, for targets without its assembly. */
+unsafe fun splitAsciiBurn(s: int, c: int): int {
     var n = ld64(s + STR_LEN)
     var p = s + STR_BYTES
     var count = 1
