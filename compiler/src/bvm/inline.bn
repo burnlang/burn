@@ -1,0 +1,160 @@
+/**
+ * Inlining of small functions when a program is loaded: a call to a function whose code is a few instructions
+ * without jumps or calls, such as a getter, a setter or a one-line method, is replaced by those instructions, which
+ * work on new locals of the caller. Both the interpreter and the JIT then skip the call. It runs after modules are
+ * linked and mixins applied, so mixins still see and change every call the program makes.
+ */
+import "../vm/module.bn"
+
+/** The most instructions an inlined function may have, not counting its return. */
+const MAX_OPS = 12
+
+/** The most locals the inlined calls may add to one caller. */
+const MAX_LOCALS = 64
+
+/** Whether calls to `f` can be replaced by its code. */
+fun inlinable(f: VFunc): bool {
+    var n = len(f.code)
+    if (f.external || n == 0 || n > MAX_OPS + 1) {
+        return false
+    }
+    var last = f.code[n - 1]
+    if (!(last is Op.Ret || last is Op.RetVoid)) {
+        return false
+    }
+    for i in 0..n - 1 {
+        var op = f.code[i]
+        if (op is Op.Jmp || op is Op.Jz || op is Op.Jnz || op is Op.JzKeep || op is Op.JnzKeep || op is Op.Ret || op is Op.RetVoid) {
+            return false
+        }
+        if (op is Op.Call || op is Op.CallInd || op is Op.Dispatch || op is Op.Spawn) {
+            return false
+        }
+    }
+    return true
+}
+
+/** Op `op` of an inlined function, with its locals moved up by `base`. */
+fun moved(op: Op, base: int): Op {
+    if (op is Op.Load) {
+        return Op.Load(op.slot + base)
+    }
+    if (op is Op.Store) {
+        return Op.Store(op.slot + base)
+    }
+    if (op is Op.Tee) {
+        return Op.Tee(op.slot + base)
+    }
+    return op
+}
+
+/** The locals of `f`, other than its parameters, that its code reads before it writes them. */
+fun readFirst(f: VFunc): [int] {
+    {int: bool} written = {}
+    [int] out = []
+    for op in f.code {
+        if (op is Op.Load && op.slot >= f.params && !has(written, op.slot) && !contains(out, op.slot)) {
+            out.push(op.slot)
+        }
+        if (op is Op.Store) {
+            written[op.slot] = true
+        }
+        if (op is Op.Tee) {
+            written[op.slot] = true
+        }
+    }
+    return out
+}
+
+fun jumpTo(op: Op, at: [int]): Op {
+    if (op is Op.Jmp) {
+        return Op.Jmp(at[op.target])
+    }
+    if (op is Op.Jz) {
+        return Op.Jz(at[op.target])
+    }
+    if (op is Op.Jnz) {
+        return Op.Jnz(at[op.target])
+    }
+    if (op is Op.JzKeep) {
+        return Op.JzKeep(at[op.target])
+    }
+    if (op is Op.JnzKeep) {
+        return Op.JnzKeep(at[op.target])
+    }
+    return op
+}
+
+/** `m` with the calls to small functions replaced by their code. */
+pub fun inlineCalls(m: VModule): VModule {
+    [bool] small = []
+    var any = false
+    for f in m.funcs {
+        var ok = inlinable(f)
+        small.push(ok)
+        if (ok) {
+            any = true
+        }
+    }
+    if (!any) {
+        return m
+    }
+    for fi in 0..len(m.funcs) {
+        var f = m.funcs[fi]
+        if (f.external || small[fi]) {
+            continue
+        }
+        var calls = false
+        for op in f.code {
+            if (op is Op.Call && small[op.func] && op.func != fi) {
+                calls = true
+                break
+            }
+        }
+        if (!calls) {
+            continue
+        }
+        [Op] code = []
+        [int] at = []
+        var locals = f.locals
+        for op in f.code {
+            at.push(len(code))
+            if (op is Op.Call && small[op.func] && op.func != fi) {
+                var g = m.funcs[op.func]
+                if (locals + g.locals - f.locals <= MAX_LOCALS) {
+                    var base = locals
+                    locals += g.locals
+                    var p = g.params - 1
+                    while (p >= 0) {
+                        code.push(Op.Store(base + p))
+                        p -= 1
+                    }
+                    for slot in readFirst(g) {
+                        code.push(Op.Const(0))
+                        code.push(Op.Store(base + slot))
+                    }
+                    for k in 0..len(g.code) - 1 {
+                        code.push(moved(g.code[k], base))
+                    }
+                    if (g.code[len(g.code) - 1] is Op.RetVoid) {
+                        code.push(Op.Const(0))
+                    }
+                    continue
+                }
+            }
+            code.push(op)
+        }
+        at.push(len(code))
+        for i in 0..len(code) {
+            code[i] = jumpTo(code[i], at)
+        }
+        var names = f.names
+        if (len(names) == f.locals) {
+            while (len(names) < locals) {
+                names.push("")
+            }
+        }
+        m.funcs[fi] = VFunc { name: f.name, params: f.params, locals: locals, names: names, code: code, external: false, sig: f.sig }
+    }
+    return m
+}
