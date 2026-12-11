@@ -517,11 +517,7 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
             n = f.params
         }
         params = f.params
-        [bool] known = []
-        for i in 0..n {
-            known.push(false)
-        }
-        f.body = dropNullReleases(f.body, known)
+        dropNullReleases(f)
         regs = []
         for i in 0..n {
             regs.push("")
