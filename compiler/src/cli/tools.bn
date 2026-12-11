@@ -6,7 +6,45 @@ import "compile.bn"
 import "std/fs"
 import "tools/fmt"
 
-/** `burn fmt [-w] [--check] <files...>`: formats files, or stdin when no file is given. */
+/** The `.bn` files in folder `dir` and the folders in it, leaving out hidden folders and `build`. */
+fun sourcesIn(dir: string, out: [string]) {
+    for name in Files.list(dir) {
+        var path = "${dir}/${name}"
+        if (Files.isDir(path)) {
+            if (!startsWith(name, ".") && name != "build") {
+                sourcesIn(path, out)
+            }
+        } else if (endsWith(name, ".bn")) {
+            out.push(path)
+        }
+    }
+}
+
+priv fun sourcesOf(files: [string], verb: string): [string]? {
+    [string] given = copy(files)
+    if (len(given) == 0) {
+        var root = findRoot(".")
+        if (root == null) {
+            eprint("error: name the files or folders to ${verb}, or run this inside a project")
+            return null
+        }
+        given.push(root)
+    }
+    [string] paths = []
+    for f in given {
+        if (Files.isDir(f)) {
+            sourcesIn(f, paths)
+        } else {
+            paths.push(f)
+        }
+    }
+    return paths
+}
+
+/**
+ * `burn fmt [-w] [--check] [files or folders...]`: formats files, every `.bn` file in a folder, or the whole project
+ * when `-w` or `--check` comes without a path; with neither, standard input.
+ */
 pub fun cmdFmt(args: [string]): int {
     var writeBack = false
     var check = false
@@ -20,12 +58,16 @@ pub fun cmdFmt(args: [string]): int {
             files.push(a)
         }
     }
-    if (len(files) == 0) {
+    if (len(files) == 0 && !writeBack && !check) {
         write(format(readStdin()))
         return 0
     }
+    var paths = sourcesOf(files, "format")
+    if (paths == null) {
+        return 2
+    }
     var code = 0
-    for f in files {
+    for f in paths {
         var src = readText(f)
         if (src == null) {
             eprint("error: ${readError(f)}")
@@ -155,7 +197,7 @@ pub fun applyEdits(src: string, edits: [Edit]): string {
     return out
 }
 
-/** `burn fix [--dry-run] <files...>`: makes the fixes the compiler marks as safe, then checks the files. */
+/** `burn fix [--dry-run] [files or folders...]`: makes the safe fixes in the given files, or the whole project. */
 pub fun cmdFix(args: [string], opts: Options): int {
     var dry = false
     [string] files = []
@@ -167,12 +209,12 @@ pub fun cmdFix(args: [string], opts: Options): int {
             files.push(a)
         }
     }
-    if (len(files) == 0) {
-        eprint("error: no source file given")
+    var paths = sourcesOf(files, "fix")
+    if (paths == null) {
         return 2
     }
     var failed = false
-    for f in files {
+    for f in paths {
         var fixed = 0
         [string] touched = []
         for round in 0..8 {
