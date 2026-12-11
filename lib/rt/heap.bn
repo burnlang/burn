@@ -1149,6 +1149,32 @@ var allocBudget = 0
 
 var budgetGiven = 0
 
+/**
+ * The state of the fast allocation path, for runtime code in assembly that allocates the way compiled `new` does:
+ * the budget left, the next free byte of the slab, its end and the free lists.
+ */
+pub unsafe fun fastBudget(): int {
+    return allocBudget
+}
+
+pub unsafe fun fastSlabNext(): int {
+    return slabNext
+}
+
+pub unsafe fun fastSlabEnd(): int {
+    return slabEnd
+}
+
+pub unsafe fun fastFreeLists(): int {
+    return freeLists
+}
+
+/** Records what assembly took through the fast allocation path: the budget left and the new next byte of the slab. */
+pub unsafe fun fastTaken(budget: int, next: int) {
+    allocBudget = budget
+    slabNext = next
+}
+
 const BUDGET_MAX = 1048576
 
 /** A cleared block of `sz` bytes from the free list or the slab within the allocation budget, with the header of `allocObj`, or 0. */
