@@ -1,6 +1,7 @@
 import "../check/hir.bn"
 import "../check/types.bn"
 import "borrow.bn"
+import "std/process"
 
 def enum Want { Owned, Borrowed, Discard }
 
@@ -27,6 +28,10 @@ def type Pass {
     [int] freeManaged
     [int] freeRaw
     int takeSlot
+    bool programEnds
+    [bool] moveSlots
+    [bool] unset
+    int depth
 }
 
 /** Whether values of the type are reference counted, like `managed` in `own.rs`. */
@@ -447,8 +452,27 @@ fun scopeHasTemps(p: Pass): bool {
     return len(p.scopes) > 0 && len(p.scopes[len(p.scopes) - 1].managed) > 0
 }
 
+/**
+ * Lets the owned locals that `v`, the value a function returns, reads exactly once move into it instead of being
+ * retained for it and released right after: `return new Node(left, right)` hands `left` and `right` over.
+ */
+fun markMoves(p: Pass, v: HExpr) {
+    for i in 0..len(p.moveSlots) {
+        p.moveSlots[i] = p.owned[i] && countLocal(v, i) == 1 && !writesLocal(p.types, v, i)
+    }
+}
+
+fun clearMoves(p: Pass) {
+    for i in 0..len(p.moveSlots) {
+        p.moveSlots[i] = false
+    }
+}
+
 fun releaseAll(p: Pass): [HStmt] {
     [HStmt] out = []
+    if (p.programEnds) {
+        return out
+    }
     for i in 0..len(p.owned) {
         if (p.owned[i]) {
             out.push(HStmt.Eval(release(local(i, p.locals[i]))))
@@ -500,35 +524,52 @@ fun stmt(p: Pass, s: HStmt, out: [HStmt]): void {
             c2 = local(tc, T_BOOL)
         }
         popScope(p, out)
+        p.depth += 1
         var a2 = block(p, s.then)
         var b2 = block(p, s.els)
+        p.depth -= 1
         out.push(HStmt.If(c2, a2, b2))
         return
     }
     if (s is HStmt.Loop) {
-        [HStmt] prefix = []
-        HExpr? cond2 = null
-        var c = s.cond
-        if (c != null) {
-            pushScope(p)
-            var c2 = expr(p, c, Want.Borrowed)
-            if (scopeHasTemps(p)) {
-                var tc = newSlot(p, T_BOOL, false)
-                prefix.push(HStmt.Eval(setL(tc, c2)))
-                popScope(p, prefix)
-                var not = hexpr(HKind.Unary(HUnOp.Not, local(tc, T_BOOL)), T_BOOL)
-                prefix.push(HStmt.If(not, [HStmt.Break], []))
-            } else {
-                popScope(p, prefix)
-                cond2 = c2
-            }
-        }
-        var b2 = prefix
-        extend(b2, block(p, s.body))
-        var s2 = block(p, s.step)
-        out.push(HStmt.Loop(cond2, b2, s2))
+        p.depth += 1
+        loopStmt(p, s.cond, s.body, s.step, out)
+        p.depth -= 1
         return
     }
+    if (s is HStmt.Asm) {
+        p.depth += 1
+        out.push(HStmt.Asm(s.code, block(p, s.pre), block(p, s.post), block(p, s.fallback), s.hasFallback))
+        p.depth -= 1
+        return
+    }
+    stmtRest(p, s, out)
+}
+
+fun loopStmt(p: Pass, cond: HExpr?, body: [HStmt], step: [HStmt], out: [HStmt]) {
+    [HStmt] prefix = []
+    HExpr? cond2 = null
+    if (cond != null) {
+        pushScope(p)
+        var c2 = expr(p, cond, Want.Borrowed)
+        if (scopeHasTemps(p)) {
+            var tc = newSlot(p, T_BOOL, false)
+            prefix.push(HStmt.Eval(setL(tc, c2)))
+            popScope(p, prefix)
+            var not = hexpr(HKind.Unary(HUnOp.Not, local(tc, T_BOOL)), T_BOOL)
+            prefix.push(HStmt.If(not, [HStmt.Break], []))
+        } else {
+            popScope(p, prefix)
+            cond2 = c2
+        }
+    }
+    var b2 = prefix
+    extend(b2, block(p, body))
+    var s2 = block(p, step)
+    out.push(HStmt.Loop(cond2, b2, s2))
+}
+
+fun stmtRest(p: Pass, s: HStmt, out: [HStmt]): void {
     if (s is HStmt.Return) {
         var rv = s.value
         if (rv == null) {
@@ -565,7 +606,9 @@ fun stmt(p: Pass, s: HStmt, out: [HStmt]): void {
             return
         }
         pushScope(p)
+        markMoves(p, v)
         var v2 = expr(p, v, Want.Owned)
+        clearMoves(p)
         if (!hasOwned && !scopeHasTemps(p)) {
             popScope(p, out)
             out.push(HStmt.Return(v2))
@@ -577,10 +620,6 @@ fun stmt(p: Pass, s: HStmt, out: [HStmt]): void {
         popScope(p, out)
         extend(out, releaseAll(p))
         out.push(HStmt.Return(local(tr, t)))
-        return
-    }
-    if (s is HStmt.Asm) {
-        out.push(HStmt.Asm(s.code, block(p, s.pre), block(p, s.post), block(p, s.fallback), s.hasFallback))
         return
     }
     out.push(s)
@@ -629,6 +668,14 @@ fun assignLocal(p: Pass, s: int, ty: int, v: HExpr, out: [HStmt]) {
         return
     }
     var safe = !writesLocal(p.types, v, s)
+    var first = p.depth == 0 && s < len(p.unset) && p.unset[s] && countLocal(v, s) == 0
+    if (s < len(p.unset)) {
+        p.unset[s] = false
+    }
+    if (first && safe) {
+        out.push(HStmt.Eval(setL(s, expr(p, v, Want.Owned))))
+        return
+    }
     var old = raw(p, ty)
     var outer = p.takeSlot
     var moves = safe && countLocal(v, s) == 1
@@ -805,6 +852,11 @@ fun expr(p: Pass, e: HExpr, want: Want): HExpr {
     }
     if (k is HKind.Local && k.slot == p.takeSlot && want == Want.Owned) {
         p.takeSlot = -1
+        var tk = raw(p, ty)
+        return seqOf([HStmt.Eval(setL(tk, e)), HStmt.Eval(setL(k.slot, nullOf(ty)))], local(tk, ty))
+    }
+    if (k is HKind.Local && want == Want.Owned && k.slot < len(p.moveSlots) && p.moveSlots[k.slot]) {
+        p.moveSlots[k.slot] = false
         var tk = raw(p, ty)
         return seqOf([HStmt.Eval(setL(tk, e)), HStmt.Eval(setL(k.slot, nullOf(ty)))], local(tk, ty))
     }
@@ -1061,7 +1113,7 @@ fun withFirst(first: HExpr, rest: [HExpr]): [HExpr] {
     return out
 }
 
-fun lowerFunc(types: Types, f: HFunc, mayFree: [bool]): HFunc {
+fun lowerFunc(types: Types, f: HFunc, mayFree: [bool], programEnds: bool): HFunc {
     var nparams = f.params
     var borrowed = borrowedLocals(types, f, mayFree)
     [bool] assigned = []
@@ -1075,7 +1127,11 @@ fun lowerFunc(types: Types, f: HFunc, mayFree: [bool]): HFunc {
     for i in 0..len(f.locals) {
         owned.push(managed(types, f.locals[i]) && (i >= nparams || assigned[i] || f.isAsync) && !borrowed[i])
     }
-    var p = Pass { types: types, locals: slice(f.locals, 0, len(f.locals)), owned: owned, scopes: [], freeManaged: [], freeRaw: [], takeSlot: -1 }
+    var p = Pass { types: types, locals: slice(f.locals, 0, len(f.locals)), owned: owned, scopes: [], freeManaged: [], freeRaw: [], takeSlot: -1, programEnds: programEnds, moveSlots: [], unset: [], depth: 0 }
+    for i in 0..len(f.locals) {
+        p.moveSlots.push(false)
+        p.unset.push(i >= nparams && owned[i])
+    }
     var out = block(p, f.body)
     if (!diverges(out)) {
         extend(out, releaseAll(p))
@@ -1097,15 +1153,71 @@ fun lowerFunc(types: Types, f: HFunc, mayFree: [bool]): HFunc {
     return HFunc { name: f.name, params: f.params, locals: p.locals, ret: f.ret, body: pre, isAsync: f.isAsync, span: f.span, endLoc: f.endLoc, annotations: f.annotations, external: f.external }
 }
 
-/** Adds reference counting to every function, like `own::lower` in Rust. */
-pub fun lowerOwnership(types: Types, funcs: [HFunc]): [HFunc] {
+fun callsIn(e: HExpr, fid: int): bool {
+    var k = e.kind
+    if ((k is HKind.Call && k.func == fid) || (k is HKind.Spawn && k.func == fid) || (k is HKind.FuncRef && k.func == fid)) {
+        return true
+    }
+    for c in children(e) {
+        if (callsIn(c, fid)) {
+            return true
+        }
+    }
+    return false
+}
+
+fun callsInStmts(ss: [HStmt], fid: int): bool {
+    for s in ss {
+        var found = false
+        if (s is HStmt.Eval) {
+            found = callsIn(s.value, fid)
+        } else if (s is HStmt.If) {
+            found = callsIn(s.cond, fid) || callsInStmts(s.then, fid) || callsInStmts(s.els, fid)
+        } else if (s is HStmt.Loop) {
+            var c = s.cond
+            found = (c != null && callsIn(c, fid)) || callsInStmts(s.body, fid) || callsInStmts(s.step, fid)
+        } else if (s is HStmt.Return) {
+            var v = s.value
+            found = v != null && callsIn(v, fid)
+        } else if (!(s is HStmt.Break) && !(s is HStmt.Continue)) {
+            found = true
+        }
+        if (found) {
+            return true
+        }
+    }
+    return false
+}
+
+/**
+ * The function whose end is the end of the program, or -1: `main`, when only the program's entry calls it. Its
+ * locals are not freed when it returns, since the program ends right after and gives all its memory back at once;
+ * nothing can see the difference, because freeing memory runs no code. `BURN_RC_CHECK` at compile time keeps the
+ * frees, so that they are checked too.
+ */
+fun programEnd(funcs: [HFunc], main: int, entry: int): int {
+    if (main < 0 || main >= len(funcs) || funcs[main].isAsync || env("BURN_RC_CHECK") != "") {
+        return -1
+    }
+    for i in 0..len(funcs) {
+        if (i != entry && callsInStmts(funcs[i].body, main)) {
+            return -1
+        }
+    }
+    return main
+}
+
+/** Adds reference counting to every function, like `own::lower` in Rust. `main` and `entry` name the program's `main` and entry functions, or -1. */
+pub fun lowerOwnership(types: Types, funcs: [HFunc], main: int, entry: int): [HFunc] {
     [HFunc] out = []
     var mayFree = mayFreeHeld(types, funcs)
-    for f in funcs {
+    var ends = programEnd(funcs, main, entry)
+    for i in 0..len(funcs) {
+        var f = funcs[i]
         if (f.external != null) {
             out.push(f)
         } else {
-            out.push(lowerFunc(types, f, mayFree))
+            out.push(lowerFunc(types, f, mayFree, i == ends))
         }
     }
     return out
