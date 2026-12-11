@@ -319,6 +319,8 @@ priv fun renderLine(toks: [Tok]): string {
                 space = true
             } else if (isOpen(t, "(") || isOpen(t, "[")) {
                 space = !isOperandEnd(p) || (p.kind == Kind.Word && contains(KEYWORDS_SPACE, p.text))
+            } else if (p.kind == Kind.Op && p.text == "&" && idx >= 2 && toks[idx - 2].kind == Kind.Word && toks[idx - 2].text == "for") {
+                space = false
             } else if (p.kind == Kind.Op && p.text == "~") {
                 space = false
             } else if (p.kind == Kind.Op && (p.text == "-" || p.text == "!")) {

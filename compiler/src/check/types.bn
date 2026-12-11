@@ -124,6 +124,7 @@ pub def type RecordDef {
     int? ctor
     {string: int} staticVals
     bool anon
+    bool isValue = false
     [int] implements
     {string: int} methods
     {string: int} statics

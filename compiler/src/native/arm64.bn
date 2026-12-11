@@ -1730,7 +1730,7 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
         }
         var types = p.checker.types
         var ak = types.kindOf(args[0].ty)
-        if (!(ak is Ty.Array)) {
+        if (!(ak is Ty.Array) || isValueRecord(p.checker, ak.elem)) {
             return false
         }
         var elem = packedElemOf(p.checker, args[0].ty)

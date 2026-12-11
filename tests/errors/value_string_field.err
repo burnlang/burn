@@ -1,0 +1,1 @@
+3:12 a value can only hold numbers and bools, but `name` is string

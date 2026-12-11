@@ -844,7 +844,7 @@ pub fun fieldExpr(c: Checker, obj: Expr, name: Ident, span: SrcSpan, expected: i
             if (rec.isClass) {
                 target = aliveWrap(c, o, nspan)
             }
-            return hexpr(HKind.GetField(target, i), rec.fields[i].ty)
+            return fieldRead(c, target, i, rec.fields[i].ty)
         }
         if (has(rec.staticVals, n)) {
             c.error(nspan, "`${n}` is static; use `${rec.name}.${n}`")
@@ -912,7 +912,7 @@ pub fun indexExpr(c: Checker, obj: Expr, index: Expr, span: SrcSpan): HExpr {
     if (k is Ty.Array) {
         var i = exprTo(c, index, T_INT)
         var l = c.loc(span)
-        return hexpr(HKind.Index(o, i, l), k.elem)
+        return indexRead(c, o, i, l, k.elem)
     }
     if (k is Ty.Str) {
         var i = exprTo(c, index, T_INT)

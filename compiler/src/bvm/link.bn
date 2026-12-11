@@ -42,7 +42,7 @@ fun mapDesc(d: Desc, map: [int]): Desc {
         for t in d.implements {
             impls.push(map[t])
         }
-        return Desc.Record(d.name, fields, d.isClass, impls)
+        return Desc.Record(d.name, fields, d.isClass, impls, d.isValue)
     }
     return d
 }
@@ -104,6 +104,9 @@ pub fun descKey(d: Desc): string {
         var out = "r${len(d.name)}:${d.name}"
         if (d.isClass) {
             out += "c"
+        }
+        if (d.isValue) {
+            out += "v"
         }
         for f in d.fields {
             out += ";${len(f.name)}:${f.name}=${f.ty}"

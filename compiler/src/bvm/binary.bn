@@ -15,6 +15,18 @@ pub const FORMAT_VERSION = 2
 pub const FIRST_USER_TYPE = 12
 
 /** Whether `bytes` start like a binary bvm module. */
+/** The flags byte of a record type in bytecode and type tables: 1 for a struct, 4 for a `def value`. */
+pub fun recordFlags(isClass: bool, isValue: bool): int {
+    var f = 0
+    if (isClass) {
+        f = 1
+    }
+    if (isValue) {
+        f += 4
+    }
+    return f
+}
+
 pub fun isBinary(bytes: [int]): bool {
     return len(bytes) >= 4 && bytes[0] == 66 && bytes[1] == 86 && bytes[2] == 77 && bytes[3] == 0
 }
@@ -210,11 +222,7 @@ fun writeDesc(w: Writer, d: Desc) {
     } else if (d is Desc.Record) {
         w.u8(13)
         w.s(d.name)
-        if (d.isClass) {
-            w.u8(1)
-        } else {
-            w.u8(0)
-        }
+        w.u8(recordFlags(d.isClass, d.isValue))
         w.u32(len(d.fields))
         for f in d.fields {
             w.s(f.name)
@@ -291,7 +299,9 @@ fun readDesc(r: Reader): Desc {
     }
     if (k == 13) {
         var name = r.s()
-        var isClass = r.u8() != 0
+        var flags = r.u8()
+        var isClass = (flags & 1) != 0
+        var isValue = (flags & 4) != 0
         var nf = r.count(8)
         [DescField] fields = []
         for x in 0..nf {
@@ -303,7 +313,7 @@ fun readDesc(r: Reader): Desc {
         for x in 0..ni {
             impls.push(r.u32())
         }
-        return Desc.Record(name, fields, isClass, impls)
+        return Desc.Record(name, fields, isClass, impls, isValue)
     }
     if (k == 14) {
         return Desc.Interface(r.s())

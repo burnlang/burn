@@ -638,7 +638,7 @@ def struct Parser(toks: [Token]) {
                     s.methods.push(m)
                 }
             }
-            Def.Type(_, fields, _), Def.Annotation(_, fields) => {
+            Def.Type(_, fields, _, _), Def.Annotation(_, fields) => {
                 getterSetterError(accessorSpans(anns))
                 [Span] spans = []
                 for f in fields {
@@ -894,7 +894,7 @@ def struct Parser(toks: [Token]) {
         }
         var kt = peek()
         if (kt.kind != Kind.Ident) {
-            err(spanOf(kt), "expected `type`, `interface`, `struct`, `enum`, `annotation` or `fun` after `def` but found ${describe(kt)}")
+            err(spanOf(kt), "expected `type`, `value`, `interface`, `struct`, `enum`, `annotation` or `fun` after `def` but found ${describe(kt)}")
             return null
         }
         var kw = kt.text
@@ -904,7 +904,7 @@ def struct Parser(toks: [Token]) {
             return null
         }
         [Ident] tparams = []
-        if (kw == "struct" || kw == "class" || kw == "type" || kw == "record" || kw == "interface" || kw == "trait" || kw == "enum") {
+        if (kw == "struct" || kw == "class" || kw == "type" || kw == "value" || kw == "record" || kw == "interface" || kw == "trait" || kw == "enum") {
             var tp = typeParams()
             if (tp == null) {
                 return null
@@ -920,8 +920,8 @@ def struct Parser(toks: [Token]) {
             }
             return structDef(name, kind, tparams)
         }
-        if (kw == "type" || kw == "record" || kw == "annotation") {
-            if (kw != "annotation" && at(Kind.Assign)) {
+        if (kw == "type" || kw == "value" || kw == "record" || kw == "annotation") {
+            if (kw != "annotation" && kw != "value" && at(Kind.Assign)) {
                 if (len(tparams) > 0) {
                     err(tparams[0].span, "type aliases cannot have type parameters")
                 }
@@ -956,7 +956,7 @@ def struct Parser(toks: [Token]) {
             if (kw == "annotation") {
                 return Def.Annotation(name, fields)
             }
-            return Def.Type(name, fields, tparams)
+            return Def.Type(name, fields, tparams, kw == "value")
         }
         if (kw == "interface" || kw == "trait") {
             if (expect(Kind.LBrace, "`{`") == null) {
@@ -1824,12 +1824,16 @@ def struct Parser(toks: [Token]) {
     }
 
     fun forInAhead(offset: int): bool {
-        var a = peekAt(offset)
+        var at0 = offset
+        if (peekAt(at0).kind == Kind.Amp) {
+            at0 += 1
+        }
+        var a = peekAt(at0)
         if (a.kind != Kind.Ident) {
             return false
         }
-        var b = peekAt(offset + 1).kind
-        return b == Kind.In || (b == Kind.Comma && peekAt(offset + 2).kind == Kind.Ident && peekAt(offset + 3).kind == Kind.In)
+        var b = peekAt(at0 + 1).kind
+        return b == Kind.In || (b == Kind.Comma && peekAt(at0 + 2).kind == Kind.Ident && peekAt(at0 + 3).kind == Kind.In)
     }
 
     fun forStmt(): StmtKind? {
@@ -1839,6 +1843,7 @@ def struct Parser(toks: [Token]) {
             advance()
         }
         if (forInAhead(0)) {
+            var byRef = eat(Kind.Amp)
             var first = ident("loop variable")
             if (first == null) {
                 return null
@@ -1883,7 +1888,7 @@ def struct Parser(toks: [Token]) {
             if (body == null || iter == null) {
                 return null
             }
-            return StmtKind.ForIn(binding, index, iter, body)
+            return StmtKind.ForIn(binding, index, iter, body, byRef)
         }
         var saved = noStruct
         noStruct = !paren

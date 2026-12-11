@@ -47,6 +47,9 @@ pub const NUM_U32 = 6
 pub const NUM_U64 = 7
 pub const NUM_F32 = 8
 
+/** The element code of an array of `def value` values, which stores them inline. */
+pub const CODE_VALUE = 9
+
 pub const M_BLOB = 0
 pub const M_LEN = 8
 priv const M_COUNT = 16
@@ -214,6 +217,20 @@ unsafe fun sizedField(kinds: int, descs: int, ft: int): int {
         }
     }
     return 0
+}
+
+/** Whether record `t` is a `def value` type, kept inline in arrays. */
+pub unsafe fun isValueType(t: int): bool {
+    return kindOf(t) == D_RECORD && (descB(t) & 4) != 0
+}
+
+/** The bytes one value of `def value` type `t` takes inline: its fields without the object header. */
+pub unsafe fun valueBytes(t: int): int {
+    var s = slotsOf(t)
+    if (s != 0) {
+        return ld64(s) - HDR
+    }
+    return 8 * fieldCount(t)
 }
 
 /** The layout of record `t` when it is packed (see `recordSlots`), or 0 when its fields are 8 bytes each. */

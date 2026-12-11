@@ -82,7 +82,7 @@ priv fun desc(d: Desc): string {
         Desc.Optional(inner) => "[\"opt\",${inner}]"
         Desc.Func => "[\"fun\"]"
         Desc.Future(inner) => "[\"future\",${inner}]"
-        Desc.Record(name, fields, isClass, implements) => recordDesc(name, fields, isClass, implements)
+        Desc.Record(name, fields, isClass, implements, isValue) => recordDesc(name, fields, isClass, implements)
         Desc.Interface(name) => "[\"iface\",${jsStr(name)}]"
         Desc.Enum(name, variants) => enumDesc(name, variants)
     }

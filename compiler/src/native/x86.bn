@@ -1440,7 +1440,44 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             var a0 = k.args[0].kind
             return a0 is HKind.Int && a0.value == 0 && fpure(k.args[1], d)
         }
+        if (k is HKind.Rt && k.name == "RefGet") {
+            var pl = refPlace(k.args)
+            return pl != null && (pl.code == F32 || pl.code < 0)
+        }
         return false
+    }
+
+    /** The place of the field that `RefGet` or `RefSet` with `args` reaches, relative to the start of the element, when its array and place are locals. */
+    fun refPlace(args: [HExpr]): FieldPlace? {
+        var ak = p.checker.types.kindOf(args[0].ty)
+        var kk = args[2].kind
+        if (!(ak is Ty.Array) || !(kk is HKind.Int) || !(args[0].kind is HKind.Local) || !(args[1].kind is HKind.Local)) {
+            return null
+        }
+        var pl = fieldPlace(p.checker, ak.elem, kk.value)
+        return FieldPlace { at: pl.at - 16, code: pl.code }
+    }
+
+    /** Sets rdx so that the memory operand it gives reaches the field at `pl` of the element that `RefGet` or `RefSet` with `args` names. */
+    fun refAddr(args: [HExpr], pl: FieldPlace): string {
+        var ak = args[0].kind
+        var rk = args[1].kind
+        if (!(ak is HKind.Local) || !(rk is HKind.Local)) {
+            return ""
+        }
+        var arr = loc(ak.slot)
+        if (startsWith(arr, "qword")) {
+            e("mov rdx, ${arr}")
+            e("mov rdx, qword ptr [rdx + 32]")
+        } else {
+            e("mov rdx, qword ptr [${arr} + 32]")
+        }
+        var ref = loc(rk.slot)
+        if (startsWith(ref, "qword")) {
+            e("add rdx, ${ref}")
+            return "[rdx + ${pl.at}]"
+        }
+        return "[rdx + ${ref} + ${pl.at}]"
     }
 
     /** The memory or register operand that holds float `x` when it is a local or a field of one, or "" otherwise; may load the object into rax. */
@@ -1512,6 +1549,19 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             e("movq rax, ${r}")
             e("btc rax, 63")
             e("movq ${r}, rax")
+            return
+        }
+        if (k is HKind.Rt && k.name == "RefGet") {
+            var pl = refPlace(k.args)
+            if (pl != null) {
+                var m = refAddr(k.args, pl)
+                if (pl.code == F32) {
+                    e("movss ${r}, dword ptr ${m}")
+                    e("cvtss2sd ${r}, ${r}")
+                } else {
+                    e("movsd ${r}, qword ptr ${m}")
+                }
+            }
             return
         }
         if (k is HKind.Rt) {
@@ -1672,7 +1722,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             e("call rax")
             popArgs(n)
         } else if (k is HKind.Rt) {
-            if (!inlineNum(k.name, k.args) && !inlineMem(k.name, k.args) && !inlinePush(k.name, k.args) && !inlineStrLen(k.name, k.args)) {
+            if (!inlineNum(k.name, k.args) && !inlineMem(k.name, k.args) && !inlineValue(k.name, k.args) && !inlinePush(k.name, k.args) && !inlineStrLen(k.name, k.args)) {
                 rtCall(k.name, k.args)
             }
         } else if (k is HKind.Spawn) {
@@ -1880,6 +1930,144 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         return true
     }
 
+    /** Sets rdx to the address of element rcx of the array of values in rax, whose elements take `w` bytes. */
+    fun valueSlot(w: int) {
+        e("mov rdx, qword ptr [rax + 32]")
+        if (w == 8 || w == 4 || w == 2 || w == 1) {
+            e("lea rdx, [rdx + rcx*${w}]")
+        } else {
+            e("imul r9, rcx, ${w}")
+            e("add rdx, r9")
+        }
+    }
+
+    /**
+     * Arrays of values in place: `ValueGet` and `ValueSet` read and write one field of an element, and pushing a new
+     * value writes its fields straight into the array.
+     */
+    fun inlineValue(f: string, args: [HExpr]): bool {
+        if (f == "ValueRef" && len(args) == 2) {
+            var ak = p.checker.types.kindOf(args[0].ty)
+            if (!(ak is Ty.Array)) {
+                return false
+            }
+            var w = structBytes(p.checker, ak.elem, 1) - 16
+            expr(args[1])
+            e("imul rax, rax, ${w}")
+            return true
+        }
+        if (f == "RefGet" && len(args) == 3) {
+            var pl = refPlace(args)
+            if (pl == null) {
+                return false
+            }
+            var m = refAddr(args, pl)
+            loadFieldAt(m, pl.code)
+            return true
+        }
+        if (f == "RefSet" && len(args) == 4) {
+            var pl = refPlace(args)
+            if (pl == null) {
+                return false
+            }
+            var vk = args[3].kind
+            if (pl.code == F32 && vk is HKind.Rt && vk.name == "F32Round" && len(vk.args) == 1 && fpure(vk.args[0], 0)) {
+                fx(vk.args[0], 0)
+                e("cvtsd2ss xmm0, xmm0")
+                var m = refAddr(args, pl)
+                e("movss dword ptr ${m}, xmm0")
+                e("cvtss2sd xmm0, xmm0")
+                e("movq rax, xmm0")
+                return true
+            }
+            if (pl.code < 0 && args[3].ty == T_FLOAT && fpure(args[3], 0)) {
+                fx(args[3], 0)
+                var m = refAddr(args, pl)
+                e("movsd qword ptr ${m}, xmm0")
+                e("movq rax, xmm0")
+                return true
+            }
+            expr(args[3])
+            e("mov rcx, rax")
+            var m = refAddr(args, pl)
+            storeFieldAt(m, pl.code, "rcx")
+            e("mov rax, rcx")
+            return true
+        }
+        if ((f == "ValueGet" && len(args) == 4) || (f == "ValueSet" && len(args) == 5)) {
+            var ak = p.checker.types.kindOf(args[0].ty)
+            var kk = args[2].kind
+            if (!(ak is Ty.Array) || !(kk is HKind.Int)) {
+                return false
+            }
+            var pl = fieldPlace(p.checker, ak.elem, kk.value)
+            var at = FieldPlace { at: pl.at - 16, code: pl.code }
+            var w = structBytes(p.checker, ak.elem, 1) - 16
+            var loc = locArgOf(args[len(args) - 1])
+            var bad = l()
+            if (f == "ValueGet") {
+                operands(args[0], args[1])
+                e("cmp rcx, qword ptr [rax + 16]")
+                e("jae ${bad}")
+                valueSlot(w)
+                loadField("rdx", at)
+            } else {
+                expr(args[3])
+                e("push rax")
+                operands(args[0], args[1])
+                var bad2 = l()
+                e("cmp rcx, qword ptr [rax + 16]")
+                e("jae ${bad2}")
+                valueSlot(w)
+                e("pop rcx")
+                storeField("rdx", at, "rcx")
+                e("mov rax, rcx")
+                addCold("${bad2}:\n    add rsp, 8\n    jmp ${bad}\n")
+            }
+            indexCold(bad, "rax", loc)
+            return true
+        }
+        if (f != "ArrPush" || len(args) != 2) {
+            return false
+        }
+        var ak = p.checker.types.kindOf(args[0].ty)
+        var vk = args[1].kind
+        var temp = -1
+        if (vk is HKind.SetLocal) {
+            temp = vk.slot
+            vk = vk.value.kind
+        }
+        if (!(ak is Ty.Array) || !isValueRecord(p.checker, ak.elem) || !(vk is HKind.NewStruct) || !(args[0].kind is HKind.Local)) {
+            return false
+        }
+        var n = len(vk.args)
+        var w = structBytes(p.checker, ak.elem, n) - 16
+        pushArgs(vk.args)
+        var retry = l()
+        var slow = l()
+        lbl(retry)
+        expr(args[0])
+        e("mov rcx, qword ptr [rax + 16]")
+        e("cmp rcx, qword ptr [rax + 24]")
+        e("jae ${slow}")
+        valueSlot(w)
+        e("inc rcx")
+        e("mov qword ptr [rax + 16], rcx")
+        var i = n - 1
+        while (i >= 0) {
+            var pl = fieldPlace(p.checker, ak.elem, i)
+            e("pop rcx")
+            storeField("rdx", FieldPlace { at: pl.at - 16, code: pl.code }, "rcx")
+            i -= 1
+        }
+        if (temp >= 0) {
+            e("mov ${loc(temp)}, 0")
+        }
+        e("xor eax, eax")
+        addCold("${slow}:\n    inc rcx\n    call ${stub("ArrReserve")}\n    jmp ${retry}\n")
+        return true
+    }
+
     /** `push` without calling the runtime while the array has room: stores the element, retaining it when it is counted. */
     fun inlinePush(f: string, args: [HExpr]): bool {
         if (f != "ArrPush" || len(args) != 2) {
@@ -1887,7 +2075,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         }
         var types = p.checker.types
         var ak = types.kindOf(args[0].ty)
-        if (!(ak is Ty.Array)) {
+        if (!(ak is Ty.Array) || isValueRecord(p.checker, ak.elem)) {
             return false
         }
         var elem = packedElem(args[0].ty)
@@ -1973,8 +2161,11 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
 
     /** Loads the field at `pl` of the object in register `base` into rax. */
     fun loadField(base: string, pl: FieldPlace) {
-        var m = "[${base} + ${pl.at}]"
-        var c = pl.code
+        loadFieldAt("[${base} + ${pl.at}]", pl.code)
+    }
+
+    /** Loads a field of number code `c` (or -1 for 8 bytes) at memory operand `m` into rax. */
+    fun loadFieldAt(m: string, c: int) {
         if (c < 0) {
             e("mov rax, qword ptr ${m}")
         } else if (c == I8) {
@@ -1998,8 +2189,11 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
 
     /** Stores register `v` (rax or rcx) into the field at `pl` of the object in register `base`. */
     fun storeField(base: string, pl: FieldPlace, v: string) {
-        var m = "[${base} + ${pl.at}]"
-        var c = pl.code
+        storeFieldAt("[${base} + ${pl.at}]", pl.code, v)
+    }
+
+    /** Stores register `v` (rax or rcx) as a field of number code `c` (or -1 for 8 bytes) at memory operand `m`. */
+    fun storeFieldAt(m: string, c: int, v: string) {
         var low = "a"
         if (v == "rcx") {
             low = "c"

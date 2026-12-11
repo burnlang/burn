@@ -98,11 +98,14 @@ fun encodeDesc(w: Bytes, tm: TypeMap, d: Desc) {
     } else if (d is Desc.Record) {
         w.u8(13)
         w.s(d.name)
+        var flags = 0
         if (d.isClass) {
-            w.u8(1)
-        } else {
-            w.u8(0)
+            flags = 1
         }
+        if (d.isValue) {
+            flags += 4
+        }
+        w.u8(flags)
         w.u32(len(d.fields))
         for f in d.fields {
             w.s(f.name)

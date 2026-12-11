@@ -134,3 +134,8 @@ is_int_radix       3
 int_to_str_radix   3
 fail               2
 mem                4
+value_get          4
+value_set          5
+value_ref          2
+ref_get            3
+ref_set            4

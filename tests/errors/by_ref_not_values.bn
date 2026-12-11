@@ -1,0 +1,6 @@
+fun main() {
+    var names = ["a", "b"]
+    for &n in names {
+        print(n)
+    }
+}

@@ -381,6 +381,9 @@ pub fun codeBytes(code: int): int {
  */
 pub fun packedRecord(c: Checker, ri: int): bool {
     var r = c.types.records[ri]
+    if (r.isValue) {
+        return true
+    }
     if (r.isClass || r.parent != null || startsWith(r.name, "<") || contains(r.name, ".")) {
         return false
     }
@@ -394,6 +397,12 @@ pub fun packedRecord(c: Checker, ri: int): bool {
         }
     }
     return sized
+}
+
+/** Whether `t` is a `def value` type, which arrays keep inline. */
+pub fun isValueRecord(c: Checker, t: int): bool {
+    var k = c.types.kindOf(t)
+    return k is Ty.Record && c.types.records[k.index].isValue
 }
 
 /** The record index of type `ty` when native code stores it packed, or -1. */

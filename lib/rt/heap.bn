@@ -872,7 +872,7 @@ var spareWs = 0
 pub unsafe fun freeObj(p: int) {
     var k = ld8(p)
     if (k == K_ARRAY) {
-        var bytes = ld64(p + ARR_CAP) * elemWidth(ld8(p + 3))
+        var bytes = ld64(p + ARR_CAP) * arrayWidth(p)
         unaccount(bytes)
         var data = ld64(p + ARR_DATA)
         if (data != 0) {
@@ -1527,7 +1527,19 @@ pub unsafe fun elemCode(t: int): int {
             return code
         }
     }
+    if (isValueType(e)) {
+        return CODE_VALUE
+    }
     return 0
+}
+
+/** The bytes an element of array `p` takes. */
+pub unsafe fun arrayWidth(p: int): int {
+    var code = ld8(p + 3)
+    if (code == CODE_VALUE) {
+        return valueBytes(descA(ld32(p + 4)))
+    }
+    return elemWidth(code)
 }
 
 pub unsafe fun elemWidth(code: int): int {
@@ -1552,14 +1564,15 @@ pub unsafe fun arrayNew(t: int, n: int): int {
         cap = 4
     }
     st8(p + 3, code)
-    var bytes = cap * elemWidth(code)
+    var w = arrayWidth(p)
+    var bytes = cap * w
     if (bytes < 8) {
         bytes = 8
     }
     st64(p + ARR_DATA, dataAlloc(bytes))
     st64(p + ARR_LEN, n)
     st64(p + ARR_CAP, cap)
-    account(cap * elemWidth(code))
+    account(cap * w)
     return p
 }
 
@@ -1582,16 +1595,70 @@ pub unsafe fun arrayAt(p: int, i: int): int {
     if (code == 0) {
         return ld64(d + 8 * i)
     }
+    if (code == CODE_VALUE) {
+        var et = descA(ld32(p + 4))
+        var w = valueBytes(et)
+        var box = structNew(et, fieldCount(et))
+        cMemcpy(box + HDR, d + w * i, w)
+        return box
+    }
     return loadSized(d + sizedBytes(code) * i, code)
 }
 
+/**
+ * Stores `v` as element `i` of array `p`: a value is copied in and stays the caller's; anything else is stored as it
+ * is. For an array of values, `arrayAt` gives a new value that the caller owns, where for other arrays it gives the
+ * element without retaining it; `elemOwned`, `elemTemp` and `copyElem` hide the difference.
+ */
 pub unsafe fun arrayPut(p: int, i: int, v: int) {
     var d = ld64(p + ARR_DATA)
     var code = ld8(p + 3)
     if (code == 0) {
         st64(d + 8 * i, v)
+    } else if (code == CODE_VALUE) {
+        var w = valueBytes(descA(ld32(p + 4)))
+        cMemcpy(d + w * i, v + HDR, w)
     } else {
         storeSized(d + sizedBytes(code) * i, code, v)
+    }
+}
+
+/** Element `i` of array `p`, owned by the caller. */
+pub unsafe fun elemOwned(p: int, i: int): int {
+    if (ld8(p + 3) == CODE_VALUE) {
+        return arrayAt(p, i)
+    }
+    return retainT(arrayAt(p, i), descA(ld32(p + 4)))
+}
+
+/** Element `i` of array `p` to look at; give it to `elemDone` afterwards. */
+pub unsafe fun elemTemp(p: int, i: int): int {
+    return arrayAt(p, i)
+}
+
+/** Ends looking at `v`, an element of array `p` from `elemTemp`. */
+pub unsafe fun elemDone(p: int, v: int) {
+    if (ld8(p + 3) == CODE_VALUE) {
+        release(v)
+    }
+}
+
+/** Stores `v`, which stays the caller's, as element `i` of `p`: retained, or copied in for an array of values. */
+pub unsafe fun elemStore(p: int, i: int, v: int) {
+    if (ld8(p + 3) == CODE_VALUE) {
+        arrayPut(p, i, v)
+    } else {
+        arrayPut(p, i, retainT(v, descA(ld32(p + 4))))
+    }
+}
+
+/** Copies element `i` of `src` to element `j` of `dst`, an array of the same element type. */
+pub unsafe fun copyElem(dst: int, j: int, src: int, i: int) {
+    if (ld8(src + 3) == CODE_VALUE) {
+        var w = arrayWidth(src)
+        cMemcpy(ld64(dst + ARR_DATA) + w * j, ld64(src + ARR_DATA) + w * i, w)
+    } else {
+        arrayPut(dst, j, retainT(arrayAt(src, i), descA(ld32(dst + 4))))
     }
 }
 
@@ -1700,7 +1767,7 @@ pub unsafe fun arrayReserve(p: int, need: int) {
     if (need <= cap) {
         return
     }
-    var w = elemWidth(ld8(p + 3))
+    var w = arrayWidth(p)
     var newCap = cap * 2
     if (need > newCap) {
         newCap = need
@@ -1735,7 +1802,7 @@ pub unsafe fun arrayMove(p: int, from: int, to: int, n: int) {
     if (n <= 0) {
         return
     }
-    var w = elemWidth(ld8(p + 3))
+    var w = arrayWidth(p)
     var d = ld64(p + ARR_DATA)
     cMemmove(d + to * w, d + from * w, n * w)
 }

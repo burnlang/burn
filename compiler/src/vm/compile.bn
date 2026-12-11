@@ -488,7 +488,7 @@ fun recordDesc(types: Types, index: int): Desc {
     for a in types.ancestors(index) {
         impls.push(types.records[a].ty)
     }
-    return Desc.Record(name, fields, r.isClass, impls)
+    return Desc.Record(name, fields, r.isClass, impls, r.isValue)
 }
 
 fun enumDesc(types: Types, index: int): Desc {

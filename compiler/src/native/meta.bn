@@ -61,6 +61,9 @@ priv fun desc(out: [int], d: Desc, packed: bool) {
         if (packed) {
             flags += 2
         }
+        if (d.isValue) {
+            flags += 4
+        }
         out.push(flags)
         u32(out, len(d.fields))
         for f in d.fields {
