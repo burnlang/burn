@@ -62,6 +62,10 @@ priv const M_SIZE = 80
 /** The table in use, a block of `M_SIZE` bytes. */
 var current = 0
 
+/** The info byte of every type of the table in use (`I_TRACK`, ...), for the allocation code native programs inline. */
+@Extern("burn_type_info")
+var currentInfo = 0
+
 /**
  * Reads a type table from the blob at `p` (`n` bytes), which stays owned by the caller and must outlive the table.
  *
@@ -172,12 +176,14 @@ unsafe fun recordImpls(m: int, t: int, impls: int) {
 /** Makes `m` the table in use. */
 pub unsafe fun metaSet(m: int) {
     current = m
+    currentInfo = ld64(m + M_INFO)
 }
 
 /** The table in use, built from the built-in types when no program has set one. */
 pub unsafe fun metaCurrent(): int {
     if (current == 0) {
         current = metaDecode(builtinBlob(), builtinLen)
+        currentInfo = ld64(current + M_INFO)
     }
     return current
 }

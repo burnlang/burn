@@ -1273,6 +1273,64 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         return false
     }
 
+    /**
+     * The allocation of a struct of type `tid` with `n` fields without calling the runtime: a block of its size class
+     * from the free list, or the next one of the slab, while the runtime's allocation budget lasts (see
+     * `settleBudget` in `lib/rt/heap.bn`). The header is the one `allocObj` writes; the fields are stored after.
+     * Jumps to `done` with the object in rax, or falls through to the runtime call.
+     */
+    fun inlineStructAlloc(tid: int, n: int, done: string) {
+        var count = n
+        if (count < 1) {
+            count = 1
+        }
+        var used = 16 + 8 * count
+        var sz = (used + 15) & -16
+        if (sz > 256) {
+            return
+        }
+        var slow = l()
+        var bump = l()
+        var got = l()
+        var plain = l()
+        var budget = sym("burn_alloc_budget")
+        var next = sym("burn_slab_next")
+        e("cmp qword ptr [rip + ${budget}], ${sz}")
+        e("jl ${slow}")
+        e("mov rcx, qword ptr [rip + ${sym("burn_free_lists")}]")
+        e("mov rax, qword ptr [rcx + ${(sz >> 4) * 8}]")
+        e("test rax, rax")
+        e("jz ${bump}")
+        e("mov rdx, qword ptr [rax]")
+        e("mov qword ptr [rcx + ${(sz >> 4) * 8}], rdx")
+        e("jmp ${got}")
+        lbl(bump)
+        e("mov rax, qword ptr [rip + ${next}]")
+        e("lea rdx, [rax + ${sz}]")
+        e("cmp rdx, qword ptr [rip + ${sym("burn_slab_end")}]")
+        e("ja ${slow}")
+        e("mov qword ptr [rip + ${next}], rdx")
+        lbl(got)
+        e("sub qword ptr [rip + ${budget}], ${sz}")
+        e("movabs rcx, ${3 + (tid << 32)}")
+        e("mov qword ptr [rax], rcx")
+        e("movabs rcx, ${sz + (1 << 32)}")
+        e("mov qword ptr [rax + 8], rcx")
+        e("mov rcx, qword ptr [rip + ${sym("burn_type_info")}]")
+        e("test byte ptr [rcx + ${tid}], 2")
+        e("jz ${plain}")
+        e("mov byte ptr [rax + 2], 4")
+        lbl(plain)
+        if (n == 0) {
+            e("mov qword ptr [rax + 16], 0")
+        }
+        if (used < sz) {
+            e("mov qword ptr [rax + ${used}], 0")
+        }
+        e("jmp ${done}")
+        lbl(slow)
+    }
+
     fun binary(op: HBinOp, a: HExpr, b: HExpr): void {
         if (immBinary(op, a, b)) {
             return
@@ -1609,9 +1667,14 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         } else if (k is HKind.NewStruct) {
             var n = len(k.args)
             pushArgs(k.args)
+            var done = l()
+            if (!p.library) {
+                inlineStructAlloc(k.ty, n, done)
+            }
             e("mov edi, ${k.ty}")
             e("mov esi, ${n}")
             callRtRaw(rtSym("StructNew"))
+            lbl(done)
             var i = n - 1
             while (i >= 0) {
                 e("pop rcx")

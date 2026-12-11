@@ -1439,6 +1439,67 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
     }
 
     /** A struct or array: the values go into a stack area first, then into the new object's fields or elements. */
+    /** Like `inlineStructAlloc` on x86-64: a struct from the free list or the slab while the allocation budget lasts, in x0, then a jump to `done`; otherwise falls through to the runtime call. */
+    fun inlineStructAlloc(tid: int, n: int, done: string) {
+        var count = n
+        if (count < 1) {
+            count = 1
+        }
+        var used = 16 + 8 * count
+        var sz = (used + 15) & -16
+        if (sz > 256) {
+            return
+        }
+        var slow = l()
+        var bump = l()
+        var got = l()
+        var plain = l()
+        var off = (sz >> 4) * 8
+        adr("x10", sym("burn_alloc_budget"))
+        e("ldr x11, [x10]")
+        e("cmp x11, #${sz}")
+        e("b.lt ${slow}")
+        adr("x12", sym("burn_free_lists"))
+        e("ldr x12, [x12]")
+        e("ldr x0, [x12, #${off}]")
+        e("cbz x0, ${bump}")
+        e("ldr x9, [x0]")
+        e("str x9, [x12, #${off}]")
+        e("b ${got}")
+        lbl(bump)
+        adr("x12", sym("burn_slab_next"))
+        e("ldr x0, [x12]")
+        e("add x9, x0, #${sz}")
+        adr("x13", sym("burn_slab_end"))
+        e("ldr x13, [x13]")
+        e("cmp x9, x13")
+        e("b.hi ${slow}")
+        e("str x9, [x12]")
+        lbl(got)
+        e("sub x11, x11, #${sz}")
+        e("str x11, [x10]")
+        imm("x9", 3 + (tid << 32))
+        e("str x9, [x0]")
+        imm("x9", sz + (1 << 32))
+        e("str x9, [x0, #8]")
+        adr("x9", sym("burn_type_info"))
+        e("ldr x9, [x9]")
+        addImm("x9", "x9", tid)
+        e("ldrb w9, [x9]")
+        e("tbz w9, #1, ${plain}")
+        e("mov w9, #4")
+        e("strb w9, [x0, #2]")
+        lbl(plain)
+        if (n == 0) {
+            e("str xzr, [x0, #16]")
+        }
+        if (used < sz) {
+            e("str xzr, [x0, #${used}]")
+        }
+        e("b ${done}")
+        lbl(slow)
+    }
+
     fun newObject(items: [HExpr], ty: int, rt: string, elem: int, isArray: bool): void {
         var n = len(items)
         var size = area(n)
@@ -1447,9 +1508,14 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
             expr(items[i])
             mem("str", "x0", "sp", 8 * i)
         }
+        var done = l()
+        if (!isArray && !p.library) {
+            inlineStructAlloc(ty, n, done)
+        }
         imm("x0", ty)
         imm("x1", n)
         call(rtSym(rt))
+        lbl(done)
         if (n > 0 && isArray) {
             e("ldr x2, [x0, #32]")
         }
