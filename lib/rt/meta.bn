@@ -388,6 +388,27 @@ pub unsafe fun managedFields(t: int): int {
     return findManagedFields(t)
 }
 
+/** Per type, a word other runtime code keeps there plus 1 (see `cachedCode`), or 0; it goes with the table of `managedFields`. */
+var codes = 0
+
+/** What `cacheCode` kept for type `t` plus 1, or 0 when nothing is kept for it. */
+pub unsafe fun cachedCode(t: int): int {
+    if (current == maskMeta && codes != 0 && t >= 0 && t < maskCount) {
+        return ld64(codes + 8 * t)
+    }
+    return 0
+}
+
+/** Keeps `v` for type `t`, so that `cachedCode` gives `v + 1` until the types change. */
+pub unsafe fun cacheCode(t: int, v: int) {
+    if (current != maskMeta || codes == 0) {
+        managedFields(t)
+    }
+    if (current == maskMeta && codes != 0 && t >= 0 && t < maskCount) {
+        st64(codes + 8 * t, v + 1)
+    }
+}
+
 /** The table that `managedFields` reads when it belongs to the current types, or 0, for code that reads it directly. */
 pub unsafe fun maskTable(): int {
     if (current == maskMeta) {
@@ -412,6 +433,10 @@ unsafe fun findManagedFields(t: int): int {
             cFree(masks)
         }
         masks = zalloc(8 * count + 8)
+        if (codes != 0) {
+            cFree(codes)
+        }
+        codes = zalloc(8 * count + 8)
         maskCount = count
         maskMeta = m
     }
