@@ -794,7 +794,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
                 lbl(end)
             }
         } else if (s is HStmt.Loop) {
-            if (capture == 0 && pinnedLoop(s)) {
+            if (pinSlot < 0 && pinnedLoop(s)) {
                 return
             }
             if (capture == 0 && !t.windows && promotedLoop(s)) {
@@ -963,9 +963,16 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         }
         flushPop()
         var held0 = dataHeld
-        capture = 1
-        buf = ""
-        coldBuf = ""
+        var outer = capture > 0
+        var hotFrom = len(buf)
+        var coldFrom = len(coldBuf)
+        if (!outer) {
+            capture = 1
+            buf = ""
+            coldBuf = ""
+            hotFrom = 0
+            coldFrom = 0
+        }
         var at = loc(ak.slot)
         if (startsWith(at, "qword")) {
             e("mov rax, ${at}")
@@ -977,25 +984,34 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         plainLoop(s)
         pinSlot = -1
         flushPop()
-        capture = 0
-        var ok = !contains(buf, "call") && !contains(buf, "r10") && !contains(buf, "r11") && !contains(coldBuf, "r10") && !contains(coldBuf, "r11")
+        var hotPart = substring(buf, hotFrom, len(buf))
+        var coldPart = substring(coldBuf, coldFrom, len(coldBuf))
+        var ok = !contains(hotPart, "call") && !contains(hotPart, "r10") && !contains(hotPart, "r11") && !contains(coldPart, "r10") && !contains(coldPart, "r11")
         if (ok) {
-            for block in split(coldBuf, "\n.") {
+            for block in split(coldPart, "\n.") {
                 if (contains(block, "call") && !contains(block, "ud2")) {
                     ok = false
                 }
             }
         }
+        var hot = ""
+        var away = ""
         if (ok) {
-            var hot = replace(replace(buf, "@LEN@", "r11"), "@DATA@", "r10")
-            var away = replace(replace(coldBuf, "@LEN@", "r11"), "@DATA@", "r10")
-            out += hot
-            cold += away
+            hot = replace(replace(hotPart, "@LEN@", "r11"), "@DATA@", "r10")
+            away = replace(replace(coldPart, "@LEN@", "r11"), "@DATA@", "r10")
         } else {
             dataHeld = held0
         }
-        buf = ""
-        coldBuf = ""
+        if (outer) {
+            buf = substring(buf, 0, hotFrom) + hot
+            coldBuf = substring(coldBuf, 0, coldFrom) + away
+        } else {
+            capture = 0
+            out += hot
+            cold += away
+            buf = ""
+            coldBuf = ""
+        }
         return ok
     }
 
@@ -1753,6 +1769,13 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             return ""
         }
         var ref = loc(rk.slot)
+        if (ak.slot == pinSlot) {
+            if (startsWith(ref, "qword")) {
+                e("mov rdx, ${ref}")
+                return "[@DATA@ + rdx + ${pl.at}]"
+            }
+            return "[@DATA@ + ${ref} + ${pl.at}]"
+        }
         if (dataHeld != ak.slot) {
             var held = loc(ak.slot)
             if (startsWith(held, "qword")) {
@@ -2535,7 +2558,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             var vk = args[3].kind
             if (pl.code == F32 && f32src(args[3], 0)) {
                 var a0 = args[0].kind
-                if (a0 is HKind.Local && dataHeld != a0.slot) {
+                if (a0 is HKind.Local && dataHeld != a0.slot && a0.slot != pinSlot) {
                     var arr = loc(a0.slot)
                     if (startsWith(arr, "qword")) {
                         e("mov r10, ${arr}")
