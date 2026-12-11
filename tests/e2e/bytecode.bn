@@ -302,3 +302,40 @@ pub fun emberRunsItsDemo() {
     check(e.code == 1 && contains(both(e), "bad.em:2: x holds int, not str"), both(e))
     Files.remove(tmp)
 }
+
+/** Native programs load shared libraries: `@Extern(lib: ...)` on the first call, `std/dynlib` by name, `@Extern(pointer: true)` through an address, and `--link` links object files. */
+pub fun nativeProgramsLoadSharedLibraries() {
+    if (!nativeSupported()) {
+        return
+    }
+    var dir = "tests/native/dynlib"
+    var tmp = tempDir("dynlib")
+    var shared = "${tmp}/libplug.so"
+    [string] flags = ["-shared", "-fPIC"]
+    if (trim(Process.shellOutput("uname -s").out) == "Darwin") {
+        shared = "${tmp}/libplug.dylib"
+        flags = ["-dynamiclib"]
+    }
+    [string] args = flags
+    args.push("${dir}/plug.c")
+    args.push("-o")
+    args.push(shared)
+    var c = run(".", cc(), args)
+    check(c.code == 0, both(c))
+    var b = burn(".", ["build", "${dir}/program.bn", "-o", "${tmp}/program"])
+    check(b.code == 0, both(b))
+    var r = run(tmp, "${tmp}/program", [])
+    check(r.code == 1, both(r))
+    same(r.out, readFile("${dir}/program.out"), "${dir}/program.bn")
+    check(contains(r.err, "has no function `not_in_the_library`"), r.err)
+    var vm = both(burn(".", ["${dir}/program.bn"]))
+    check(contains(vm, "of the library `./libplug.so` (@Extern), which only exists in native executables"), vm)
+    var o = run(".", cc(), ["-c", "${dir}/plug.c", "-o", "${tmp}/plug.o"])
+    check(o.code == 0, both(o))
+    b = burn(".", ["build", "${dir}/linked.bn", "-o", "${tmp}/linked", "--link", "${tmp}/plug.o"])
+    check(b.code == 0, both(b))
+    same(both(run(".", "${tmp}/linked", [])), "42\n", "${dir}/linked.bn")
+    b = burn(".", ["build", "${dir}/linked.bn", "-o", "${tmp}/unlinked"])
+    check(b.code != 0 && contains(both(b), "help: an @Extern function names a C function that is not in the program"), both(b))
+    Files.remove(tmp)
+}

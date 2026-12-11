@@ -1,0 +1,61 @@
+import "std/dynlib"
+import "std/memory"
+import "std/result"
+
+@Extern(lib: "./libplug.so", macosLib: "./libplug.dylib", windowsLib: "./plug.dll")
+fun add(a: int, b: int): int
+
+@Extern("scale", lib: "./libplug.so", macosLib: "./libplug.dylib", windowsLib: "./plug.dll")
+fun scaleBy(x: float, k: int): float
+
+@Extern(lib: "./libplug.so", macosLib: "./libplug.dylib", windowsLib: "./plug.dll")
+fun neg32(x: Int32): Int32
+
+@Extern(lib: "./libplug.so", macosLib: "./libplug.dylib", windowsLib: "./plug.dll")
+fun sum8(a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int): int
+
+@Extern("not_in_the_library", lib: "./libplug.so", macosLib: "./libplug.dylib", windowsLib: "./plug.dll")
+fun missing(): int
+
+@Extern(pointer: true)
+fun callAdd(f: int, a: int, b: int): int
+
+@Extern(pointer: true)
+fun callTwice(f: int, g: int, x: int): int
+
+unsafe fun openPlug(): Result<Library, string> {
+    var lib = Library.open("./libplug.so")
+    if (lib is Result.Err) {
+        lib = Library.open("./libplug.dylib")
+    }
+    if (lib is Result.Err) {
+        lib = Library.open("./plug.dll")
+    }
+    return lib
+}
+
+fun run(): Result<int, string> {
+    unsafe {
+        var lib = openPlug()?
+        var addAt = lib.symbol("add")?
+        print(callAdd(addAt, 20, 22))
+        print(callTwice(lib.symbol("twice")?, addAt, 21))
+        print(Memory.load64(lib.symbol("counter")?))
+        print(lib.has("scale"), lib.has("nope"))
+        print(endsWith(errValue(lib.symbol("nope")) ?? "", "has no symbol `nope`"))
+        print(lib.close(), lib.isOpen(), lib.close())
+        print(errValue(Library.open("./no-such-library.so")) != null)
+        return Result.Ok(0)
+    }
+}
+
+fun main() {
+    unsafe {
+        print(add(2, 40), scaleBy(1.5, 4), neg32(7), sum8(1, 2, 3, 4, 5, 6, 7, 8))
+        print(add(1, 1))
+    }
+    print(errValue(run()) ?? "done")
+    unsafe {
+        missing()
+    }
+}

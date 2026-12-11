@@ -47,6 +47,7 @@ priv fun usage() {
         "      --target <native|js|bvm|bar>    native executable (default), JavaScript, bvm bytecode or a runnable archive",
         "      --emit-asm <path>               also write the generated assembly (x86-64, or bvm text)",
         "      --no-strip                      keep symbols in the executable",
+        "      --link <file or option>         also link an object file, a static or shared library, or a linker option",
         "      --no-std                        build without the standard library (same as `std = false` in burn.toml)",
         "  burn check [files...]               type-check without running (default: the whole project)",
         "  burn test [filter...]               run every test in the project's tests/ folder",
@@ -137,7 +138,7 @@ priv fun runNative(c: Compiled, args: [string]): int {
     var dir = tempPath("run")
     Files.makeDir(dir)
     var exe = pathJoin(dir, "program")
-    var problem = buildNative(c, NativeOptions { output: exe, emitAsm: null, strip: true })
+    var problem = buildNative(c, NativeOptions { output: exe, emitAsm: null, strip: true, link: [] })
     if (problem != null) {
         Files.remove(dir)
         return fail(problem, 1)
@@ -322,7 +323,7 @@ priv fun buildOne(file: string, output: string?, target: string, emitAsm: string
     }
     if (isBvmFile(file)) {
         var exe = output ?? defaultOutput(file, "")
-        var bundled = buildLauncher(file, NativeOptions { output: exe, emitAsm: emitAsm, strip: opts.strip })
+        var bundled = buildLauncher(file, NativeOptions { output: exe, emitAsm: emitAsm, strip: opts.strip, link: opts.link })
         if (bundled != null) {
             return fail(bundled, 1)
         }
@@ -359,7 +360,7 @@ priv fun buildOne(file: string, output: string?, target: string, emitAsm: string
     }
     if (target == "native" || target == "exe") {
         var exe = output ?? defaultOutput(file, "")
-        var problem = buildNative(c, NativeOptions { output: exe, emitAsm: emitAsm, strip: opts.strip })
+        var problem = buildNative(c, NativeOptions { output: exe, emitAsm: emitAsm, strip: opts.strip, link: opts.link })
         if (problem != null) {
             return fail(problem, 1)
         }
@@ -440,12 +441,31 @@ priv fun buildProject(p: Project, picked: Entry?, output: string?, target: strin
         if (parent != null && parent != "") {
             Files.makeDir(parent)
         }
+        var given = opts.link
+        opts.link = projectLink(p, given)
         var code = buildOne(e.path, out, t, emitAsm, opts)
+        opts.link = given
         if (code != 0) {
             return code
         }
     }
     return 0
+}
+
+/** What a native build of `p` links besides the program: `link` from its burn.toml, files relative to the project, then `given` from the command line. */
+priv fun projectLink(p: Project, given: [string]): [string] {
+    [string] out = []
+    for l in p.manifest.link {
+        if (startsWith(l, "-") || startsWith(l, "/") || (len(l) > 1 && charAt(l, 1) == ":")) {
+            out.push(l)
+        } else {
+            out.push(pathJoin(p.root, l))
+        }
+    }
+    for l in given {
+        out.push(l)
+    }
+    return out
 }
 
 priv fun cmdBuild(args: [string], opts: Options): int {
@@ -475,6 +495,14 @@ priv fun cmdBuild(args: [string], opts: Options): int {
             emitAsm = next
         } else if (a == "--no-strip") {
             opts.strip = false
+        } else if (a == "--link" || a == "-l") {
+            i += 1
+            if (next == null) {
+                return fail("`${a}` needs a file or a library to link, like `--link vendor/fast.o` or `--link -lsqlite3`", 2)
+            }
+            opts.link.push(next)
+        } else if (startsWith(a, "--link=")) {
+            opts.link.push(substring(a, len("--link="), len(a)))
         } else if (a == "--bin" || a == "--example" || a == "-p" || a == "--package") {
             i += 1
             selection.flag(a, next, err)

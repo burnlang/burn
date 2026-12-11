@@ -15,6 +15,7 @@ pub def type NativeOptions {
     string output
     string? emitAsm
     bool strip
+    [string] link
 }
 
 /** The platforms native executables can be built for. */
@@ -79,7 +80,7 @@ priv fun assemblePieces(cc: string, dir: string, n: int): ProcessOutput {
     return Process.output("sh", ["-c", script, "sh", cc, dir])
 }
 
-priv fun link(asm: string, output: string, strip: bool, runtime: string, libs: string): string? {
+priv fun link(asm: string, output: string, strip: bool, runtime: string, libs: string, extra: [string]): string? {
     var dir = tempPath("build")
     Files.makeDir(dir)
     var cc = env("BURN_CC")
@@ -131,6 +132,9 @@ priv fun link(asm: string, output: string, strip: bool, runtime: string, libs: s
     args.push(runtime)
     args.push("-o")
     args.push(output)
+    for x in extra {
+        args.push(x)
+    }
     for l in split(libs, " ") {
         if (trim(l) != "") {
             args.push(trim(l))
@@ -150,9 +154,17 @@ priv fun link(asm: string, output: string, strip: bool, runtime: string, libs: s
         return "could not run the linker `${cc}`: ${trim(r.err)} (install a C toolchain or set BURN_CC)"
     }
     if (r.code != 0) {
-        return "linking failed:\n${r.err}"
+        return "linking failed:\n${r.err}${linkHelp(r.err)}"
     }
     return null
+}
+
+/** Advice for a linker error that names a missing C function. */
+priv fun linkHelp(err: string): string {
+    if (!contains(err, "undefined reference to") && !contains(err, "Undefined symbols") && !contains(err, "undefined symbol")) {
+        return ""
+    }
+    return "\nhelp: an @Extern function names a C function that is not in the program. Link the object file or library that has it with `--link` (`--link vendor/fast.o`, `--link -lsqlite3`) or `link` in burn.toml, or load its library while the program runs with `@Extern(lib: \"...\")`"
 }
 
 priv fun writeAsm(opts: NativeOptions, asm: string): string? {
@@ -209,7 +221,7 @@ pub fun buildNative(c: Compiled, opts: NativeOptions): string? {
         return bytecodeExecutable(c, opts)
     }
     var libsText = readText(pathJoin(dir, "native-libs.txt")) ?? ""
-    return link(asm, opts.output, opts.strip, pathJoin(dir, "libburn_runtime.a"), trim(libsText))
+    return link(asm, opts.output, opts.strip, pathJoin(dir, "libburn_runtime.a"), trim(libsText), opts.link)
 }
 
 /**
@@ -292,7 +304,7 @@ pub fun buildLauncher(file: string, opts: NativeOptions): string? {
         return "this toolchain has no launcher for bytecode (${launcher})"
     }
     var libsText = readText(pathJoin(rt, "native-libs.txt")) ?? ""
-    return link(asm, opts.output, opts.strip, launcher, pathJoin(rt, "libburn_runtime.a") + " " + trim(libsText))
+    return link(asm, opts.output, opts.strip, launcher, pathJoin(rt, "libburn_runtime.a") + " " + trim(libsText), opts.link)
 }
 
 /** Writes the assembly of a checked program to `output` without linking it, for `--target asm`. Returns null or the error. */

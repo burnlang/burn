@@ -17,11 +17,12 @@ pub def type Compiled {
     [LoadDiag] warnings
 }
 
-/** How a program is built: without the standard library (`--no-std`), with symbols (`--no-strip`), or natively before running (`burn run --native`). */
+/** How a program is built: without the standard library (`--no-std`), with symbols (`--no-strip`), natively before running (`burn run --native`), and what else native executables link (`--link`, `link` in burn.toml). */
 pub def struct Options() {
     bool noStd = false
     bool strip = true
     bool native = false
+    [string] link = []
 }
 
 priv fun before(a: LoadDiag, b: LoadDiag): bool {

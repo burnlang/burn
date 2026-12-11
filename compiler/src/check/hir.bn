@@ -39,10 +39,19 @@ pub fun strArg(a: HirAnnotation, key: string): string? {
     return null
 }
 
+pub fun boolArg(a: HirAnnotation, key: string): bool? {
+    var v = constArg(a, key)
+    if (v is Const.Bool) {
+        return v.value
+    }
+    return null
+}
+
+/** Where a function without a body comes from: a bvm library, the host (@Native), or C (@Extern), from the program, a shared library loaded on first call (`lib`) or an address given as the first argument (`pointer`). */
 pub def enum External {
     Lib(lib: int, name: string),
     Native(name: string),
-    C(symbol: string, macos: string, windows: string)
+    C(symbol: string, macos: string, windows: string, lib: string, macosLib: string, windowsLib: string, pointer: bool)
 }
 
 pub def type SlotImpl {

@@ -2335,7 +2335,7 @@ pub def struct Checker(loaded: Loaded) {
                 if (!ok) {
                     error(aspan, "@Extern can only be used on top-level functions and global variables")
                 }
-                args = builtinArgs(mi, a, ["name", "macos", "windows"], ["string", "string", "string"], null)
+                args = builtinArgs(mi, a, ["name", "macos", "windows", "lib", "macosLib", "windowsLib", "pointer"], ["string", "string", "string", "string", "string", "string", "bool"], null)
             } else if (name == "Inject" || name == "Overwrite" || name == "Redirect") {
                 if (site != Site.Func(false, false)) {
                     error(aspan, "@${name} can only be used on top-level functions")
@@ -2598,9 +2598,20 @@ pub def struct Checker(loaded: Loaded) {
             }
             if (a.name == "Extern") {
                 externAt = true
+                var lib = strArg(a, "lib") ?? ""
+                var pointer = boolArg(a, "pointer") ?? false
+                if (!f.bodyless && (lib != "" || pointer || strArg(a, "macosLib") != null || strArg(a, "windowsLib") != null)) {
+                    error(nspan, "`lib` and `pointer` of @Extern only work on functions without a body, which call C")
+                }
+                if (lib != "" && pointer) {
+                    error(nspan, "an @Extern function either calls a function of a library (`lib`) or the C function at an address (`pointer`), not both")
+                }
+                if (pointer && (len(f.params) == 0 || strArg(a, "name") != null)) {
+                    errorNote(nspan, "`pointer: true` calls the C function whose address is the first parameter", "declare it like `@Extern(pointer: true) fun callAdd(f: int, a: int, b: int): int`, without a name")
+                }
                 if (f.bodyless && external == null) {
                     var sym = strArg(a, "name") ?? f.name.name
-                    external = External.C(sym, strArg(a, "macos") ?? sym, strArg(a, "windows") ?? sym)
+                    external = External.C(sym, strArg(a, "macos") ?? sym, strArg(a, "windows") ?? sym, lib, strArg(a, "macosLib") ?? lib, strArg(a, "windowsLib") ?? lib, pointer)
                 }
             }
         }

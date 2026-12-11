@@ -1,0 +1,136 @@
+import "std/memory"
+import "std/result"
+
+@Extern("burn_dl_open")
+fun dlOpen(name: int): int
+
+@Extern("burn_dl_symbol")
+fun dlSymbol(handle: int, name: int): int
+
+@Extern("burn_dl_close")
+fun dlClose(handle: int): int
+
+@Extern("burn_dl_error")
+fun dlError(): int
+
+unsafe fun cText(s: string): int {
+    var b = bytes(s)
+    var p = Memory.alloc(len(b) + 1)
+    for i in 0..len(b) {
+        Memory.store8(p + i, b[i] as int)
+    }
+    return p
+}
+
+unsafe fun lastError(): string {
+    var p = dlError()
+    [uint8] b = []
+    var i = 0
+    while (Memory.load8(p + i) != 0) {
+        b.push(Memory.load8(p + i) as uint8)
+        i += 1
+    }
+    Memory.free(p)
+    return fromBytes(b)
+}
+
+/**
+ * A shared library loaded while the program runs: a `.so` file on Linux, a `.dylib` file on macOS or a `.dll` file
+ * on Windows.
+ *
+ * `Library.open` takes a path, or a short name that it turns into the file name of the system: `"sqlite3"` is
+ * `libsqlite3.so` (or `libsqlite3.so.0`, ...), `libsqlite3.dylib` or `sqlite3.dll`. `symbol` gives the address of a
+ * function, which an `@Extern(pointer: true)` function calls. Libraries only load in native executables.
+ *
+ * When the library is known when the program is written, `@Extern(lib: "sqlite3")` on each function is simpler: it
+ * loads the library on the first call.
+ *
+ * @since 26.1
+ * @example
+ *     import "std/dynlib"
+ *
+ *     @Extern(pointer: true)
+ *     fun callCos(f: int, x: float): float
+ *
+ *     unsafe {
+ *         var m = Library.open("m")?
+ *         print(callCos(m.symbol("cos")?, 0.0))  // 1.0
+ *     }
+ */
+pub def struct Library(name: string) {
+    priv int handle = 0
+
+    /**
+     * Loads a library. Loading runs the library's own start-up code, so it needs unsafe code.
+     *
+     * @param name a path such as `"./plugins/libgreet.so"`, or a short name such as `"sqlite3"`
+     * @return the library, or the reason it could not be loaded
+     */
+    unsafe static fun open(name: string): Result<Library, string> {
+        var c = cText(name)
+        var h = dlOpen(c)
+        Memory.free(c)
+        if (h == 0) {
+            return Result.Err(lastError())
+        }
+        var lib = new Library(name)
+        lib.handle = h
+        return Result.Ok(lib)
+    }
+
+    /**
+     * The address of a function or variable of the library.
+     *
+     * @param name the C name of the function, such as `"sqlite3_open"`
+     * @return the address, or an error when the library has no such symbol or is closed
+     */
+    fun symbol(name: string): Result<int, string> {
+        if (handle == 0) {
+            return Result.Err("the library `${self.name}` is closed")
+        }
+        var f = 0
+        unsafe {
+            var c = cText(name)
+            f = dlSymbol(handle, c)
+            Memory.free(c)
+        }
+        if (f == 0) {
+            return Result.Err("the library `${self.name}` has no symbol `${name}`")
+        }
+        return Result.Ok(f)
+    }
+
+    /**
+     * Tells whether the library has a function or variable.
+     *
+     * @param name the C name
+     * @return `true` if `symbol(name)` would give an address
+     */
+    fun has(name: string): bool {
+        return symbol(name) is Result.Ok
+    }
+
+    /**
+     * Tells whether the library is still open.
+     *
+     * @return `false` after `close`
+     */
+    fun isOpen(): bool {
+        return handle != 0
+    }
+
+    /**
+     * Closes the library. Addresses from `symbol` must not be used afterwards. The system may keep the library loaded
+     * while something else still uses it.
+     *
+     * @return `true` if the library was open and is closed now
+     */
+    unsafe fun close(): bool {
+        if (handle == 0) {
+            return false
+        }
+        var ok = dlClose(handle) == 1
+        handle = 0
+        return ok
+    }
+}

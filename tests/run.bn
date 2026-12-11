@@ -34,6 +34,7 @@ fun tests(): [Test] {
         Test { name: "bytecode_libraries_run_on_bvm_in_archives_and_in_native_executables", body: bytecodeLibrariesRunOnBvmInArchivesAndInNativeExecutables },
         Test { name: "apps_can_be_imported_as_bytecode_and_changed_with_mixins", body: appsCanBeImportedAsBytecodeAndChangedWithMixins },
         Test { name: "native_code_calls_c_and_c_calls_burn", body: nativeCodeCallsCAndCCallsBurn },
+        Test { name: "native_programs_load_shared_libraries", body: nativeProgramsLoadSharedLibraries },
         Test { name: "runtime_libraries_written_in_burn_link_into_native_programs", body: runtimeLibrariesWrittenInBurnLinkIntoNativePrograms },
         Test { name: "uint64_uses_all_64_bits_on_bvm_and_natively", body: uint64UsesAll64BitsOnBvmAndNatively },
         Test { name: "ember_runs_its_demo", body: emberRunsItsDemo },
