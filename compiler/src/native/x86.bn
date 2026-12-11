@@ -70,7 +70,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     [string] regs = []
     [string] saved = []
     {string: bool} stubs = {}
-    bool split = !t.macos && !p.library
+    bool splitAsm = !t.macos && !p.library
     int lines = 0
     int lastCut = 0
     int saveAt = 0
@@ -80,6 +80,12 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     [int] localTys = []
     int dataHeld = -1
     bool discard = false
+    [string] fpromo = []
+    int heldSlot = -1
+    string heldStore = ""
+    int capture = 0
+    string buf = ""
+    string coldBuf = ""
 
     fun sym(name: string): string {
         return t.prefix + name
@@ -115,7 +121,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
      * the executable); otherwise nothing.
      */
     fun glob(name: string): string {
-        if (!split) {
+        if (!splitAsm) {
             return ""
         }
         if (t.windows) {
@@ -126,7 +132,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
 
     /** Marks a place where the assembly can be cut into pieces that are assembled in parallel, every 150000 lines. */
     fun cutPoint() {
-        if (split && lines - lastCut > 150000) {
+        if (splitAsm && lines - lastCut > 150000) {
             flushPop()
             put("${CUT}\n")
             lastCut = lines
@@ -136,31 +142,46 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     /** Adds `text` to the assembly. */
     fun put(text: string) {
         flushPop()
-        out += text
+        w(text)
+    }
+
+    /** Adds text to the assembly, or to the loop being captured (see `promotedLoop`). */
+    fun w(text: string) {
+        if (capture > 0) {
+            buf += text
+        } else {
+            out += text
+        }
     }
 
     fun flushPop() {
         if (held != "") {
-            out += "    "
-            out += held
-            out += "\n"
+            w("    ")
+            w(held)
+            w("\n")
             held = ""
         }
         if (pendingPop > 0) {
-            out += "    add rsp, ${pendingPop}\n"
+            w("    add rsp, ${pendingPop}\n")
             pendingPop = 0
         }
     }
 
     fun e(line: string) {
         var s = line
-        if (dataHeld >= 0 && (startsWith(s, "call") || startsWith(s, "mov ${loc(dataHeld)},"))) {
-            dataHeld = -1
+        if (dataHeld >= 0) {
+            if (heldSlot != dataHeld) {
+                heldSlot = dataHeld
+                heldStore = "mov ${loc(dataHeld)},"
+            }
+            if (startsWith(s, "call") || startsWith(s, heldStore)) {
+                dataHeld = -1
+            }
         }
         if (pendingPop > 0) {
             if (s == "push rax") {
                 if (pendingPop > 8) {
-                    out += "    add rsp, ${pendingPop - 8}\n"
+                    w("    add rsp, ${pendingPop - 8}\n")
                 }
                 pendingPop = 0
                 s = "mov qword ptr [rsp], rax"
@@ -177,9 +198,15 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             if (startsWith(held, "mov ") && endsWith(held, ", rax") && s == "mov rax, ${substring(held, 4, len(held) - 5)}") {
                 return
             }
-            out += "    "
-            out += held
-            out += "\n"
+            if (capture > 0) {
+                buf += "    "
+                buf += held
+                buf += "\n"
+            } else {
+                out += "    "
+                out += held
+                out += "\n"
+            }
         }
         held = s
     }
@@ -203,8 +230,8 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     fun lbl(name: string) {
         dataHeld = -1
         flushPop()
-        out += name
-        out += ":\n"
+        w(name)
+        w(":\n")
     }
 
     fun global(g: int): string {
@@ -450,6 +477,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         }
         params = f.params
         dataHeld = -1
+        heldSlot = -1
         localTys = f.locals
         regs = []
         for i in 0..n {
@@ -757,21 +785,10 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
                 lbl(end)
             }
         } else if (s is HStmt.Loop) {
-            var top = l()
-            var cont = l()
-            var end = l()
-            lbl(top)
-            var c = s.cond
-            if (c != null) {
-                jumpFalse(c, end)
+            if (capture == 0 && !t.windows && promotedLoop(s)) {
+                return
             }
-            loops.push(LoopLabels { cont: cont, end: end })
-            stmts(s.body)
-            pop(loops)
-            lbl(cont)
-            stmts(s.step)
-            e("jmp ${top}")
-            lbl(end)
+            plainLoop(s)
         } else if (s is HStmt.Return) {
             var v = s.value
             if (v != null) {
@@ -803,6 +820,109 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
                 stmts(s.fallback)
             }
         }
+    }
+
+    fun plainLoop(s: HStmt.Loop) {
+        var top = l()
+        var cont = l()
+        var end = l()
+        lbl(top)
+        var c = s.cond
+        if (c != null) {
+            jumpFalse(c, end)
+        }
+        loops.push(LoopLabels { cont: cont, end: end })
+        stmts(s.body)
+        pop(loops)
+        lbl(cont)
+        stmts(s.step)
+        e("jmp ${top}")
+        lbl(end)
+    }
+
+    /**
+     * A loop that calls nothing, with the float32 locals it reads but never sets kept in xmm10 to xmm15 as float32
+     * for the whole loop (`fx32` uses them). Calls change every xmm register, so the loop is generated aside first and
+     * kept only when it has no call that comes back; otherwise it is generated again as a plain loop. Gives false when
+     * nothing qualifies.
+     */
+    fun promotedLoop(s: HStmt.Loop): bool {
+        if (!contains(localTys, T_F32) || stmtMayCall(s)) {
+            return false
+        }
+        [int] reads = []
+        [bool] writes = []
+        for i in 0..len(localTys) {
+            reads.push(0)
+            writes.push(false)
+        }
+        slotUses([s], reads, writes)
+        [int] picked = []
+        while (len(picked) < 6) {
+            var best = -1
+            for i in 0..len(localTys) {
+                if (localTys[i] == T_F32 && reads[i] > 0 && !writes[i] && !contains(picked, i) && (best < 0 || reads[i] > reads[best])) {
+                    best = i
+                }
+            }
+            if (best < 0) {
+                break
+            }
+            picked.push(best)
+        }
+        if (len(picked) == 0) {
+            return false
+        }
+        flushPop()
+        var held0 = dataHeld
+        capture = 1
+        buf = ""
+        coldBuf = ""
+        fpromo = []
+        for i in 0..len(localTys) {
+            fpromo.push("")
+        }
+        for i in 0..len(picked) {
+            var r = "xmm${15 - i}"
+            var at = loc(picked[i])
+            if (startsWith(at, "qword")) {
+                e("movsd ${r}, ${at}")
+            } else {
+                e("movq ${r}, ${at}")
+            }
+            e("cvtsd2ss ${r}, ${r}")
+            fpromo[picked[i]] = r
+        }
+        plainLoop(s)
+        flushPop()
+        capture = 0
+        fpromo = []
+        var ok = !contains(buf, "call")
+        if (ok) {
+            for block in split(coldBuf, "\n.") {
+                if (contains(block, "call") && !contains(block, "ud2")) {
+                    ok = false
+                }
+            }
+        }
+        if (ok) {
+            out += buf
+            cold += coldBuf
+        } else {
+            dataHeld = held0
+        }
+        buf = ""
+        coldBuf = ""
+        return ok
+    }
+
+    /** The register a float32 local lives in for the loop being generated, or "". */
+    fun promoted(x: HExpr): string {
+        var k = x.kind
+        if (k is HKind.Local && k.slot < len(fpromo)) {
+            return fpromo[k.slot]
+        }
+        return ""
     }
 
     fun jumpFalse(c: HExpr, target: string): void {
@@ -1643,6 +1763,11 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             return
         }
         if (k is HKind.Local) {
+            var pr = promoted(x)
+            if (pr != "") {
+                e("movaps ${r}, ${pr}")
+                return
+            }
             var at = loc(k.slot)
             if (startsWith(at, "qword")) {
                 e("movsd ${r}, ${at}")
@@ -1684,6 +1809,11 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
                         e("${ins} ${r}, dword ptr ${refAddr(rk.args, pl)}")
                         return
                     }
+                }
+                var pr = promoted(b.right)
+                if (pr != "") {
+                    e("${ins} ${r}, ${pr}")
+                    return
                 }
                 fx32(b.right, d + 1)
                 e("${ins} ${r}, xmm${d + 1}")
@@ -2529,7 +2659,11 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
 
     /** Adds `text` to the code that runs only on slow paths, after the function. */
     fun addCold(text: string) {
-        cold += text
+        if (capture > 0) {
+            coldBuf += text
+        } else {
+            cold += text
+        }
     }
 
     fun rtCold(name: string, setup: string, f: string) {

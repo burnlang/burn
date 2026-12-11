@@ -768,6 +768,78 @@ pub fun hotLocals(types: Types, f: HFunc, max: int): [int] {
     return out
 }
 
+/** Whether x86-64 code usually does runtime function `name` without a call; code generation checks that it did. */
+fun inlineRt(name: string): bool {
+    return name == "RefGet" || name == "RefSet" || name == "ValueGet" || name == "ValueRef" || name == "F32Round" || name == "StrLen" || name == "StrCode" || name == "Mem" || name == "NumFit" || name == "NumWrap" || name == "ShiftCheck"
+}
+
+/** Whether evaluating `e` may call a function or the runtime. */
+pub fun mayCall(e: HExpr): bool {
+    var k = e.kind
+    if (k is HKind.Call || k is HKind.CallIndirect || k is HKind.CallIface || k is HKind.Spawn || k is HKind.NewStruct || k is HKind.NewArray || k is HKind.Retain || k is HKind.Release) {
+        return true
+    }
+    if (k is HKind.Rt && !inlineRt(k.name)) {
+        return true
+    }
+    for s in seqStmts(e) {
+        if (stmtMayCall(s)) {
+            return true
+        }
+    }
+    for x in kids(e) {
+        if (mayCall(x)) {
+            return true
+        }
+    }
+    return false
+}
+
+/** `mayCall` for a statement and everything in it. */
+pub fun stmtMayCall(s: HStmt): bool {
+    if (s is HStmt.Asm) {
+        return true
+    }
+    for x in stmtExprs(s) {
+        if (mayCall(x)) {
+            return true
+        }
+    }
+    for l in subStmts(s) {
+        for t in l {
+            if (stmtMayCall(t)) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+/** Counts in `reads` how often statements `l` read each local, and marks in `writes` the locals they set. */
+pub fun slotUses(l: [HStmt], reads: [int], writes: [bool]): void {
+    for s in l {
+        for x in stmtExprs(s) {
+            exprSlotUses(x, reads, writes)
+        }
+        for sub in subStmts(s) {
+            slotUses(sub, reads, writes)
+        }
+    }
+}
+
+fun exprSlotUses(e: HExpr, reads: [int], writes: [bool]): void {
+    var k = e.kind
+    if (k is HKind.Local && k.slot < len(reads)) {
+        reads[k.slot] += 1
+    } else if (k is HKind.SetLocal && k.slot < len(writes)) {
+        writes[k.slot] = true
+    }
+    for x in kids(e) {
+        exprSlotUses(x, reads, writes)
+    }
+    slotUses(seqStmts(e), reads, writes)
+}
+
 /** `k` when `d` is `2^k` with `k` at least 1, otherwise 0. */
 pub fun log2Exact(d: int): int {
     if (d < 2 || (d & (d - 1)) != 0) {
