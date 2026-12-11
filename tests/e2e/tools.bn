@@ -55,6 +55,47 @@ pub fun debuggerStopsStepsAndShowsValues() {
     Files.remove(dir)
 }
 
+/** `burn debug --dap` speaks the Debug Adapter Protocol: breakpoints, the call stack, variables, steps and the program's output. */
+pub fun debugAdapterAnswersAnEditor() {
+    var dir = tempDir("dap")
+    var app = "${dir}/app.bn"
+    put(app, "fun add(a: int, b: int): int {\n    var sum = a + b\n    return sum\n}\n\nfun main() {\n    print(\"start\")\n    var total = add(2, 3)\n    print(\"total\", total)\n}\n")
+    var input = ""
+    var requests = [
+        "{\"seq\":1,\"type\":\"request\",\"command\":\"initialize\",\"arguments\":{}}",
+        "{\"seq\":2,\"type\":\"request\",\"command\":\"launch\",\"arguments\":{\"program\":\"app.bn\"}}",
+        "{\"seq\":3,\"type\":\"request\",\"command\":\"setBreakpoints\",\"arguments\":{\"source\":{\"path\":\"app.bn\"},\"breakpoints\":[{\"line\":3}]}}",
+        "{\"seq\":4,\"type\":\"request\",\"command\":\"configurationDone\"}",
+        "{\"seq\":5,\"type\":\"request\",\"command\":\"stackTrace\",\"arguments\":{\"threadId\":1}}",
+        "{\"seq\":6,\"type\":\"request\",\"command\":\"variables\",\"arguments\":{\"variablesReference\":1}}",
+        "{\"seq\":7,\"type\":\"request\",\"command\":\"stepOut\",\"arguments\":{\"threadId\":1}}",
+        "{\"seq\":8,\"type\":\"request\",\"command\":\"continue\",\"arguments\":{\"threadId\":1}}",
+        "{\"seq\":9,\"type\":\"request\",\"command\":\"disconnect\"}"
+    ]
+    for r in requests {
+        input += "Content-Length: ${len(r.bytes())}\r\n\r\n" + r
+    }
+    var r = runWith(dir, [], tool("burn"), ["debug", "--dap"], input)
+    check(r.code == 0, both(r))
+    var wants = [
+        "\"event\":\"initialized\"",
+        "\"output\":\"start\\n\"",
+        "\"reason\":\"breakpoint\"",
+        "\"name\":\"add\"",
+        "\"line\":3",
+        "\"name\":\"main\"",
+        "\"name\":\"sum\",\"value\":\"5\"",
+        "\"reason\":\"step\"",
+        "\"output\":\"total 5\\n\"",
+        "\"exitCode\":0",
+        "\"event\":\"terminated\""
+    ]
+    for want in wants {
+        check(contains(r.out, want), "the debug adapter's output lacks `${want}`:\n${r.out}")
+    }
+    Files.remove(dir)
+}
+
 /** Formatting a formatted case changes nothing. */
 pub fun formatterIsIdempotent() {
     var tmp = tempDir("fmt")

@@ -42,6 +42,7 @@ fun tests(): [Test] {
         Test { name: "eval_and_exit_codes", body: evalAndExitCodes },
         Test { name: "repl_keeps_state_between_inputs", body: replKeepsStateBetweenInputs },
         Test { name: "debugger_stops_steps_and_shows_values", body: debuggerStopsStepsAndShowsValues },
+        Test { name: "debug_adapter_answers_an_editor", body: debugAdapterAnswersAnEditor },
         Test { name: "formatter_is_idempotent", body: formatterIsIdempotent },
         Test { name: "repository_sources_are_formatted", body: repositorySourcesAreFormatted },
         Test { name: "repository_sources_import_the_standard_modules_they_use", body: repositorySourcesImportTheStandardModulesTheyUse },
