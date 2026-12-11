@@ -1096,15 +1096,32 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
      * stay in SSE registers.
      */
     fun floatJump(a: HExpr, b: HExpr, cmp: Cmp, when: bool, target: string): bool {
-        if (cmp == Cmp.Eq || cmp == Cmp.Ne || a.ty != T_FLOAT || b.ty != T_FLOAT || !fpure(a, 0) || !fpure(b, 1)) {
+        if (cmp == Cmp.Eq || cmp == Cmp.Ne || a.ty != T_FLOAT || b.ty != T_FLOAT) {
             return false
         }
-        fx(a, 0)
-        fx(b, 1)
-        if (cmp == Cmp.Lt || cmp == Cmp.Le) {
-            e("ucomisd xmm1, xmm0")
+        if (f32src(a, 0) && f32src(b, 0)) {
+            fx32(a, 0)
+            var rb = promoted(b)
+            if (rb == "") {
+                fx32(b, 1)
+                rb = "xmm1"
+            }
+            if (cmp == Cmp.Lt || cmp == Cmp.Le) {
+                e("ucomiss ${rb}, xmm0")
+            } else {
+                e("ucomiss xmm0, ${rb}")
+            }
         } else {
-            e("ucomisd xmm0, xmm1")
+            if (!fpure(a, 0) || !fpure(b, 1)) {
+                return false
+            }
+            fx(a, 0)
+            fx(b, 1)
+            if (cmp == Cmp.Lt || cmp == Cmp.Le) {
+                e("ucomisd xmm1, xmm0")
+            } else {
+                e("ucomisd xmm0, xmm1")
+            }
         }
         var strict = cmp == Cmp.Lt || cmp == Cmp.Gt
         var j = "jae"
