@@ -363,6 +363,31 @@ fun sizedCode(c: Checker, t: int): int {
     return -1
 }
 
+/** Whether float `v` is exactly a float32 (finite, or an infinity). */
+pub fun f32Exact(v: float): bool {
+    return (v as float32) as float == v
+}
+
+/** The 32 bits of float `v` as a float32, which `f32Exact` says it is exactly. */
+pub fun f32BitsOf(v: float): int {
+    var b = floatToBits(v)
+    var sign = (b >>> 63) << 31
+    var exp = (b >>> 52) & 2047
+    var mant = b & 4503599627370495
+    if (exp == 0) {
+        return sign
+    }
+    if (exp == 2047) {
+        return sign | 2139095040 | (mant >>> 29)
+    }
+    var e32 = exp - 1023 + 127
+    if (e32 <= 0) {
+        var shift = 1 - e32
+        return sign | (((mant | 4503599627370496) >>> 29) >>> shift)
+    }
+    return sign | (e32 << 23) | (mant >>> 29)
+}
+
 /** How many bytes a number of sized type `code` takes. */
 pub fun codeBytes(code: int): int {
     if (code == I8 || code == U8) {
