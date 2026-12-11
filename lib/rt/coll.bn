@@ -400,6 +400,27 @@ pub unsafe fun mapInsertOwned(m: int, k: int, v: int) {
     releaseT(v, vt)
 }
 
+/** `m[k] = (m[k] ?? d) + e` for a map with `int` values, with one lookup. */
+@Extern("burn_map_add_int")
+pub unsafe fun mapAddInt(m: int, k: int, d: int, e: int, loc: int): int {
+    var i = mapFind(m, k)
+    var a = d
+    if (i >= 0) {
+        a = mapValAt(m, i)
+    }
+    var r = wrappingAdd(a, e)
+    if (((a ^ r) & (e ^ r)) < 0) {
+        fatalError("integer overflow", loc)
+    }
+    if (i >= 0) {
+        setMapValAt(m, i, r)
+    } else {
+        retainT(k, mapKeyType(m))
+        mapAppend(m, k, r)
+    }
+    return r
+}
+
 @Extern("burn_map_get")
 pub unsafe fun mapGet(m: int, k: int, loc: int): int {
     var i = mapFind(m, k)

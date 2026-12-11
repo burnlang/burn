@@ -146,6 +146,7 @@ pub fun runtimeSymbols(): {string: string} {
     out["ValueRef"] = "value_ref"
     out["RefGet"] = "ref_get"
     out["RefSet"] = "ref_set"
+    out["MapAddInt"] = "map_add_int"
     out["ValueSet"] = "value_set"
     return out
 }

@@ -690,7 +690,7 @@ unsafe fun bytesEqual(a: int, b: int): bool {
     if (n != ld64(b + STR_LEN)) {
         return false
     }
-    return cMemcmp(a + STR_BYTES, b + STR_BYTES, n) == 0
+    return sameBytes(a + STR_BYTES, b + STR_BYTES, n)
 }
 
 /** Whether values `a` and `b` of type `t` are equal, like `fmt::equals`. */

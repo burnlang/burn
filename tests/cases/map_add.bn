@@ -1,0 +1,35 @@
+{string: int} totals = {}
+
+fun bump(m: {string: int}, k: string): int {
+    m[k] = (m[k] ?? 0) + 1
+    return m[k] ?? -1
+}
+
+fun main() {
+    {string: int} counts = {}
+    for w in split("a b a c b a", " ") {
+        counts[w] = (counts[w] ?? 0) + 1
+    }
+    for k in keys(counts) {
+        print("${k} ${counts[k] ?? 0}")
+    }
+    {int: int} sums = {}
+    var step = 5
+    for i in 0..10 {
+        var k = i % 3
+        sums[k] = step + (sums[k] ?? 100)
+    }
+    print(sums)
+    for w in ["x", "y", "x"] {
+        totals[w] = (totals[w] ?? 10) + w.length
+    }
+    print(totals)
+    print(bump(counts, "a"))
+    print(bump(counts, "z"))
+    {any: int} mixed = {}
+    for x in [1, 2, 1] {
+        mixed[x] = (mixed[x] ?? 0) + 2
+    }
+    mixed["1"] = (mixed["1"] ?? 0) + 7
+    print(mixed)
+}
