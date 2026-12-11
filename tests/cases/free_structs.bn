@@ -1,0 +1,112 @@
+/** Frees structs every way the runtime can: plain trees, deep chains, huge records, fields of other kinds and cycles. */
+def struct Node(l: Node?, r: Node?) {}
+
+def struct Link(next: Link?, v: int) {}
+
+def struct Wide {
+    int a
+    int b
+    int c
+    int d
+    int e
+    int f
+    int g
+    int h
+    int i
+    int j
+    int k
+    int l
+    int m
+    int n
+    int o
+    int p
+    int q
+    int r
+    int s
+    int t
+    int u
+    int v
+    int w
+    int x
+    int y
+    int z
+    int a2
+    int b2
+    int c2
+    int d2
+    int e2
+    int f2
+    int g2
+    int h2
+    int i2
+    Wide? next
+    string label
+}
+
+def struct Bag(items: [string], name: string, child: Bag?) {}
+
+def struct Cyc(other: Cyc?, id: int) {}
+
+fun tree(d: int): Node {
+    if (d == 0) {
+        return new Node(null, null)
+    }
+    return new Node(tree(d - 1), tree(d - 1))
+}
+
+fun count(n: Node): int {
+    var l = n.l
+    var r = n.r
+    if (l != null && r != null) {
+        return 1 + count(l) + count(r)
+    }
+    return 1
+}
+
+fun chain(n: int): Link {
+    Link? head = null
+    for i in 0..n {
+        head = new Link(head, i)
+    }
+    return head!!
+}
+
+fun wide(k: int): Wide {
+    var w = new Wide()
+    w.a = k
+    w.i2 = k * 2
+    w.label = "wide ${k}"
+    if (k > 0) {
+        w.next = wide(k - 1)
+    }
+    return w
+}
+
+fun main() {
+    var total = 0
+    for i in 0..50 {
+        total += count(tree(10))
+    }
+    print(total)
+    var long = chain(200000)
+    print(long.v)
+    long = chain(3)
+    print(long.v)
+    var w = wide(40)
+    print(w.label + " " + w.i2.toString())
+    w = wide(1)
+    print(w.label)
+    var bag = new Bag(["a", "b"], "outer", new Bag(["c"], "inner", null))
+    var kept = bag.child
+    bag = new Bag([], "fresh", null)
+    print(kept!!.name + " " + bag.name)
+    for i in 0..1000 {
+        var a = new Cyc(null, i)
+        var b = new Cyc(a, i + 1)
+        a.other = b
+        var keep = new Cyc(a, -1)
+        keep.other = null
+    }
+    gc()
+    print("done")
+}
