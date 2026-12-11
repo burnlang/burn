@@ -1171,6 +1171,12 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         if (bk is HKind.ArrLen) {
             var arr = bk.value.kind
             if (arr is HKind.Local && !writes(a, arr.slot)) {
+                var ar = regLocal(a)
+                var ab = loc(arr.slot)
+                if (ar != "" && !startsWith(ab, "qword")) {
+                    e("cmp ${ar}, qword ptr [${ab} + 16]")
+                    return
+                }
                 expr(a)
                 var base = loc(arr.slot)
                 if (startsWith(base, "qword")) {
@@ -2006,35 +2012,53 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     }
 
     fun index(obj: HExpr, idx: HExpr, loc: int): void {
-        operands(obj, idx)
+        var arr = regLocal(obj)
+        var at = regLocal(idx)
+        if (arr == "" || at == "") {
+            operands(obj, idx)
+            arr = "rax"
+            at = "rcx"
+        }
         var bad = l()
         var checked = loc < IN_BOUNDS
         if (checked) {
-            e("cmp rcx, qword ptr [rax + 16]")
+            e("cmp ${at}, qword ptr [${arr} + 16]")
             e("jae ${bad}")
         }
-        e("mov rdx, qword ptr [rax + 32]")
+        e("mov rdx, qword ptr [${arr} + 32]")
         var elem = packedElem(obj.ty)
         if (elem < 0) {
-            e("mov rax, qword ptr [rdx + rcx*8]")
+            e("mov rax, qword ptr [rdx + ${at}*8]")
         } else if (elem == I8) {
-            e("movsx rax, byte ptr [rdx + rcx]")
+            e("movsx rax, byte ptr [rdx + ${at}]")
         } else if (elem == U8) {
-            e("movzx eax, byte ptr [rdx + rcx]")
+            e("movzx eax, byte ptr [rdx + ${at}]")
         } else if (elem == I16) {
-            e("movsx rax, word ptr [rdx + rcx*2]")
+            e("movsx rax, word ptr [rdx + ${at}*2]")
         } else if (elem == U16) {
-            e("movzx eax, word ptr [rdx + rcx*2]")
+            e("movzx eax, word ptr [rdx + ${at}*2]")
         } else if (elem == I32) {
-            e("movsxd rax, dword ptr [rdx + rcx*4]")
+            e("movsxd rax, dword ptr [rdx + ${at}*4]")
         } else if (elem == U32) {
-            e("mov eax, dword ptr [rdx + rcx*4]")
+            e("mov eax, dword ptr [rdx + ${at}*4]")
         } else {
-            e("movss xmm0, dword ptr [rdx + rcx*4]\n    cvtss2sd xmm0, xmm0\n    movq rax, xmm0")
+            e("movss xmm0, dword ptr [rdx + ${at}*4]\n    cvtss2sd xmm0, xmm0\n    movq rax, xmm0")
         }
         if (checked) {
-            indexCold(bad, "rax", loc)
+            indexCold(bad, arr, at, loc)
         }
+    }
+
+    /** The register that local `x` lives in, or "" when `x` is not a local kept in a register. */
+    fun regLocal(x: HExpr): string {
+        var k = x.kind
+        if (k is HKind.Local) {
+            var at = loc(k.slot)
+            if (!startsWith(at, "qword")) {
+                return at
+            }
+        }
+        return ""
     }
 
     fun stableLocal(x: HExpr, value: HExpr): bool {
@@ -2075,7 +2099,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         } else {
             e("movq xmm0, rax\n    cvtsd2ss xmm0, xmm0\n    movss dword ptr [r8 + rcx*4], xmm0")
         }
-        indexCold(bad, "rdx", loc)
+        indexCold(bad, "rdx", "rcx", loc)
     }
 
     /** `len` of a string without calling the runtime when it is ASCII, where its length in bytes is its length in characters. */
@@ -2294,7 +2318,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
                 e("mov rax, rcx")
                 addCold("${bad2}:\n    add rsp, 8\n    jmp ${bad}\n")
             }
-            indexCold(bad, "rax", loc)
+            indexCold(bad, "rax", "rcx", loc)
             return true
         }
         if (f != "ArrPush" || len(args) != 2) {
@@ -2708,8 +2732,8 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         return "    mov r12, rsp\n    and rsp, -16\n    ${callTarget(name)}\n    mov rsp, r12\n"
     }
 
-    fun indexCold(name: string, arr: string, loc: int) {
-        addCold("${name}:\n    mov rsi, rcx\n    mov rdx, qword ptr [${arr} + 16]\n    mov edi, ${loc}\n    and rsp, -16\n    ${callTarget(rtSym("ErrIndex"))}\n    ud2\n")
+    fun indexCold(name: string, arr: string, at: string, loc: int) {
+        addCold("${name}:\n    mov rsi, ${at}\n    mov rdx, qword ptr [${arr} + 16]\n    mov edi, ${loc}\n    and rsp, -16\n    ${callTarget(rtSym("ErrIndex"))}\n    ud2\n")
     }
 }
 
