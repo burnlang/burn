@@ -14,10 +14,10 @@ fun main() {
     float32 k = 1.0 / 3.0
     for i in 0..5 {
         r.a = r.a * r.b + k
-        r.b = -(r.b / 7.0)
+        r.b = - (r.b / 7.0)
         for &v in vs {
             v.a = v.a * v.b + k
-            v.b = -(v.b / 7.0) - 0.1
+            v.b = - (v.b / 7.0) - 0.1
             v.a = v.a * 1e10
         }
     }
