@@ -1,0 +1,4 @@
+def value Named {
+    int id
+    string name
+}

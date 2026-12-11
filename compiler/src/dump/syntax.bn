@@ -175,8 +175,12 @@ def struct Writer() {
 
     fun definition(d: Def): void {
         match d {
-            Def.Type(name, fs, ts) => {
-                open("", "Type ${id(name)}")
+            Def.Type(name, fs, ts, isValue) => {
+                var what = "Type"
+                if (isValue) {
+                    what = "Value"
+                }
+                open("", "${what} ${id(name)}")
                 tparams(ts)
                 fields(fs)
                 close()
@@ -356,10 +360,13 @@ def struct Writer() {
                 block("body", body)
                 close()
             }
-            StmtKind.ForIn(binding, index, iter, body) => {
+            StmtKind.ForIn(binding, index, iter, body, byRef) => {
                 var idx = ""
                 if (index != null) {
                     idx = " index=${id(index)}"
+                }
+                if (byRef) {
+                    idx += " by-ref"
                 }
                 open(label, "ForIn ${id(binding)}${idx} ${s}")
                 match iter {

@@ -591,7 +591,9 @@ pub unsafe fun valueText(v: int, t: int, nested: bool, depth: int): string {
             if (i > 0) {
                 out += ", "
             }
-            out += valueText(arrayAt(v, i), e, true, depth + 1)
+            var x = elemTemp(v, i)
+            out += valueText(x, e, true, depth + 1)
+            elemDone(v, x)
         }
         return out + "]"
     }
@@ -752,7 +754,12 @@ pub unsafe fun valuesEqual(a: int, b: int, t: int): bool {
         }
         var e = descA(t)
         for i in 0..n {
-            if (!valuesEqual(arrayAt(a, i), arrayAt(b, i), e)) {
+            var x = elemTemp(a, i)
+            var y = elemTemp(b, i)
+            var same = valuesEqual(x, y, e)
+            elemDone(a, x)
+            elemDone(b, y)
+            if (!same) {
                 return false
             }
         }

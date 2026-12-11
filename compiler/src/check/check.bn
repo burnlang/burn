@@ -174,6 +174,9 @@ pub def type LocalSym {
     int slot
     bool isConst
     SrcSpan span
+    int aliasArr = -1
+    int aliasIdx = -1
+    int aliasLoc = 0
 }
 
 pub def type Capture {
@@ -296,7 +299,7 @@ fun describeSite(site: Site): string {
 
 pub fun defName(d: Def): Ident {
     return match d {
-        Def.Type(name, fields, tparams) => name
+        Def.Type(name, fields, tparams, isValue) => name
         Def.Alias(name, ty) => name
         Def.Interface(name, methods, tparams) => name
         Def.Struct(s) => s.name
@@ -601,6 +604,7 @@ pub def struct Checker(loaded: Loaded) {
     {int: int} adapters = {}
     {int: int} cellTypes = {}
     {string: int} vslots = {}
+    {int: int} valueRefs = {}
     {int: bool} vslotSet = {}
     [Fact] facts = []
     bool anyDead = false
@@ -1867,6 +1871,28 @@ pub def struct Checker(loaded: Loaded) {
         return false
     }
 
+    /** Marks record `ri` as a value and checks that its fields are numbers and bools, which values hold. */
+    fun checkValueFields(mi: int, ri: int, d: Def) {
+        if (!(d is Def.Type)) {
+            return
+        }
+        var rec = types.records[ri]
+        rec.isValue = true
+        if (len(d.fields) == 0) {
+            error(spanIn(mi, d.name.span), "a value needs at least one field")
+        }
+        for i in 0..len(rec.fields) {
+            var ft = rec.fields[i].ty
+            var k = types.kindOf(ft)
+            if (!(k is Ty.Int || k is Ty.Float || k is Ty.Bool || k is Ty.Num || k is Ty.Error)) {
+                var at = rec.fields[i].span
+                var dg = errorDiag(at, "a value can only hold numbers and bools, but `${rec.fields[i].name}` is ${show(ft)}")
+                dg.diag.helps.push("use `def type ${rec.name}` for a record with strings, arrays or other objects; it is shared instead of copied")
+                emit(dg)
+            }
+        }
+    }
+
     fun fillDefFor(mi: int, d: Def, t: int) {
         var tk = types.kindOf(t)
         if (d is Def.Type || d is Def.Annotation || d is Def.Struct) {
@@ -1888,6 +1914,9 @@ pub def struct Checker(loaded: Loaded) {
             types.records[ri].fields = recordFields(mi, params, fields, pdecl)
             if (d is Def.Struct) {
                 fillStruct(mi, ri, d.s, pdecl)
+            }
+            if (d is Def.Type && d.isValue) {
+                checkValueFields(mi, ri, d)
             }
             return
         }

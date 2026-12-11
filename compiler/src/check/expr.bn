@@ -24,7 +24,118 @@ pub def enum Place {
     Field(obj: HExpr, index: int, ty: int),
     Index(obj: HExpr, index: HExpr, ty: int, loc: int),
     MapKey(obj: HExpr, key: HExpr, ty: int),
+    ValueField(base: Place, index: int, ty: int, rec: int),
     Error
+}
+
+/** Whether `t` is a `def value` type. */
+pub fun isValueTy(c: Checker, t: int): bool {
+    var k = c.types.kindOf(t)
+    return k is Ty.Record && c.types.records[k.index].isValue
+}
+
+fun locArg(l: int): HExpr {
+    return hexpr(HKind.LocId(plainLoc(l)), T_INT)
+}
+
+/**
+ * Element `i` of array `arr`. An array of values keeps its elements inline, so reading one makes a new value
+ * (`ArrGet`) instead of reading a reference.
+ */
+pub fun indexRead(c: Checker, arr: HExpr, i: HExpr, l: int, elem: int): HExpr {
+    if (isValueTy(c, elem)) {
+        return rt("ArrGet", [arr, i, locArg(l)], elem)
+    }
+    return hexpr(HKind.Index(arr, i, l), elem)
+}
+
+/** Stores `v` as element `i` of `arr`; an array of values copies it in (`ArrSet`). */
+pub fun indexWrite(c: Checker, arr: HExpr, i: HExpr, v: HExpr, l: int, elem: int): HExpr {
+    if (isValueTy(c, elem)) {
+        return rt("ArrSet", [arr, i, v, locArg(l)], elem)
+    }
+    return hexpr(HKind.SetIndex(arr, i, v, l), elem)
+}
+
+/** A new array of type `at` with `items`; the values of an array of values are copied in one by one. */
+pub fun newArrayOf(c: Checker, at: int, items: [HExpr]): HExpr {
+    var k = c.types.kindOf(at)
+    if (len(items) == 0 || !(k is Ty.Array) || !isValueTy(c, k.elem)) {
+        return hexpr(HKind.NewArray(at, items), at)
+    }
+    var slot = c.newLocal(at)
+    [HStmt] stmts = [HStmt.Eval(setLocal(slot, hexpr(HKind.NewArray(at, []), at), at))]
+    for it in items {
+        stmts.push(HStmt.Eval(rt("ArrPush", [local(slot, at), it], T_VOID)))
+    }
+    return hexpr(HKind.Seq(stmts, local(slot, at)), at)
+}
+
+/** Field `index` of `obj`; for an element of an array of values, read in place without making a new value. */
+pub fun fieldRead(c: Checker, obj: HExpr, index: int, ty: int): HExpr {
+    var k = obj.kind
+    if (k is HKind.Rt && k.name == "ArrGet" && len(k.args) == 3 && isValueTy(c, obj.ty)) {
+        var ref = refOf(c, k.args[1])
+        if (ref >= 0) {
+            return rt("RefGet", [k.args[0], local(ref, T_INT), hint(index)], ty)
+        }
+        return rt("ValueGet", [k.args[0], k.args[1], hint(index), k.args[2]], ty)
+    }
+    return hexpr(HKind.GetField(obj, index), ty)
+}
+
+/** The local that holds the place of the current element in a `for &x in values` loop whose counter is `idx`, or -1. */
+fun refOf(c: Checker, idx: HExpr): int {
+    var k = idx.kind
+    if (k is HKind.Local) {
+        return c.valueRefs[k.slot] ?? -1
+    }
+    return -1
+}
+
+/** The place `h` was read from, for changing a field of the value in it; null when it is not stored anywhere. */
+fun placeFromExpr(c: Checker, h: HExpr, pre: [HStmt]): Place? {
+    var k = h.kind
+    if (k is HKind.Local) {
+        return Place.Local(k.slot, c.ctx().locals[k.slot])
+    }
+    if (k is HKind.Global) {
+        return Place.Global(k.id, h.ty)
+    }
+    if (k is HKind.GetField) {
+        if (isValueTy(c, k.obj.ty)) {
+            var base = placeFromExpr(c, k.obj, pre)
+            if (base == null) {
+                return null
+            }
+            return Place.ValueField(base, k.index, h.ty, k.obj.ty)
+        }
+        return Place.Field(hoistIf(c, k.obj, true, pre), k.index, h.ty)
+    }
+    if (k is HKind.Rt && k.name == "ArrGet" && len(k.args) == 3) {
+        var lk = k.args[2].kind
+        var l = 0
+        if (lk is HKind.LocId) {
+            l = lk.id
+        }
+        return Place.Index(hoistIf(c, k.args[0], true, pre), hoistIf(c, k.args[1], true, pre), h.ty, l)
+    }
+    if (k is HKind.Rt && k.name == "ValueGet" && len(k.args) == 4) {
+        var ik = k.args[2].kind
+        var lk = k.args[3].kind
+        var l = 0
+        if (lk is HKind.LocId) {
+            l = lk.id
+        }
+        if (ik is HKind.Int) {
+            var base = Place.Index(hoistIf(c, k.args[0], true, pre), hoistIf(c, k.args[1], true, pre), 0, l)
+            return Place.ValueField(base, ik.value, h.ty, 0)
+        }
+    }
+    if (k is HKind.Rt && k.name == "MapGet" && len(k.args) == 3) {
+        return Place.MapKey(hoistIf(c, k.args[0], true, pre), hoistIf(c, k.args[1], true, pre), h.ty)
+    }
+    return null
 }
 
 pub fun exprTo(c: Checker, e: Expr, target: int): HExpr {
@@ -662,6 +773,15 @@ pub fun selfField(c: Checker, name: string): [int]? {
 
 pub fun identExpr(c: Checker, name: string, span: SrcSpan): HExpr {
     var l = c.lookupLocal(name)
+    if (l != null && l.aliasArr >= 0) {
+        var ctx = c.ctx()
+        var at = ctx.locals[l.aliasArr]
+        var ak = c.types.kindOf(at)
+        if (ak is Ty.Array) {
+            c.defLink(span, l.span)
+            return indexRead(c, local(l.aliasArr, at), local(l.aliasIdx, T_INT), l.aliasLoc, ak.elem)
+        }
+    }
     if (l != null) {
         c.defLink(span, l.span)
         checkAlive(c, l.slot, name, span)
@@ -1221,6 +1341,13 @@ pub fun placeOf(c: Checker, target: Expr, doHoist: bool, pre: [HStmt]): Place {
     if (k is ExprKind.Ident) {
         var name = k.name
         var l = c.lookupLocal(name)
+        if (l != null && l.aliasArr >= 0) {
+            var at = c.ctx().locals[l.aliasArr]
+            var ak = c.types.kindOf(at)
+            if (ak is Ty.Array) {
+                return Place.Index(local(l.aliasArr, at), local(l.aliasIdx, T_INT), ak.elem, l.aliasLoc)
+            }
+        }
         if (l != null) {
             if (l.isConst) {
                 var d = c.errorDiag(tspan, "cannot assign to constant `${name}`")
@@ -1289,7 +1416,11 @@ pub fun placeOf(c: Checker, target: Expr, doHoist: bool, pre: [HStmt]): Place {
             }
             return Place.Error
         }
-        var o = hoistIf(c, exprOf(c, k.obj, null), doHoist, pre)
+        var raw = exprOf(c, k.obj, null)
+        var o = raw
+        if (!isValueTy(c, raw.ty)) {
+            o = hoistIf(c, raw, doHoist, pre)
+        }
         var ok = c.types.kindOf(o.ty)
         if (ok is Ty.Record) {
             var rec = c.types.records[ok.index]
@@ -1300,6 +1431,14 @@ pub fun placeOf(c: Checker, target: Expr, doHoist: bool, pre: [HStmt]): Place {
                 var obj = o
                 if (rec.isClass) {
                     obj = aliveWrap(c, o, nspan)
+                }
+                if (rec.isValue) {
+                    var base = placeFromExpr(c, o, pre)
+                    if (base == null) {
+                        c.errorNote(c.sp(k.obj.span), "cannot change a field of a value that is not stored in a variable, field or array", "store it in a variable first: values are copied, so this change would be lost")
+                        return Place.Error
+                    }
+                    return Place.ValueField(base, i, rec.fields[i].ty, o.ty)
                 }
                 return Place.Field(obj, i, rec.fields[i].ty)
             }
@@ -1360,10 +1499,49 @@ pub fun readPlace(c: Checker, p: Place): HExpr {
         Place.Local(slot, ty) => readLocal(c, slot)
         Place.Global(id, ty) => readGlobal(c, id, ty)
         Place.Field(obj, index, ty) => hexpr(HKind.GetField(obj, index), ty)
-        Place.Index(obj, index, ty, loc) => hexpr(HKind.Index(obj, index, loc), ty)
+        Place.Index(obj, index, ty, loc) => indexRead(c, obj, index, loc, ty)
         Place.MapKey(obj, key, ty) => rt("MapGet", [obj, key, hint(NO_LOC)], ty)
+        Place.ValueField(base, index, ty, rec) => valueFieldRead(c, base, index, ty)
         Place.Error => errExpr()
     }
+}
+
+fun valueFieldRead(c: Checker, base: Place, index: int, ty: int): HExpr {
+    if (base is Place.Index && refOf(c, base.index) >= 0) {
+        return rt("RefGet", [base.obj, local(refOf(c, base.index), T_INT), hint(index)], ty)
+    }
+    if (base is Place.Index) {
+        return rt("ValueGet", [base.obj, base.index, hint(index), locArg(base.loc)], ty)
+    }
+    return hexpr(HKind.GetField(readPlace(c, base), index), ty)
+}
+
+/** Writes `x` into field `index` of the value at `base`: in place for an element of an array of values, otherwise by storing a copy of the value with the new field. */
+fun valueFieldWrite(c: Checker, base: Place, index: int, x: HExpr, ty: int, recTy: int, span: SrcSpan): HExpr {
+    if (base is Place.Index && refOf(c, base.index) >= 0) {
+        return rt("RefSet", [base.obj, local(refOf(c, base.index), T_INT), hint(index), x], ty)
+    }
+    if (base is Place.Index) {
+        return rt("ValueSet", [base.obj, base.index, hint(index), x, locArg(base.loc)], ty)
+    }
+    var rk = c.types.kindOf(recTy)
+    if (!(rk is Ty.Record)) {
+        return errExpr()
+    }
+    var n = len(c.types.records[rk.index].fields)
+    var old = c.newLocal(recTy)
+    var nv = c.newLocal(ty)
+    [HStmt] stmts = [HStmt.Eval(setLocal(nv, x, ty)), HStmt.Eval(setLocal(old, readPlace(c, base), recTy))]
+    [HExpr] fields = []
+    for j in 0..n {
+        if (j == index) {
+            fields.push(local(nv, ty))
+        } else {
+            fields.push(hexpr(HKind.GetField(local(old, recTy), j), c.types.records[rk.index].fields[j].ty))
+        }
+    }
+    stmts.push(HStmt.Eval(writePlace(c, base, hexpr(HKind.NewStruct(recTy, fields), recTy), span)))
+    return hexpr(HKind.Seq(stmts, local(nv, ty)), ty)
 }
 
 pub fun writePlace(c: Checker, p: Place, v: HExpr, span: SrcSpan): HExpr {
@@ -1385,7 +1563,11 @@ pub fun writePlace(c: Checker, p: Place, v: HExpr, span: SrcSpan): HExpr {
     }
     if (p is Place.Index) {
         var x = coerce(c, v, p.ty, span)
-        return hexpr(HKind.SetIndex(p.obj, p.index, x, p.loc), p.ty)
+        return indexWrite(c, p.obj, p.index, x, p.loc, p.ty)
+    }
+    if (p is Place.ValueField) {
+        var x = coerce(c, v, p.ty, span)
+        return valueFieldWrite(c, p.base, p.index, x, p.ty, p.rec, span)
     }
     if (p is Place.MapKey) {
         var x = coerce(c, v, p.ty, span)
@@ -1401,6 +1583,7 @@ fun placeTy(p: Place): int? {
         Place.Field(obj, index, ty) => ty
         Place.Index(obj, index, ty, loc) => ty
         Place.MapKey(obj, key, ty) => ty
+        Place.ValueField(base, index, ty, rec) => ty
         Place.Error => null
     }
 }
@@ -1604,7 +1787,7 @@ fun arrayLit(c: Checker, items: [Expr], expected: int?, span: SrcSpan): HExpr {
             elems.push(exprTo(c, i, et))
         }
         var at = c.types.array(et)
-        return hexpr(HKind.NewArray(at, elems), at)
+        return newArrayOf(c, at, elems)
     }
     [HExpr] hs = []
     [int] tys = []
@@ -1639,7 +1822,7 @@ fun arrayLit(c: Checker, items: [Expr], expected: int?, span: SrcSpan): HExpr {
         elems.push(coerce(c, hs[k], elem, c.sp(items[k].span)))
     }
     var at = c.types.array(elem)
-    return hexpr(HKind.NewArray(at, elems), at)
+    return newArrayOf(c, at, elems)
 }
 
 fun visibleRecords(c: Checker): [int] {

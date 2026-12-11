@@ -13,7 +13,7 @@ fun xsMod(x: int, k: int): int {
     return (2 * ((x >>> 1) % k) + (x & 1)) % k
 }
 
-def type Item {
+def value Item {
     int key
     int val
 }
@@ -31,7 +31,7 @@ fun main() {
         }
     }
     var total = 0
-    for it in items {
+    for &it in items {
         total += it.key
     }
     var mt = 0

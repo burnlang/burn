@@ -167,7 +167,7 @@ pub def type Variant {
 }
 
 pub def enum Def {
-    Type(name: Ident, fields: [Field], tparams: [Ident]),
+    Type(name: Ident, fields: [Field], tparams: [Ident], isValue: bool),
     Alias(name: Ident, ty: TypeExpr),
     Interface(name: Ident, methods: [FunSig], tparams: [Ident]),
     Struct(s: StructDef),
@@ -209,7 +209,7 @@ pub def enum StmtKind {
     If(cond: Expr, then: Block, els: Block?),
     While(cond: Expr, body: Block),
     For(init: Stmt?, cond: Expr?, step: Expr?, body: Block),
-    ForIn(binding: Ident, index: Ident?, iter: ForIter, body: Block),
+    ForIn(binding: Ident, index: Ident?, iter: ForIter, body: Block, byRef: bool),
     Return(value: Expr?),
     Break,
     Continue,

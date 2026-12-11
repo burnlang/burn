@@ -557,7 +557,7 @@ pub fun stmtOf(c: Checker, s: Stmt): [HStmt] {
         return out
     }
     if (k is StmtKind.ForIn) {
-        return forIn(c, k.binding, k.index, k.iter, k.body, span)
+        return forIn(c, k.binding, k.index, k.iter, k.body, span, k.byRef)
     }
     if (k is StmtKind.Return) {
         return returnStmt(c, k.value, span)
@@ -770,7 +770,7 @@ fun stepStmt(ctr: int): HStmt {
     return HStmt.Eval(setLocal(ctr, binary(HBinOp.IAdd(NO_LOC), local(ctr, T_INT), hint(1), T_INT), T_INT))
 }
 
-fun forIn(c: Checker, binding: Ident, index: Ident?, iter: ForIter, body: Block, span: SrcSpan): [HStmt] {
+fun forIn(c: Checker, binding: Ident, index: Ident?, iter: ForIter, body: Block, span: SrcSpan, byRef: bool): [HStmt] {
     {string: LocalSym} scope = {}
     c.ctx().scopes.push(scope)
     {string: bool} assigned = {}
@@ -783,6 +783,9 @@ fun forIn(c: Checker, binding: Ident, index: Ident?, iter: ForIter, body: Block,
     if (iter is ForIter.Range) {
         if (index != null) {
             c.error(c.sp(index.span), "a range loop has only one loop variable")
+        }
+        if (byRef) {
+            c.errorNote(vspan, "`&${binding.name}` changes elements in place, which only works for an array of values", "remove the `&`")
         }
         var ha = exprTo(c, iter.from, T_INT)
         var hb = exprTo(c, iter.to, T_INT)
@@ -847,7 +850,7 @@ fun forIn(c: Checker, binding: Ident, index: Ident?, iter: ForIter, body: Block,
         var cond = binary(HBinOp.ICmp(Cmp.Lt), ctrE, hexpr(HKind.ArrLen(arrE), T_INT), T_BOOL)
         [HStmt] b = []
         var l = c.loc(span)
-        var item = hexpr(HKind.Index(arrE, ctrE, l + IN_BOUNDS), elem)
+        var item = indexRead(c, arrE, ctrE, l + IN_BOUNDS, elem)
         if (index != null && mapSlot >= 0) {
             var key = c.declareLocal(index.name, elem, c.sp(index.span), false, lscope)
             b.push(HStmt.Eval(setLocal(key, item, elem)))
@@ -868,12 +871,31 @@ fun forIn(c: Checker, binding: Ident, index: Ident?, iter: ForIter, body: Block,
                 c.hover(c.sp(index.span), "var ${index.name}: int")
                 c.hover(vspan, "var ${binding.name}: ${c.show(elem)}")
             }
+        } else if (byRef && k is Ty.Array && isValueTy(c, elem)) {
+            var ref = c.newLocal(T_INT)
+            b.push(HStmt.Eval(setLocal(ref, rt("ValueRef", [arrE, ctrE], T_INT), T_INT)))
+            c.valueRefs[ctr] = ref
+            c.declareLocal(binding.name, elem, vspan, false, lscope)
+            var sym = c.lookupLocal(binding.name)
+            if (sym != null) {
+                sym.aliasArr = arrSlot
+                sym.aliasIdx = ctr
+                sym.aliasLoc = l
+            }
+            if (c.wantIndex) {
+                c.hover(vspan, "&${binding.name}: ${c.show(elem)} (the element itself)")
+            }
         } else {
             var v = c.declareLocal(binding.name, elem, vspan, false, lscope)
             b.push(HStmt.Eval(setLocal(v, item, elem)))
             if (c.wantIndex) {
                 c.hover(vspan, "var ${binding.name}: ${c.show(elem)}")
             }
+        }
+        if (byRef && !(k is Ty.Array && isValueTy(c, elem)) && !(k is Ty.Error)) {
+            var d = c.errorDiag(c.sp(binding.span), "`&${binding.name}` changes elements in place, which only works for an array of values")
+            d.diag.helps.push("remove the `&`; to replace elements of ${c.show(t)}, write `for i, ${binding.name} in ...` and assign to the array at `i`")
+            c.emit(d)
         }
         c.ctx().loops += 1
         var guarded = k is Ty.Array || k is Ty.Map
@@ -886,6 +908,7 @@ fun forIn(c: Checker, binding: Ident, index: Ident?, iter: ForIter, body: Block,
         if (guarded) {
             unguardLoop(c)
         }
+        remove(c.valueRefs, ctr)
         c.ctx().loops -= 1
         out.push(HStmt.Loop(cond, b, [stepStmt(ctr)]))
     }

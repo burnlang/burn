@@ -1,0 +1,17 @@
+Vec { x: 1.0, y: 2.0 } Vec { x: 5.0, y: 2.0 } false
+Vec { x: 1.0, y: 2.0 } Vec { x: 11.0, y: 2.0 }
+4 [Vec { x: 1.0, y: 2.0 }, Vec { x: 5.0, y: 2.0 }, Vec { x: 3.0, y: 4.0 }, Vec { x: 11.0, y: 2.0 }]
+Vec { x: 1.0, y: 2.0 } Vec { x: 100.0, y: 2.0 } Vec { x: 5.0, y: 2.5 }
+-1.0 -2.0
+119.5
+Item { key: 3000000000000, tag: 7, ok: false, w: 1.5 } true [Item { key: 0, tag: 0, ok: true, w: 0.0 }, Item { key: 1000000000000, tag: 60, ok: false, w: 0.5 }, Item { key: 2000000000000, tag: 120, ok: true, w: 1.0 }, Item { key: 3000000000000, tag: 7, ok: false, w: 1.5 }, Item { key: 4000000000000, tag: 240, ok: true, w: 2.0 }]
+Holder { pos: Vec { x: 9.0, y: 2.0 }, name: "h" } Vec { x: 1.0, y: 2.0 }
+100.0 0.0
+[Vec { x: 5.0, y: 2.5 }, Vec { x: -1.0, y: -2.0 }] true 3
+Vec { x: 100.0, y: 2.0 } [Vec { x: 7.0, y: 7.0 }, Vec { x: 5.0, y: 2.5 }, Vec { x: -1.0, y: -2.0 }, Vec { x: 11.0, y: 2.0 }] Vec { x: 11.0, y: 2.0 } 3
+[Vec { x: -1.0, y: -2.0 }, Vec { x: 5.0, y: 2.5 }, Vec { x: 7.0, y: 7.0 }]
+{"a": Vec { x: 42.0, y: 2.0 }} Vec { x: 1.0, y: 2.0 }
+{"key":1000000000000,"tag":60,"ok":false,"w":0.5}
+[Vec { x: 0.0, y: 0.0 }, Vec { x: 10.0, y: 2.5 }, Vec { x: 14.0, y: 7.0 }]
+10000000000427 2.0
+0 1

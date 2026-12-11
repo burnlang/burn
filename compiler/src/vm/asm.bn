@@ -219,6 +219,9 @@ fun descText(n: Names, m: VModule, d: Desc, decl: string): string {
         if (d.isClass) {
             kind = "struct"
         }
+        if (d.isValue) {
+            kind = "value"
+        }
         [string] fs = []
         for f in d.fields {
             fs.push("${quoted(f.name)}: ${tyName(n, m, f.ty)}")

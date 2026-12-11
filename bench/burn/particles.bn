@@ -13,7 +13,7 @@ fun xsMod(x: int, k: int): int {
     return (2 * ((x >>> 1) % k) + (x & 1)) % k
 }
 
-def type P {
+def value P {
     float32 x
     float32 y
     float32 z
@@ -42,7 +42,7 @@ fun main() {
     var HALF = 0.5 as float32
     var S16 = 16.0 as float32
     for s in 0..200 {
-        for p in ps {
+        for &p in ps {
             p.vy = p.vy + G
             p.x = p.x + p.vx
             p.y = p.y + p.vy
@@ -54,7 +54,7 @@ fun main() {
         }
     }
     var total = 0
-    for p in ps {
+    for &p in ps {
         total += (p.x * S16) as int + (p.y * S16) as int + (p.z * S16) as int
     }
     print(n)

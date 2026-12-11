@@ -205,7 +205,7 @@ pub def enum Desc {
     Optional(inner: int),
     Func,
     Future(inner: int),
-    Record(name: string, fields: [DescField], isClass: bool, implements: [int]),
+    Record(name: string, fields: [DescField], isClass: bool, implements: [int], isValue: bool),
     Interface(name: string),
     Enum(name: string, variants: [string])
 }

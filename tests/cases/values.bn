@@ -1,0 +1,93 @@
+import "std/json"
+
+def value Vec {
+    float32 x
+    float32 y
+}
+
+def value Item {
+    int key
+    uint8 tag
+    bool ok
+    float w
+}
+
+def type Holder {
+    Vec pos
+    string name
+}
+
+fun moved(v: Vec): Vec {
+    var c = v
+    c.x = c.x + 10.0
+    return c
+}
+
+fun main() {
+    var a = Vec { x: 1.0, y: 2.0 }
+    var b = a
+    b.x = 5.0
+    print(a, b, a == b)
+    var m = moved(a)
+    print(a, m)
+    [Vec] vs = [a, b, Vec { x: 3.0, y: 4.0 }]
+    vs.push(m)
+    print(len(vs), vs)
+    var first = vs[0]
+    vs[0].x = 100.0
+    vs[1].y += 0.5
+    print(first, vs[0], vs[1])
+    vs[2] = Vec { x: -1.0, y: -2.0 }
+    print(vs[2].x, vs[2].y)
+    var sum = 0.0
+    for v in vs {
+        sum += v.x + v.y
+    }
+    print(sum)
+    [Item] items = []
+    for i in 0..5 {
+        items.push(Item { key: i * 1000000000000, tag: (i * 60) as uint8, ok: i % 2 == 0, w: i * 0.5 })
+    }
+    items[3].tag = 7
+    items[4].ok = true
+    print(items[3], items[4].ok, items)
+    var h = Holder { pos: a, name: "h" }
+    h.pos.x = 9.0
+    print(h, a)
+    var copyArr = copy(vs)
+    copyArr[0].x = 0.0
+    print(vs[0].x, copyArr[0].x)
+    print(vs.slice(1, 3), vs.contains(Vec { x: -1.0, y: -2.0 }), vs.indexOf(m))
+    var removed = vs.remove(0)
+    vs.insert(0, Vec { x: 7.0, y: 7.0 })
+    print(removed, vs, vs.pop(), len(vs))
+    vs.reverse()
+    print(vs)
+    {string: Vec} byName = {"a": a}
+    var got = byName["a"]
+    if (got != null) {
+        var g = got
+        g.x = 42.0
+        byName["a"] = g
+    }
+    print(byName, a)
+    print(toJSON(items[1]))
+    for &v in vs {
+        v.x = v.x * 2.0
+        if (v.y < 0.0) {
+            v = Vec { x: 0.0, y: 0.0 }
+        }
+    }
+    print(vs)
+    var total = 0
+    for &it in items {
+        total += it.key + it.tag
+        it.w += 1.0
+    }
+    print(total, items[2].w)
+    var snapshot = items[0]
+    for &it in items {
+        it.key = 1
+    }
+    print(snapshot.key, items[0].key)
+}

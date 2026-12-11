@@ -342,7 +342,9 @@ unsafe fun jsonText(v: int, t: int): string {
             if (i > 0) {
                 out += ","
             }
-            out += jsonText(arrayAt(v, i), e)
+            var x = elemTemp(v, i)
+            out += jsonText(x, e)
+            elemDone(v, x)
         }
         return out + "]"
     }

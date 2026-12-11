@@ -4,13 +4,13 @@
  */
 
 /** The name of each runtime function in bytecode the compiler builds, such as `StrConcat`. */
-pub const RT_NAMES = ["Init", "SetArgs", "Exit", "StrConcat", "StrEq", "StrCmp", "StrLen", "StrIndex", "StrSub", "StrFind", "StrContains", "StrReplace", "StrSplit", "StrTrim", "StrUpper", "StrLower", "StrStarts", "StrEnds", "StrRepeat", "StrChars", "StrCode", "CharClass", "StrFromCode", "StrToBytes", "StrFromBytes", "ToStr", "ParseInt", "ParseFloat", "IsIntStr", "IsFloatStr", "Print", "PrintRaw", "Input", "PrintErr", "ReadStdin", "ArrNew", "ArrLen", "ArrGet", "ArrSet", "ArrPush", "ArrPop", "ArrInsert", "ArrRemove", "ArrConcat", "ArrSlice", "ArrCopy", "ArrIndexOf", "ArrContains", "ArrJoin", "ArrReverse", "ArrSort", "ArrClear", "MapNew", "MapSet", "MapGet", "MapGetOr", "MapFind", "MapHas", "MapRemove", "MapKeys", "MapValues", "MapLen", "StructNew", "Box", "IsType", "Cast", "Unwrap", "Destroy", "Alive", "Eq", "Cmp", "TypeName", "AnyIndex", "AnyLen", "FMath", "FPow", "FAtan2", "FMod", "IPow", "IAbs", "IMin", "IMax", "FMin", "FMax", "Random", "RandomInt", "Seed", "NowMs", "NowSec", "ClockNs", "Sleep", "LocalTime", "HttpRequest", "JsonParse", "JsonStringify", "ReadFile", "WriteFile", "AppendFile", "FileExists", "Env", "Args", "Exec", "FsOp", "ListDir", "Cwd", "ExitNow", "Panic", "Assert", "ErrIndex", "ErrDivZero", "ShiftCheck", "ErrShift", "ErrOverflow", "NumFit", "NumConv", "NumWrap", "UAdd", "USub", "UMul", "UDiv", "UMod", "U2F", "F2Num", "F32Round", "ErrNull", "ErrReturn", "Spawn", "Await", "GcCollect", "Retain", "Release", "ReleaseZero", "PossibleRoot", "StrAppend", "ParseIntRadix", "IsIntRadix", "IntToStrRadix", "Fail", "Mem"]
+pub const RT_NAMES = ["Init", "SetArgs", "Exit", "StrConcat", "StrEq", "StrCmp", "StrLen", "StrIndex", "StrSub", "StrFind", "StrContains", "StrReplace", "StrSplit", "StrTrim", "StrUpper", "StrLower", "StrStarts", "StrEnds", "StrRepeat", "StrChars", "StrCode", "CharClass", "StrFromCode", "StrToBytes", "StrFromBytes", "ToStr", "ParseInt", "ParseFloat", "IsIntStr", "IsFloatStr", "Print", "PrintRaw", "Input", "PrintErr", "ReadStdin", "ArrNew", "ArrLen", "ArrGet", "ArrSet", "ArrPush", "ArrPop", "ArrInsert", "ArrRemove", "ArrConcat", "ArrSlice", "ArrCopy", "ArrIndexOf", "ArrContains", "ArrJoin", "ArrReverse", "ArrSort", "ArrClear", "MapNew", "MapSet", "MapGet", "MapGetOr", "MapFind", "MapHas", "MapRemove", "MapKeys", "MapValues", "MapLen", "StructNew", "Box", "IsType", "Cast", "Unwrap", "Destroy", "Alive", "Eq", "Cmp", "TypeName", "AnyIndex", "AnyLen", "FMath", "FPow", "FAtan2", "FMod", "IPow", "IAbs", "IMin", "IMax", "FMin", "FMax", "Random", "RandomInt", "Seed", "NowMs", "NowSec", "ClockNs", "Sleep", "LocalTime", "HttpRequest", "JsonParse", "JsonStringify", "ReadFile", "WriteFile", "AppendFile", "FileExists", "Env", "Args", "Exec", "FsOp", "ListDir", "Cwd", "ExitNow", "Panic", "Assert", "ErrIndex", "ErrDivZero", "ShiftCheck", "ErrShift", "ErrOverflow", "NumFit", "NumConv", "NumWrap", "UAdd", "USub", "UMul", "UDiv", "UMod", "U2F", "F2Num", "F32Round", "ErrNull", "ErrReturn", "Spawn", "Await", "GcCollect", "Retain", "Release", "ReleaseZero", "PossibleRoot", "StrAppend", "ParseIntRadix", "IsIntRadix", "IntToStrRadix", "Fail", "Mem", "ValueGet", "ValueSet", "ValueRef", "RefGet", "RefSet"]
 
 /** The symbol of each runtime function without `burn_`, such as `str_concat`, as bvm assembly and bytecode files name them. */
-pub const RT_SYMBOLS = ["rt_init", "rt_set_args", "rt_exit", "str_concat", "str_eq", "str_cmp", "str_len", "str_index", "str_sub", "str_find", "str_contains", "str_replace", "str_split", "str_trim", "str_upper", "str_lower", "str_starts", "str_ends", "str_repeat", "str_chars", "str_code", "char_class", "str_from_code", "str_to_bytes", "str_from_bytes", "to_str", "parse_int", "parse_float", "is_int_str", "is_float_str", "print", "print_raw", "input", "print_err", "read_stdin", "arr_new", "arr_len", "arr_get", "arr_set", "arr_push", "arr_pop", "arr_insert", "arr_remove", "arr_concat", "arr_slice", "arr_copy", "arr_index_of", "arr_contains", "arr_join", "arr_reverse", "arr_sort", "arr_clear", "map_new", "map_set", "map_get", "map_get_or", "map_find", "map_has", "map_remove", "map_keys", "map_values", "map_len", "struct_new", "box", "is_type", "cast", "unwrap", "destroy", "alive", "eq", "cmp", "type_name", "any_index", "any_len", "fmath", "fpow", "fatan2", "fmod", "ipow", "iabs", "imin", "imax", "fmin", "fmax", "random", "random_int", "seed", "now_ms", "now_sec", "clock_ns", "sleep", "local_time", "http_request", "json_parse", "json_stringify", "read_file", "write_file", "append_file", "file_exists", "env", "args", "exec", "fs_op", "list_dir", "cwd", "exit_now", "panic", "assert", "err_index", "err_divzero", "shift_check", "err_shift", "err_overflow", "num_fit", "num_conv", "num_wrap", "uadd", "usub", "umul", "udiv", "umod", "u2f", "f2num", "f32_round", "err_null", "err_return", "spawn", "await", "gc_collect", "retain", "release", "release_zero", "possible_root", "str_append", "parse_int_radix", "is_int_radix", "int_to_str_radix", "fail", "mem"]
+pub const RT_SYMBOLS = ["rt_init", "rt_set_args", "rt_exit", "str_concat", "str_eq", "str_cmp", "str_len", "str_index", "str_sub", "str_find", "str_contains", "str_replace", "str_split", "str_trim", "str_upper", "str_lower", "str_starts", "str_ends", "str_repeat", "str_chars", "str_code", "char_class", "str_from_code", "str_to_bytes", "str_from_bytes", "to_str", "parse_int", "parse_float", "is_int_str", "is_float_str", "print", "print_raw", "input", "print_err", "read_stdin", "arr_new", "arr_len", "arr_get", "arr_set", "arr_push", "arr_pop", "arr_insert", "arr_remove", "arr_concat", "arr_slice", "arr_copy", "arr_index_of", "arr_contains", "arr_join", "arr_reverse", "arr_sort", "arr_clear", "map_new", "map_set", "map_get", "map_get_or", "map_find", "map_has", "map_remove", "map_keys", "map_values", "map_len", "struct_new", "box", "is_type", "cast", "unwrap", "destroy", "alive", "eq", "cmp", "type_name", "any_index", "any_len", "fmath", "fpow", "fatan2", "fmod", "ipow", "iabs", "imin", "imax", "fmin", "fmax", "random", "random_int", "seed", "now_ms", "now_sec", "clock_ns", "sleep", "local_time", "http_request", "json_parse", "json_stringify", "read_file", "write_file", "append_file", "file_exists", "env", "args", "exec", "fs_op", "list_dir", "cwd", "exit_now", "panic", "assert", "err_index", "err_divzero", "shift_check", "err_shift", "err_overflow", "num_fit", "num_conv", "num_wrap", "uadd", "usub", "umul", "udiv", "umod", "u2f", "f2num", "f32_round", "err_null", "err_return", "spawn", "await", "gc_collect", "retain", "release", "release_zero", "possible_root", "str_append", "parse_int_radix", "is_int_radix", "int_to_str_radix", "fail", "mem", "value_get", "value_set", "value_ref", "ref_get", "ref_set"]
 
 /** How many arguments each runtime function takes. */
-pub const RT_ARGC = [6, 2, 1, 2, 2, 2, 1, 3, 3, 2, 2, 3, 2, 1, 1, 1, 2, 2, 2, 1, 1, 2, 1, 2, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 0, 2, 1, 3, 4, 2, 2, 4, 3, 2, 3, 1, 3, 3, 3, 1, 2, 1, 1, 3, 3, 3, 3, 2, 2, 2, 2, 1, 2, 2, 3, 4, 3, 2, 2, 3, 3, 2, 4, 2, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 0, 2, 1, 0, 0, 0, 1, 0, 4, 2, 2, 2, 2, 2, 1, 1, 0, 3, 3, 1, 0, 1, 2, 3, 3, 1, 2, 2, 1, 3, 3, 2, 3, 3, 3, 3, 3, 1, 3, 1, 1, 1, 4, 1, 0, 1, 1, 1, 1, 2, 3, 3, 3, 2, 4]
+pub const RT_ARGC = [6, 2, 1, 2, 2, 2, 1, 3, 3, 2, 2, 3, 2, 1, 1, 1, 2, 2, 2, 1, 1, 2, 1, 2, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 0, 2, 1, 3, 4, 2, 2, 4, 3, 2, 3, 1, 3, 3, 3, 1, 2, 1, 1, 3, 3, 3, 3, 2, 2, 2, 2, 1, 2, 2, 3, 4, 3, 2, 2, 3, 3, 2, 4, 2, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 0, 2, 1, 0, 0, 0, 1, 0, 4, 2, 2, 2, 2, 2, 1, 1, 0, 3, 3, 1, 0, 1, 2, 3, 3, 1, 2, 2, 1, 3, 3, 2, 3, 3, 3, 3, 3, 1, 3, 1, 1, 1, 4, 1, 0, 1, 1, 1, 1, 2, 3, 3, 3, 2, 4, 4, 5, 2, 3, 4]
 
 @Extern("burn_rt_init")
 pub fun rtInit(a: int, b: int, c: int, d: int, e: int, f: int): int
@@ -429,6 +429,21 @@ pub fun rtFail(a: int, b: int): int
 @Extern("burn_mem")
 pub fun rtMem(a: int, b: int, c: int, d: int): int
 
+@Extern("burn_value_get")
+pub fun rtValueGet(a: int, b: int, c: int, d: int): int
+
+@Extern("burn_value_set")
+pub fun rtValueSet(a: int, b: int, c: int, d: int, e: int): int
+
+@Extern("burn_value_ref")
+pub fun rtValueRef(a: int, b: int): int
+
+@Extern("burn_ref_get")
+pub fun rtRefGet(a: int, b: int, c: int): int
+
+@Extern("burn_ref_set")
+pub fun rtRefSet(a: int, b: int, c: int, d: int): int
+
 /** The address of each runtime function, in the order of `RT_NAMES`. */
 pub unsafe fun runtimeAddresses(): [int] {
     return [
@@ -570,6 +585,11 @@ pub unsafe fun runtimeAddresses(): [int] {
         __cfun(rtIsIntRadix),
         __cfun(rtIntToStrRadix),
         __cfun(rtFail),
-        __cfun(rtMem)
+        __cfun(rtMem),
+        __cfun(rtValueGet),
+        __cfun(rtValueSet),
+        __cfun(rtValueRef),
+        __cfun(rtRefGet),
+        __cfun(rtRefSet)
     ]
 }

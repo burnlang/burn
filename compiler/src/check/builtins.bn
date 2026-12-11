@@ -738,7 +738,7 @@ fun builtinWith(c: Checker, name: string, recv: HExpr?, recvSpan: SrcSpan, args:
         if (k is Ty.Array) {
             var i = bargTo(c, xs[1], T_INT)
             var l = c.loc(span)
-            return hexpr(HKind.Index(m, i, l), k.elem)
+            return indexRead(c, m, i, l, k.elem)
         }
         return typeErr(c, xs[0], "a map", m)
     }

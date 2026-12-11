@@ -39,7 +39,82 @@ pub unsafe fun arrGet(a: int, i: int, loc: int): int {
     if (i < 0 || i >= n) {
         errIndex(loc, i, n)
     }
-    return retainT(arrayAt(a, i), elemTid(a))
+    return elemOwned(a, i)
+}
+
+/** Makes room in array `a` for `need` elements, for code that writes elements in place; gives `a` back. */
+@Extern("burn_arr_reserve")
+pub unsafe fun arrReserve(a: int, need: int): int {
+    arrayReserve(a, need)
+    return a
+}
+
+/** Where element `i` of array of values `a` starts in its data, for `RefGet` and `RefSet`; `i` is in bounds. */
+@Extern("burn_value_ref")
+pub unsafe fun valueRef(a: int, i: int): int {
+    return valueBytes(descA(tidOf(a))) * i
+}
+
+/** Field `k` of the element of array of values `a` at `ref` from `valueRef`. */
+@Extern("burn_ref_get")
+pub unsafe fun refGet(a: int, ref: int, k: int): int {
+    var slot = fieldSlot(descA(tidOf(a)), k)
+    var at = ld64(a + ARR_DATA) + ref + (slot & 4294967295) - HDR
+    var code = slot >>> 32
+    if (code == 0) {
+        return ld64(at)
+    }
+    return loadSized(at, code)
+}
+
+/** Sets field `k` of the element of array of values `a` at `ref` to `v`. */
+@Extern("burn_ref_set")
+pub unsafe fun refSet(a: int, ref: int, k: int, v: int): int {
+    var slot = fieldSlot(descA(tidOf(a)), k)
+    var at = ld64(a + ARR_DATA) + ref + (slot & 4294967295) - HDR
+    var code = slot >>> 32
+    if (code == 0) {
+        st64(at, v)
+    } else {
+        storeSized(at, code, v)
+    }
+    return v
+}
+
+/** Field `k` of element `i` of array of values `a`, read in place. */
+@Extern("burn_value_get")
+pub unsafe fun valueGet(a: int, i: int, k: int, loc: int): int {
+    var n = arrayLen(a)
+    if (i < 0 || i >= n) {
+        errIndex(loc, i, n)
+    }
+    var et = descA(tidOf(a))
+    var slot = fieldSlot(et, k)
+    var at = ld64(a + ARR_DATA) + valueBytes(et) * i + (slot & 4294967295) - HDR
+    var code = slot >>> 32
+    if (code == 0) {
+        return ld64(at)
+    }
+    return loadSized(at, code)
+}
+
+/** Sets field `k` of element `i` of array of values `a` to `v` in place. */
+@Extern("burn_value_set")
+pub unsafe fun valueSet(a: int, i: int, k: int, v: int, loc: int): int {
+    var n = arrayLen(a)
+    if (i < 0 || i >= n) {
+        errIndex(loc, i, n)
+    }
+    var et = descA(tidOf(a))
+    var slot = fieldSlot(et, k)
+    var at = ld64(a + ARR_DATA) + valueBytes(et) * i + (slot & 4294967295) - HDR
+    var code = slot >>> 32
+    if (code == 0) {
+        st64(at, v)
+    } else {
+        storeSized(at, code, v)
+    }
+    return v
 }
 
 @Extern("burn_arr_set")
@@ -49,6 +124,10 @@ pub unsafe fun arrSet(a: int, i: int, v: int, loc: int): int {
         errIndex(loc, i, n)
     }
     var et = elemTid(a)
+    if (ld8(a + 3) == CODE_VALUE) {
+        arrayPut(a, i, v)
+        return retainT(v, et)
+    }
     retainT(v, et)
     var old = arrayAt(a, i)
     arrayPut(a, i, v)
@@ -58,7 +137,9 @@ pub unsafe fun arrSet(a: int, i: int, v: int, loc: int): int {
 
 @Extern("burn_arr_push")
 pub unsafe fun arrPush(a: int, v: int): int {
-    retainT(v, elemTid(a))
+    if (ld8(a + 3) != CODE_VALUE) {
+        retainT(v, elemTid(a))
+    }
     arrayPush(a, v)
     return 0
 }
@@ -80,7 +161,9 @@ pub unsafe fun arrInsert(a: int, i: int, v: int, loc: int): int {
     if (i < 0 || i > n) {
         errIndex(loc, i, n)
     }
-    retainT(v, elemTid(a))
+    if (ld8(a + 3) != CODE_VALUE) {
+        retainT(v, elemTid(a))
+    }
     arraySetLen(a, n + 1)
     arrayMove(a, i, i + 1, n - i)
     arrayPut(a, i, v)
@@ -102,9 +185,8 @@ pub unsafe fun arrRemove(a: int, i: int, loc: int): int {
 /** A new array of type `t` with elements `from` to `to` of `a`, each retained. */
 unsafe fun arrayRange(t: int, a: int, from: int, to: int): int {
     var out = arrayNew(t, to - from)
-    var et = elemTid(out)
     for i in from..to {
-        arrayPut(out, i - from, retainT(arrayAt(a, i), et))
+        copyElem(out, i - from, a, i)
     }
     return out
 }
@@ -114,12 +196,11 @@ pub unsafe fun arrConcat(a: int, b: int): int {
     var na = arrayLen(a)
     var nb = arrayLen(b)
     var out = arrayNew(tidOf(a), na + nb)
-    var et = elemTid(out)
     for i in 0..na {
-        arrayPut(out, i, retainT(arrayAt(a, i), et))
+        copyElem(out, i, a, i)
     }
     for i in 0..nb {
-        arrayPut(out, na + i, retainT(arrayAt(b, i), et))
+        copyElem(out, na + i, b, i)
     }
     return out
 }
@@ -140,7 +221,10 @@ pub unsafe fun arrCopy(a: int): int {
 @Extern("burn_arr_index_of")
 pub unsafe fun arrIndexOf(a: int, v: int, et: int): int {
     for i in 0..arrayLen(a) {
-        if (valuesEqual(arrayAt(a, i), v, et)) {
+        var x = elemTemp(a, i)
+        var same = valuesEqual(x, v, et)
+        elemDone(a, x)
+        if (same) {
             return i
         }
     }
@@ -165,7 +249,9 @@ pub unsafe fun arrJoin(a: int, sep: int, et: int): int {
         if (et == TID_STR) {
             bufAddStr(b, arrayAt(a, i))
         } else {
-            var text = valueText(arrayAt(a, i), et, false, 0)
+            var x = elemTemp(a, i)
+            var text = valueText(x, et, false, 0)
+            elemDone(a, x)
             bufAddStr(b, __addr(text))
         }
     }
@@ -179,8 +265,11 @@ pub unsafe fun arrReverse(a: int): int {
     var j = n - 1
     while (i < j) {
         var x = arrayAt(a, i)
-        arrayPut(a, i, arrayAt(a, j))
+        var y = arrayAt(a, j)
+        arrayPut(a, i, y)
         arrayPut(a, j, x)
+        elemDone(a, x)
+        elemDone(a, y)
         i += 1
         j -= 1
     }
@@ -242,6 +331,7 @@ pub unsafe fun arrSort(a: int, et: int): int {
     mergeSort(vals, tmp, n, et)
     for i in 0..n {
         arrayPut(a, i, ld64(vals + 8 * i))
+        elemDone(a, ld64(vals + 8 * i))
     }
     cFree(vals)
     cFree(tmp)
@@ -252,6 +342,10 @@ pub unsafe fun arrSort(a: int, et: int): int {
 pub unsafe fun arrClear(a: int): int {
     var et = elemTid(a)
     var n = arrayLen(a)
+    if (ld8(a + 3) == CODE_VALUE) {
+        st64(a + ARR_LEN, 0)
+        return 0
+    }
     if (managed(et)) {
         var old = zalloc(8 * n + 8)
         for i in 0..n {
@@ -363,9 +457,8 @@ pub unsafe fun mapRemove(m: int, k: int): int {
 pub unsafe fun mapKeys(m: int, t: int): int {
     var n = mapLen(m)
     var out = arrayNew(t, n)
-    var et = elemTid(out)
     for i in 0..n {
-        arrayPut(out, i, retainT(mapKeyAt(m, i), et))
+        elemStore(out, i, mapKeyAt(m, i))
     }
     return out
 }
@@ -374,9 +467,8 @@ pub unsafe fun mapKeys(m: int, t: int): int {
 pub unsafe fun mapValues(m: int, t: int): int {
     var n = mapLen(m)
     var out = arrayNew(t, n)
-    var et = elemTid(out)
     for i in 0..n {
-        arrayPut(out, i, retainT(mapValAt(m, i), et))
+        elemStore(out, i, mapValAt(m, i))
     }
     return out
 }
@@ -653,6 +745,9 @@ pub unsafe fun anyIndex(v: int, key: int, keyTid: int, loc: int): int {
         var n = arrayLen(inner)
         if (i < 0 || i >= n) {
             errIndex(loc, i, n)
+        }
+        if (ld8(inner + 3) == CODE_VALUE) {
+            return arrayAt(inner, i)
         }
         return boxValue(arrayAt(inner, i), descA(t))
     }

@@ -100,10 +100,10 @@ build into native executables in:
 
 | Language | All six programs |
 | --- | ---: |
-| **Burn** | **0.25 s** |
-| Go (standard library cached) | 0.87 s |
-| Rust (`-O`) | 1.41 s |
-| Goose (to C, then `clang -O2`) | 1.85 s |
+| **Burn** | **0.27 s** |
+| Go (standard library cached) | 0.95 s |
+| Rust (`-O`) | 1.52 s |
+| Goose (to C, then `clang -O2`) | 2.11 s |
 
 That is the whole way from source to an optimized native executable. Burn has its own code generator and assembles in
 parallel; Go uses its own toolchain; Rust and Goose hand their code to LLVM or a C compiler. Goose's own front end is
@@ -117,14 +117,14 @@ machine, all measured together):
 
 | Benchmark | Rust | Go | Goose | Burn |
 | --- | ---: | ---: | ---: | ---: |
-| sum: build and scan an int array | 129 ms | 175 ms | 120 ms | 349 ms |
-| push: 16M small records | 113 ms | 127 ms | 119 ms | 817 ms |
-| strlist: split and scan 2M words | 282 ms | 446 ms | 152 ms | 1158 ms |
-| words: count words in a map | 609 ms | 910 ms | 340 ms | 2497 ms |
-| particles: float32 vector math | 328 ms | 474 ms | 344 ms | 1734 ms |
-| bintrees: build and drop binary trees | 693 ms | 1043 ms | 102 ms | 1483 ms |
+| sum: build and scan an int array | 145 ms | 193 ms | 148 ms | 303 ms |
+| push: 16M small records | 115 ms | 127 ms | 123 ms | 361 ms |
+| strlist: split and scan 2M words | 283 ms | 440 ms | 160 ms | 696 ms |
+| words: count words in a map | 744 ms | 993 ms | 358 ms | 1937 ms |
+| particles: float32 vector math | 317 ms | 459 ms | 331 ms | 1489 ms |
+| bintrees: build and drop binary trees | 598 ms | 996 ms | 104 ms | 613 ms |
 
-`bench/run.sh` builds and runs all of them; the Rust and Goose versions are the suite's own, in `bench/rust` and `bench/goose`. Closing this gap is on the [TODO list](TODO.md).
+`push` and `particles` keep their records inline in arrays with [`def value`](https://burn.opengl.tech/language/types#def-value), like the Goose versions. `bench/run.sh` builds and runs all of them; the Rust and Goose versions are the suite's own, in `bench/rust` and `bench/goose`. Closing this gap is on the [TODO list](TODO.md).
 
 ## Documentation
 

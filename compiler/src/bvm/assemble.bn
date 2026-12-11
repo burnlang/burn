@@ -14,7 +14,7 @@ const NO_LOC = 4294967295
 const U32_MAX = 4294967295
 const NUM_NAMES = ["int8", "uint8", "int16", "uint16", "int32", "uint32", "uint64", "float32"]
 const BUILTIN_TYPE_NAMES = ["error", "void", "null", "int", "float", "bool", "string", "any"]
-const TYPE_KEYWORDS = ["fun", "map", "future", "record", "struct", "class", "interface", "enum", "implements"]
+const TYPE_KEYWORDS = ["fun", "map", "future", "record", "value", "struct", "class", "interface", "enum", "implements"]
 const SIMPLE = ["pop", "dup", "swap", "iadd", "isub", "imul", "ineg", "and", "or", "xor", "shl", "shr", "ushr", "fadd", "fsub", "fmul", "fdiv", "frem", "fneg", "not", "i2f", "f2i", "ret", "retv", "len", "unbox"]
 
 /** A token of bvm assembly. A number keeps its magnitude as 64 bits, whether it is negative, and whether it is larger than 64 bits allow. */
@@ -611,7 +611,7 @@ priv def struct Asm(m: VModule) {
                 var inner = ty(c)
                 c.expect(">")
                 r = TyRef { tid: 0, desc: Desc.Future(inner) }
-            } else if (s == "record" || s == "struct" || s == "class" || s == "interface" || s == "enum") {
+            } else if (s == "record" || s == "value" || s == "struct" || s == "class" || s == "interface" || s == "enum") {
                 c.i -= 1
                 r = TyRef { tid: 0, desc: typeDef(c, "") }
             } else {
@@ -637,7 +637,7 @@ priv def struct Asm(m: VModule) {
         var kind = ""
         if (!c.atEnd()) {
             var x = c.t[c.i]
-            if (x is Tok.Ident && contains(["record", "struct", "class", "interface", "enum"], x.text)) {
+            if (x is Tok.Ident && contains(["record", "value", "struct", "class", "interface", "enum"], x.text)) {
                 kind = x.text
             }
         }
@@ -701,7 +701,7 @@ priv def struct Asm(m: VModule) {
                 }
             }
         }
-        return Desc.Record(name, fields, kind == "class" || kind == "struct", impls)
+        return Desc.Record(name, fields, kind == "class" || kind == "struct", impls, kind == "value")
     }
 
     fun pick(map: {string: [int]}, what: string, name: string, c: Cur): int {
