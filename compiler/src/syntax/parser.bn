@@ -850,6 +850,10 @@ def struct Parser(toks: [Token]) {
             err(spanOf(peek()), "expected parameter name or `)` to close the parameter list")
             return null
         }
+        var anns = annotations()
+        if (anns == null) {
+            return null
+        }
         if (peek().kind == Kind.Ident && peekAt(1).kind == Kind.Colon) {
             var name = ident("parameter name")
             if (name == null) {
@@ -860,7 +864,7 @@ def struct Parser(toks: [Token]) {
             if (t == null) {
                 return null
             }
-            return Param { name: name, ty: t }
+            return Param { name: name, ty: t, annotations: anns }
         }
         var t = ty()
         if (t == null) {
@@ -870,7 +874,7 @@ def struct Parser(toks: [Token]) {
         if (name == null) {
             return null
         }
-        return Param { name: name, ty: t }
+        return Param { name: name, ty: t, annotations: anns }
     }
 
     fun structWord(n: int): bool {

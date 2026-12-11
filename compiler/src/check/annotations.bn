@@ -49,8 +49,75 @@ fun annotationsArray(c: Checker, t: int): HExpr {
     return hexpr(HKind.NewArray(T_ARR_ANY, items), T_ARR_ANY)
 }
 
-/** `annotationsOf(value)`: the annotations of the value's type, chosen at run time when the type is not known. */
+/** The function that `h`, a function used as a value, refers to: `handle` in `annotationsOf(handle)`, or null. */
+pub fun reflectedFunc(c: Checker, h: HExpr): int? {
+    var k = h.kind
+    var fid = -1
+    if (k is HKind.FuncRef) {
+        fid = k.func
+    } else if (k is HKind.NewStruct && len(k.args) > 0) {
+        var first = k.args[0].kind
+        if (first is HKind.FuncRef) {
+            fid = first.func
+        }
+    }
+    if (fid < 0) {
+        return null
+    }
+    for f in keys(c.adapters) {
+        if (c.adapters[f] == fid) {
+            return f
+        }
+    }
+    if (startsWith(c.funcs[fid].name, "<")) {
+        return null
+    }
+    return fid
+}
+
+fun instances(c: Checker, anns: [HirAnnotation]): HExpr {
+    [HExpr] items = []
+    for a in anns {
+        var inst = annotationInstance(c, a)
+        if (inst != null) {
+            items.push(inst)
+        }
+    }
+    return hexpr(HKind.NewArray(T_ARR_ANY, items), T_ARR_ANY)
+}
+
+/** `paramNames(f)`: the names of the parameters of the function `f`, known when the program is compiled. */
+pub fun paramNamesOf(c: Checker, f: int): HExpr {
+    [HExpr] items = []
+    for p in c.funcs[f].params {
+        if (p.name != "self") {
+            items.push(c.strLit(p.name))
+        }
+    }
+    return hexpr(HKind.NewArray(T_ARR_STR, items), T_ARR_STR)
+}
+
+/** `paramAnnotations(f, name)`: the annotations on the parameter `name` of the function `f`. */
+pub fun paramAnnotationsOf(c: Checker, f: int, name: HExpr): HExpr {
+    var nameSlot = c.newLocal(T_STR)
+    var res = c.newLocal(T_ARR_ANY)
+    [HStmt] stmts = [HStmt.Eval(setLocal(nameSlot, name, T_STR)), HStmt.Eval(setLocal(res, hexpr(HKind.NewArray(T_ARR_ANY, []), T_ARR_ANY), T_ARR_ANY))]
+    for p in c.funcs[f].params {
+        if (len(p.annotations) == 0) {
+            continue
+        }
+        var same = rt("StrEq", [local(nameSlot, T_STR), c.strLit(p.name)], T_BOOL)
+        stmts.push(HStmt.If(same, [HStmt.Eval(setLocal(res, instances(c, p.annotations), T_ARR_ANY))], []))
+    }
+    return hexpr(HKind.Seq(stmts, local(res, T_ARR_ANY)), T_ARR_ANY)
+}
+
+/** `annotationsOf(value)`: the annotations of the value's type, chosen at run time when the type is not known; for a function, the function's own annotations. */
 pub fun annotationsOf(c: Checker, h: HExpr): HExpr {
+    var fn = reflectedFunc(c, h)
+    if (fn != null) {
+        return instances(c, c.funcs[fn].annotations)
+    }
     var t = c.types.unwrapOptional(h.ty)
     var k = c.types.kindOf(t)
     if (k is Ty.Record && !c.types.isNullable(h.ty) && !hasSideEffects(h)) {

@@ -1,0 +1,7 @@
+["id", "body", "verbose"]
+GET /users/{id}
+id query id
+body body
+verbose plain
+["who"] 1
+user 3

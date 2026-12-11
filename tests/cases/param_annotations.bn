@@ -1,0 +1,45 @@
+def annotation Query {
+    string name
+}
+
+def annotation Body
+
+def annotation Route {
+    string path
+    string method = "GET"
+}
+
+@Route("/users/{id}")
+fun getUser(@Query("id") id: int, @Body body: string, verbose: bool): string {
+    return "user ${id}"
+}
+
+def struct Api {
+    static fun ping(@Query("who") who: string): string {
+        return "pong ${who}"
+    }
+}
+
+fun main() {
+    print(paramNames(getUser))
+    for a in annotationsOf(getUser) {
+        if (a is Route) {
+            print(a.method, a.path)
+        }
+    }
+    for p in paramNames(getUser) {
+        var anns = paramAnnotations(getUser, p)
+        for a in anns {
+            if (a is Query) {
+                print(p, "query", a.name)
+            } else if (a is Body) {
+                print(p, "body")
+            }
+        }
+        if (len(anns) == 0) {
+            print(p, "plain")
+        }
+    }
+    print(paramNames(Api.ping), len(paramAnnotations(Api.ping, "who")))
+    print(getUser(3, "", false))
+}

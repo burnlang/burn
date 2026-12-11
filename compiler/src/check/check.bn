@@ -60,6 +60,7 @@ pub def type FuncParam {
     string name
     int ty
     SrcSpan span
+    [HirAnnotation] annotations = []
 }
 
 pub def type FuncInfo {
@@ -266,7 +267,8 @@ pub def enum Site {
     Func(method: bool, bodyless: bool),
     Type(isClass: bool),
     Field,
-    Global
+    Global,
+    Param
 }
 
 fun describeSite(site: Site): string {
@@ -284,6 +286,9 @@ fun describeSite(site: Site): string {
     }
     if (site is Site.Global) {
         return "a global variable"
+    }
+    if (site is Site.Param) {
+        return "a parameter"
     }
     return "a field"
 }
@@ -2581,7 +2586,7 @@ pub def struct Checker(loaded: Loaded) {
                     break
                 }
             }
-            params.push(FuncParam { name: p.name.name, ty: t, span: spanIn(mi, p.name.span) })
+            params.push(FuncParam { name: p.name.name, ty: t, span: spanIn(mi, p.name.span), annotations: resolveAnnotations(mi, p.annotations, Site.Param) })
         }
         int? ret = null
         var rt = f.ret
