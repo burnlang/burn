@@ -780,13 +780,7 @@ unsafe fun freeStructs(p: int) {
                             st32(c + 12, rc)
                             if (rc == 0) {
                                 if (sp >= structCap) {
-                                    var more = structCap * 2 + 64
-                                    if (structStack == 0) {
-                                        structStack = zalloc(8 * more)
-                                    } else {
-                                        structStack = grow(structStack, 8 * more)
-                                    }
-                                    structCap = more
+                                    growStructStack()
                                 }
                                 st64(structStack + 8 * sp, c)
                                 sp += 1
@@ -815,6 +809,17 @@ unsafe fun freeStructs(p: int) {
         sp -= 1
         o = ld64(structStack + 8 * sp)
     }
+}
+
+/** Makes room for at least 64 more structs on the stack of `freeStructs`. */
+unsafe fun growStructStack() {
+    var more = structCap * 2 + 64
+    if (structStack == 0) {
+        structStack = zalloc(8 * more)
+    } else {
+        structStack = grow(structStack, 8 * more)
+    }
+    structCap = more
 }
 
 /** Frees object `p`, whose count reached 0, and everything it alone held, for every kind of object. */
