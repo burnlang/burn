@@ -38,9 +38,9 @@
 - Faster native code and builds: floats in registers, values moved on reassignment and into returned values, folded constants, small objects allocated from slabs, no frees at the end of `main`
 - Shared libraries: `@Extern(lib: ...)`, `std/dynlib`, calls through addresses and `--link`
 - A debugger: `burn debug` with breakpoints, stepping, variables and the calls that led to a line
+- bvm: small functions and methods are inlined when a program is loaded, after mixins, for the interpreter and the JIT
 
 ## Next
 
 - Native code as fast as Go and Rust on `bench/run.sh`: registers for more locals, structs stored inline in arrays, cheaper allocation
-- bvm: inline method calls in the JIT
 - Compile a Burn program as several bytecode modules, one per source file

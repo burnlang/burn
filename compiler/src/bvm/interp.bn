@@ -7,6 +7,7 @@
 import "../vm/module.bn"
 import "../check/hir.bn"
 import "rtfns.bn"
+import "inline.bn"
 import "link.bn"
 import "types.bn"
 import "jit.bn"
@@ -140,6 +141,7 @@ pub fun prepare(module: VModule, hosts: [HostFn]): Program {
         }
         m = linked.module
     }
+    m = inlineCalls(m)
     var a = analyze(m)
     if (a.error != "") {
         return Program { block: 0, names: [], entry: null, error: a.error }
