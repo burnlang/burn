@@ -256,11 +256,20 @@ priv fun report(failure: string): int {
 
 /** Runs module `module`, linked with the bytecode libraries in `libs`, then exits with its exit code. */
 pub fun runModule(module: VModule, libs: [string], args: [string]): int {
+    return runModuleWith(module, libs, args, [])
+}
+
+/** Like `runModule`, with host functions `extra` for the program as well. */
+pub fun runModuleWith(module: VModule, libs: [string], args: [string], extra: [HostFn]): int {
     var l = linkedWith(module, libs)
     if (l.failure != "") {
         exit(report(l.failure))
     }
-    var prog = prepare(l.module, l.hosts)
+    var hosts = l.hosts
+    for h in extra {
+        hosts.push(h)
+    }
+    var prog = prepare(l.module, hosts)
     if (prog.error != "") {
         exit(report(loadFailure(prog.error)))
     }

@@ -1,0 +1,426 @@
+/**
+ * `burn debug`: runs a program on bvm and stops it at breakpoints and after steps, where you can look at its
+ * variables and the calls that led there. The checker puts the calls to the `burn.debug.*` host functions into the
+ * program; this file answers them.
+ */
+import "../bvm/interp.bn"
+import "../diag/diag.bn"
+import "host.bn"
+import "std/process"
+
+priv const RUN = 0
+priv const STEP = 1
+priv const NEXT = 2
+priv const FINISH = 3
+
+priv const LINE_KEY = 1048576
+
+priv def type Frame {
+    string name
+    int file
+    int line
+}
+
+priv def type Breakpoint {
+    int file
+    int line
+}
+
+/** A breakpoint asked for before the program runs, as `file:line` or `line`. */
+pub def type BreakAt {
+    string file
+    int line
+}
+
+priv def struct Debugger(files: [SourceFile]) {
+    [Frame] frames = []
+    int lastDepth = 0
+    int mode = 0
+    int target = 0
+    {int: bool} lines = {}
+    [Breakpoint] points = []
+    string lastCommand = "step"
+
+    fun enter(name: string): int {
+        while (len(frames) > lastDepth) {
+            frames.pop()
+        }
+        frames.push(Frame { name: name, file: 0, line: 0 })
+        lastDepth = len(frames)
+        return lastDepth
+    }
+
+    fun line(d: int, file: int, ln: int): bool {
+        while (len(frames) > d) {
+            frames.pop()
+        }
+        if (d > 0 && d <= len(frames)) {
+            var f = frames[d - 1]
+            f.file = file
+            f.line = ln
+        }
+        lastDepth = d
+        if (mode == STEP) {
+            return true
+        }
+        if (mode == NEXT && d <= target) {
+            return true
+        }
+        if (mode == FINISH && d < target) {
+            return true
+        }
+        return len(points) > 0 && has(lines, file * LINE_KEY + ln)
+    }
+
+    fun leave(d: int) {
+        while (len(frames) >= d && len(frames) > 0) {
+            frames.pop()
+        }
+        lastDepth = len(frames)
+    }
+
+    fun fileName(file: int): string {
+        if (file >= 0 && file < len(files)) {
+            return files[file].name
+        }
+        return "?"
+    }
+
+    fun sourceLine(file: int, ln: int): string? {
+        if (file < 0 || file >= len(files)) {
+            return null
+        }
+        var f = files[file]
+        f.index()
+        if (ln < 1 || ln > f.lineCount()) {
+            return null
+        }
+        var start = f.lineStart(ln)
+        var end = len(f.bytes)
+        if (ln < f.lineCount()) {
+            end = f.lineStart(ln + 1)
+        }
+        var text = f.text(start, end)
+        while (endsWith(text, "\n") || endsWith(text, "\r")) {
+            text = substring(text, 0, len(text) - 1)
+        }
+        return text
+    }
+
+    fun where(file: int, ln: int): string {
+        var name = "?"
+        if (len(frames) > 0) {
+            name = frames[len(frames) - 1].name
+        }
+        var src = trim(sourceLine(file, ln) ?? "")
+        return "${fileName(file)}:${ln} in ${name}: ${src}"
+    }
+
+    fun stop(file: int, ln: int, values: string) {
+        print(where(file, ln))
+        var vars = parseValues(values)
+        while (true) {
+            var input = readLine("(debug) ")
+            if (input == null) {
+                print("")
+                exit(0)
+            }
+            var cmd = trim(input)
+            if (cmd == "") {
+                cmd = lastCommand
+            }
+            lastCommand = cmd
+            if (command(cmd, file, ln, vars)) {
+                return
+            }
+        }
+    }
+
+    /** Runs debugger command `cmd`; true when the program goes on. */
+    fun command(cmd: string, file: int, ln: int, vars: [[string]]): bool {
+        var words = words(cmd)
+        var w = words[0]
+        var arg = ""
+        if (len(words) > 1) {
+            arg = trim(substring(cmd, len(w), len(cmd)))
+        }
+        if (w == "c" || w == "continue") {
+            mode = RUN
+            return true
+        }
+        if (w == "s" || w == "step") {
+            mode = STEP
+            return true
+        }
+        if (w == "n" || w == "next") {
+            mode = NEXT
+            target = lastDepth
+            return true
+        }
+        if (w == "f" || w == "finish") {
+            mode = FINISH
+            target = lastDepth
+            return true
+        }
+        if (w == "q" || w == "quit") {
+            exit(0)
+        }
+        if (w == "b" || w == "break") {
+            if (arg == "") {
+                listPoints()
+            } else {
+                addPoint(arg, file)
+            }
+            return false
+        }
+        if (w == "d" || w == "delete") {
+            deletePoint(arg)
+            return false
+        }
+        if (w == "p" || w == "print") {
+            printValue(arg, vars)
+            return false
+        }
+        if (w == "v" || w == "vars" || w == "locals") {
+            if (len(vars) == 0) {
+                print("no variables here")
+            }
+            for v in vars {
+                print("${v[0]} = ${shorten(v[1])}")
+            }
+            return false
+        }
+        if (w == "bt" || w == "backtrace" || w == "where") {
+            var i = len(frames) - 1
+            while (i >= 0) {
+                var f = frames[i]
+                var at = ""
+                if (f.line > 0) {
+                    at = " at ${fileName(f.file)}:${f.line}"
+                }
+                print("#${len(frames) - 1 - i} ${f.name}${at}")
+                i -= 1
+            }
+            return false
+        }
+        if (w == "l" || w == "list") {
+            var from = ln - 4
+            if (from < 1) {
+                from = 1
+            }
+            for k in from..ln + 5 {
+                var text = sourceLine(file, k)
+                if (text == null) {
+                    break
+                }
+                var mark = "  "
+                if (k == ln) {
+                    mark = "> "
+                }
+                print("${mark}${padStart("${k}", 4)}  ${text}")
+            }
+            return false
+        }
+        if (w == "h" || w == "help" || w == "?") {
+            help()
+            return false
+        }
+        print("unknown command `${w}`; type `help` for the list")
+        return false
+    }
+
+    fun addPoint(spec: string, current: int) {
+        var at = parseBreak(spec)
+        if (at == null) {
+            print("give a line, like `break 12` or `break app.bn:12`")
+            return
+        }
+        var file = current
+        if (at.file != "") {
+            file = findFile(at.file)
+            if (file < 0) {
+                print("no source file `${at.file}` in this program")
+                return
+            }
+        }
+        add(file, at.line)
+        print("breakpoint ${len(points)} at ${fileName(file)}:${at.line}")
+    }
+
+    fun add(file: int, ln: int) {
+        points.push(Breakpoint { file: file, line: ln })
+        lines[file * LINE_KEY + ln] = true
+    }
+
+    fun findFile(name: string): int {
+        for i in 0..len(files) {
+            var n = files[i].name
+            if (n == name || endsWith(n, "/" + name) || endsWith(n, "\\" + name)) {
+                return i
+            }
+        }
+        return -1
+    }
+
+    fun listPoints() {
+        if (len(points) == 0) {
+            print("no breakpoints")
+        }
+        for i in 0..len(points) {
+            print("${i + 1}: ${fileName(points[i].file)}:${points[i].line}")
+        }
+    }
+
+    fun deletePoint(arg: string) {
+        if (arg == "") {
+            points = []
+            lines = {}
+            print("deleted all breakpoints")
+            return
+        }
+        if (!isInt(arg) || toInt(arg) < 1 || toInt(arg) > len(points)) {
+            print("no breakpoint ${arg}; `break` lists them")
+            return
+        }
+        var n = toInt(arg)
+        remove(points, n - 1)
+        lines = {}
+        for p in points {
+            lines[p.file * LINE_KEY + p.line] = true
+        }
+        print("deleted breakpoint ${n}")
+    }
+
+    fun printValue(name: string, vars: [[string]]) {
+        if (name == "") {
+            print("give a variable, like `print total`")
+            return
+        }
+        for v in vars {
+            if (v[0] == name) {
+                print("${name} = ${v[1]}")
+                return
+            }
+        }
+        print("no variable `${name}` here; `vars` lists them")
+    }
+}
+
+priv fun words(s: string): [string] {
+    [string] out = []
+    for w in split(s, " ") {
+        if (w != "") {
+            out.push(w)
+        }
+    }
+    if (len(out) == 0) {
+        out.push("")
+    }
+    return out
+}
+
+priv fun parseValues(text: string): [[string]] {
+    [[string]] out = []
+    for row in split(text, "\n") {
+        var tab = indexOf(row, "\t")
+        if (tab > 0) {
+            out.push([substring(row, 0, tab), substring(row, tab + 1, len(row))])
+        }
+    }
+    return out
+}
+
+priv fun shorten(s: string): string {
+    if (len(s) > 200) {
+        return substring(s, 0, 200) + "..."
+    }
+    return s
+}
+
+priv fun padStart(s: string, n: int): string {
+    var out = s
+    while (len(out) < n) {
+        out = " " + out
+    }
+    return out
+}
+
+/** `spec` as a breakpoint, `file:line` or `line`; null when it is neither. */
+pub fun parseBreak(spec: string): BreakAt? {
+    var colon = len(spec) - 1
+    while (colon >= 0 && charAt(spec, colon) != ":") {
+        colon -= 1
+    }
+    var file = ""
+    var ln = spec
+    if (colon >= 0) {
+        file = substring(spec, 0, colon)
+        ln = substring(spec, colon + 1, len(spec))
+    }
+    if (!isInt(ln) || toInt(ln) < 1) {
+        return null
+    }
+    return BreakAt { file: file, line: toInt(ln) }
+}
+
+priv fun help() {
+    print("commands:")
+    print("  c, continue       run until a breakpoint")
+    print("  s, step           run to the next line, going into calls")
+    print("  n, next           run to the next line in this function or its callers")
+    print("  f, finish         run until the current function returns")
+    print("  b, break LINE     stop at LINE of this file, or at FILE:LINE; `break` lists the breakpoints")
+    print("  d, delete [N]     delete breakpoint N, or all of them")
+    print("  p, print NAME     show a variable")
+    print("  v, vars           show all variables here")
+    print("  bt, where         show the calls that led here")
+    print("  l, list           show the code around this line")
+    print("  q, quit           stop the program")
+    print("an empty line repeats the last command")
+}
+
+/** The host functions `burn.debug.*` for a program of `files`, stopping first at `points`, or at its first line when there are none. */
+pub fun debugHosts(files: [SourceFile], root: int, points: [BreakAt]): [HostFn] {
+    var d = new Debugger(files)
+    for p in points {
+        var file = root
+        if (p.file != "") {
+            file = d.findFile(p.file)
+        }
+        if (file < 0) {
+            eprint("warning: no source file `${p.file}` in this program; breakpoint ${p.file}:${p.line} is ignored")
+            continue
+        }
+        d.add(file, p.line)
+    }
+    if (len(d.points) == 0) {
+        d.mode = STEP
+    }
+    var enter = fun(args: [int]): int {
+        unsafe {
+            return d.enter(__str(args[0]))
+        }
+    }
+    var line = fun(args: [int]): int {
+        if (d.line(args[0], args[1], args[2])) {
+            return 1
+        }
+        return 0
+    }
+    var stop = fun(args: [int]): int {
+        unsafe {
+            d.stop(args[0], args[1], __str(args[3]))
+        }
+        return 0
+    }
+    var leave = fun(args: [int]): int {
+        d.leave(args[0])
+        return 0
+    }
+    return [
+        HostFn { name: "burn.debug.enter", argc: 1, call: enter },
+        HostFn { name: "burn.debug.line", argc: 3, call: line },
+        HostFn { name: "burn.debug.stop", argc: 4, call: stop },
+        HostFn { name: "burn.debug.leave", argc: 1, call: leave }
+    ]
+}

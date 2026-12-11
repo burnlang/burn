@@ -23,6 +23,8 @@ pub def struct Options() {
     bool strip = true
     bool native = false
     [string] link = []
+    bool debug = false
+    [string] breaks = []
 }
 
 priv fun before(a: LoadDiag, b: LoadDiag): bool {
@@ -182,7 +184,7 @@ priv fun checked(loaded: Loaded, opts: Options): Compiled? {
         loaded.noStd = true
     }
     readLibraries(loaded)
-    var r = checkProgram(loaded)
+    var r = checkProgramFor(loaded, opts.debug)
     [LoadDiag] all = []
     for d in loaded.diags {
         all.push(d)

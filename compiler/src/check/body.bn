@@ -5,6 +5,7 @@ import "annotations.bn"
 import "builtins.bn"
 import "check.bn"
 import "closures.bn"
+import "debug.bn"
 import "expr.bn"
 import "hir.bn"
 import "init_order.bn"
@@ -187,6 +188,10 @@ fun checkFuncInner(c: Checker, fid: int) {
     var nparams = len(c.funcs[fid].params)
     c.fx.push(x)
     [HStmt] prefix = []
+    var enter = debugEnter(c, c.funcs[fid].name)
+    if (enter != null) {
+        prefix.push(enter)
+    }
     for i in 0..nparams {
         var pname = c.funcs[fid].params[i].name
         if (pname != "self" && has(c.ctx().cellNames, pname)) {
@@ -202,6 +207,10 @@ fun checkFuncInner(c: Checker, fid: int) {
         var bs = c.spanIn(module, decl.body.span)
         var l = c.locExpr(SrcSpan { file: bs.file, start: bs.end - 1, end: bs.end })
         body.push(HStmt.Eval(rt("ErrReturn", [l], T_VOID)))
+    }
+    var leave = debugLeave(c)
+    if (leave != null && !diverges(body)) {
+        body.push(leave)
     }
     var done = popCtx(c)
     var locals = done.locals
@@ -506,6 +515,10 @@ fun checkInit(c: Checker, mi: int) {
     x.cellNames = cellNames(top)
     c.fx.push(x)
     [HStmt] body = []
+    var enter = debugEnter(c, "<top level of ${c.loaded.files[c.fileOf(mi)].name}>")
+    if (enter != null) {
+        body.push(enter)
+    }
     var file = c.fileOf(mi)
     var n = len(items)
     for idx in 0..n {
@@ -540,7 +553,13 @@ fun checkInit(c: Checker, mi: int) {
             if (echo && sk is StmtKind.Eval) {
                 out = replEcho(c, sk.value)
             } else {
-                out = stmtOf(c, k.stmt)
+                var hook = debugLine(c, k.stmt.span)
+                if (hook != null) {
+                    out.push(hook)
+                }
+                for s in stmtOf(c, k.stmt) {
+                    out.push(s)
+                }
             }
             if (skipped) {
                 c.fx[len(c.fx) - 1].dry = false
@@ -552,6 +571,10 @@ fun checkInit(c: Checker, mi: int) {
                 c.initSpans.push(InitSpan { module: mi, start: start, end: len(body), span: c.spanIn(mi, item.span) })
             }
         }
+    }
+    var leave = debugLeave(c)
+    if (leave != null) {
+        body.push(leave)
     }
     var done = popCtx(c)
     var locals = done.locals
@@ -785,6 +808,13 @@ fun anyErrors(ds: [LoadDiag]): bool {
 /** Checks the loaded program, like `check` in `check/mod.rs`. */
 pub fun checkProgram(loaded: Loaded): CheckResult {
     return checkWith(new Checker(loaded))
+}
+
+/** Checks a program; for `burn debug` (`debug`), its own modules call the debugger before each statement. */
+pub fun checkProgramFor(loaded: Loaded, debug: bool): CheckResult {
+    var c = new Checker(loaded)
+    c.debug = debug
+    return checkWith(c)
 }
 
 /** Checks a program and records what the language server needs: hovers, definitions, locals and types. */

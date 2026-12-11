@@ -3,6 +3,7 @@ import "../syntax/ast.bn"
 import "asm.bn"
 import "check.bn"
 import "closures.bn"
+import "debug.bn"
 import "expr.bn"
 import "hazards.bn"
 import "hir.bn"
@@ -400,7 +401,11 @@ pub fun blockStmts(c: Checker, stmts: [Stmt]): [HStmt] {
             c.warn(c.sp(s.span), "unreachable code")
             warned = true
         }
-        for x in stmtOf(c, s) {
+        var hook = debugLine(c, s.span)
+        if (hook != null) {
+            out.push(hook)
+        }
+        for x in debugReturns(c, stmtOf(c, s)) {
             out.push(x)
         }
     }

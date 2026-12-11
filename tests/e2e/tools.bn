@@ -37,6 +37,24 @@ pub fun replKeepsStateBetweenInputs() {
     check(contains(r.err, "cannot find `undefinedThing`"), r.err)
 }
 
+/** `burn debug` stops at breakpoints and steps, and shows variables and the calls that led to a line. */
+pub fun debuggerStopsStepsAndShowsValues() {
+    var dir = tempDir("debug")
+    put("${dir}/app.bn", "fun add(a: int, b: int): int {\n    var sum = a + b\n    return sum\n}\n\nfun main() {\n    var total = add(2, 3)\n    for i in 0..3 {\n        total += i\n    }\n    print(\"total\", total)\n}\n")
+    var input = "s\nbt\nvars\nf\np total\nb 9\nc\np i\nc\np i\nd\nc\n"
+    var r = runWith(dir, [], tool("burn"), ["debug", "app.bn"], input)
+    check(r.code == 0, both(r))
+    for want in ["app.bn:7 in main: var total = add(2, 3)", "app.bn:2 in add: var sum = a + b", "#0 add at app.bn:2\n#1 main at app.bn:7", "a = 2\nb = 3", "total = 5", "breakpoint 1 at app.bn:9", "i = 0", "i = 1", "total 8"] {
+        check(contains(r.out, want), "debugger output lacks `${want}`:\n${r.out}")
+    }
+    check(!contains(r.out, "i = 2"), "the debugger stopped after its breakpoints were deleted:\n${r.out}")
+    r = runWith(dir, [], tool("burn"), ["debug", "-b", "app.bn:3", "app.bn"], "vars\nc\n")
+    check(contains(r.out, "app.bn:3 in add: return sum") && contains(r.out, "sum = 5") && contains(r.out, "total 8"), both(r))
+    r = burn(dir, ["debug", "-b", "x", "app.bn"])
+    check(r.code == 2 && contains(r.err, "`x` is not a breakpoint"), both(r))
+    Files.remove(dir)
+}
+
 /** Formatting a formatted case changes nothing. */
 pub fun formatterIsIdempotent() {
     var tmp = tempDir("fmt")

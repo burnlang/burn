@@ -23,6 +23,7 @@ pub def type LoadedModule {
     [ImportRef] imports
     [ImportRef] libs
     string key
+    bool isStd = false
 }
 
 pub def type LoadedLib {
@@ -347,7 +348,7 @@ pub def struct Loader() {
         }
         var idx = len(modules)
         byKey[key] = idx
-        var loaded = LoadedModule { file: file, ast: parsed.module, imports: [], libs: [], key: key }
+        var loaded = LoadedModule { file: file, ast: parsed.module, imports: [], libs: [], key: key, isStd: isStd }
         modules.push(loaded)
         string? base = null
         if (path != null) {

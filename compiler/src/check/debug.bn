@@ -1,0 +1,189 @@
+/**
+ * Code that `burn debug` runs: before each statement of the program's own modules, a call to the debugger asks
+ * whether to stop there, and when it says so, another call hands it the line and the values of the visible variables.
+ * Functions tell the debugger when they start and end, so it can show the calls that led to a line.
+ */
+import "../syntax/ast.bn"
+import "check.bn"
+import "expr.bn"
+import "hir.bn"
+import "std/strings"
+import "structs.bn"
+import "types.bn"
+
+const DEBUG_ENTER = 0
+const DEBUG_LINE = 1
+const DEBUG_STOP = 2
+const DEBUG_LEAVE = 3
+
+/** The host function `burn.debug.<name>` that the debugger gives the program. */
+fun debugFn(c: Checker, which: int): int {
+    if (len(c.debugFns) == 0) {
+        var at = SrcSpan { file: 0, start: 0, end: 0 }
+        var i = FuncParam { name: "i", ty: T_INT, span: at }
+        var s = FuncParam { name: "s", ty: T_STR, span: at }
+        var specs = [["enter", "s"], ["line", "iii"], ["stop", "iiis"], ["leave", "i"]]
+        for spec in specs {
+            [FuncParam] params = []
+            [int] locals = []
+            for ch in spec[1] {
+                if (ch == "s") {
+                    params.push(s)
+                    locals.push(T_STR)
+                } else {
+                    params.push(i)
+                    locals.push(T_INT)
+                }
+            }
+            var ret = T_VOID
+            if (spec[0] == "enter") {
+                ret = T_INT
+            } else if (spec[0] == "line") {
+                ret = T_BOOL
+            }
+            var name = "burn.debug.${spec[0]}"
+            var ext = External.Native(name)
+            c.debugFns.push(len(c.funcs))
+            c.funcs.push(FuncInfo {
+                name: name,
+                params: params,
+                ret: ret,
+                isAsync: false,
+                decl: null,
+                module: 0,
+                selfTy: null,
+                state: FnState.Done,
+                span: at,
+                private: true,
+                isStatic: true,
+                annotations: [],
+                deprecated: null,
+                external: ext,
+                tenv: null,
+                hir: HFunc { name: name, params: len(params), locals: locals, ret: ret, body: [], isAsync: false, span: at, endLoc: 0, annotations: [], external: ext }
+            })
+        }
+    }
+    return c.debugFns[which]
+}
+
+fun debugCall(c: Checker, which: int, args: [HExpr]): HExpr {
+    var fid = debugFn(c, which)
+    return hexpr(HKind.Call(fid, args), c.funcs[fid].ret ?? T_VOID)
+}
+
+/** Whether the function being checked gets debugger calls: in `burn debug`, for code of the program's own modules. */
+fun debugged(c: Checker): bool {
+    if (!c.debug || len(c.fx) == 0 || c.isDry()) {
+        return false
+    }
+    return !c.loaded.modules[c.ctx().module].isStd
+}
+
+/** The statement that tells the debugger the function `name` starts, which goes first in its body; null when not debugging. */
+pub fun debugEnter(c: Checker, name: string): HStmt? {
+    if (!debugged(c)) {
+        return null
+    }
+    var slot = c.newLocal(T_INT)
+    c.ctx().debugSlot = slot
+    return HStmt.Eval(setLocal(slot, debugCall(c, DEBUG_ENTER, [c.strLit(name)]), T_INT))
+}
+
+/** The statement that tells the debugger the function ends; null when it is not debugged. */
+pub fun debugLeave(c: Checker): HStmt? {
+    if (!debugged(c) || c.ctx().debugSlot < 0) {
+        return null
+    }
+    return HStmt.Eval(debugCall(c, DEBUG_LEAVE, [local(c.ctx().debugSlot, T_INT)]))
+}
+
+fun isName(n: string): bool {
+    if (n == "") {
+        return false
+    }
+    var first = charAt(n, 0)
+    return isAlpha(first) || first == "_"
+}
+
+/** The visible variables as `name<tab>value` lines, innermost first when names repeat. */
+fun visibleValues(c: Checker, at: SrcSpan): HExpr {
+    {string: bool} seen = {}
+    [string] names = []
+    [int] slots = []
+    var scopes = c.ctx().scopes
+    var i = len(scopes) - 1
+    while (i >= 0) {
+        var sc = scopes[i]
+        for n in keys(sc) {
+            var l = sc[n]
+            if (l != null && isName(n) && !has(seen, n)) {
+                seen[n] = true
+                names.push(n)
+                slots.push(l.slot)
+            }
+        }
+        i -= 1
+    }
+    var text = c.strLit("")
+    for k in 0..len(names) {
+        var slot = slots[k]
+        if (deadFact(c, slot) != null) {
+            continue
+        }
+        text = concat(c, text, c.strLit("${names[k]}\t"))
+        text = concat(c, text, readLocal(c, slot))
+        text = concat(c, text, c.strLit("\n"))
+    }
+    if (c.ctx().isInit && len(scopes) == 1) {
+        for gi in 0..len(c.globals) {
+            var g = c.globals[gi]
+            var gt = g.ty
+            if (gt != null && g.module == c.ctx().module && g.span.start < at.start && isName(g.name) && !has(seen, g.name)) {
+                text = concat(c, text, c.strLit("${g.name}\t"))
+                text = concat(c, text, readGlobal(c, gi, gt))
+                text = concat(c, text, c.strLit("\n"))
+            }
+        }
+    }
+    return text
+}
+
+/** The check before statement `s`: whether the debugger stops there, and if so, what it is shown. */
+pub fun debugLine(c: Checker, s: Span): HStmt? {
+    if (!debugged(c) || c.ctx().debugSlot < 0) {
+        return null
+    }
+    var at = c.sp(s)
+    var f = c.loaded.files[at.file]
+    var lc = f.lineCol(at.start)
+    var file = hint(at.file)
+    var line = hint(lc[0])
+    var ask = debugCall(c, DEBUG_LINE, [local(c.ctx().debugSlot, T_INT), file, line])
+    var stop = debugCall(c, DEBUG_STOP, [file, line, hint(lc[1]), visibleValues(c, at)])
+    return HStmt.If(ask, [HStmt.Eval(stop)], [])
+}
+
+/** `out` with the debugger told before each `return` in it that the function ends; the value is worked out first. */
+pub fun debugReturns(c: Checker, out: [HStmt]): [HStmt] {
+    var leave = debugLeave(c)
+    if (leave == null) {
+        return out
+    }
+    [HStmt] res = []
+    for s in out {
+        if (s is HStmt.Return) {
+            var v = s.value
+            if (v != null && hasSideEffects(v)) {
+                var slot = c.newLocal(v.ty)
+                res.push(HStmt.Eval(setLocal(slot, v, v.ty)))
+                res.push(leave)
+                res.push(HStmt.Return(local(slot, v.ty)))
+                continue
+            }
+            res.push(leave)
+        }
+        res.push(s)
+    }
+    return res
+}
