@@ -208,7 +208,8 @@ pub unsafe fun dlResolve(lib: int, sym: int): int {
     var name = fromC(lib)
     var h = openLibrary(name)
     if (h == 0) {
-        fatalError("${dlLast}, which has `${fromC(sym)}`", -1)
+        var head = "cannot load the library `${name}`"
+        fatalError(head + " for `${fromC(sym)}`" + substring(dlLast, len(head), len(dlLast)), -1)
     }
     var f = cDlsymIn(h, sym)
     if (f == 0) {
