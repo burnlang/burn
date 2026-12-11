@@ -133,6 +133,7 @@ pub unsafe fun setMainThread() {
 
 pub unsafe fun taskStarted() {
     atomicAdd64(counterBlock(), 1)
+    settleBudget()
     rcMt = 1
     st64(mtCell(), 1)
 }
@@ -181,6 +182,9 @@ pub unsafe fun unaccount(bytes: int) {
 }
 
 pub unsafe fun live(): int {
+    if (budgetGiven != 0) {
+        settleBudget()
+    }
     return ld64(counterBlock() + 8)
 }
 
@@ -302,6 +306,9 @@ pub unsafe fun allocObj(kind: int, tid: int, size: int): int {
     if (c == 0) {
         c = counterBlock()
     }
+    if (budgetGiven != 0) {
+        settleBudget()
+    }
     var limit = thresholdBytes
     if (limit < 0) {
         limit = threshold()
@@ -335,6 +342,7 @@ pub unsafe fun allocObj(kind: int, tid: int, size: int): int {
     if (rcMt == 0) {
         st64(c + 8, ld64(c + 8) + sz)
         st64(c + 16, ld64(c + 16) + sz)
+        refillBudget(c, limit, most)
     } else {
         account(sz)
     }
@@ -810,9 +818,57 @@ pub unsafe fun freeObj(p: int) {
     }
 }
 
+@Extern("burn_free_lists")
 var freeLists = 0
+
+@Extern("burn_slab_next")
 var slabNext = 0
+
+@Extern("burn_slab_end")
 var slabEnd = 0
+
+/**
+ * How many bytes native code may still allocate on its own, without calling `allocObj`: compiled `new` takes a
+ * block from the free lists or the slab and subtracts its size. `allocObj` adds what was taken to the counters
+ * (`settleBudget`) and hands out a new budget that ends where the next collection or the heap limit would start,
+ * so they come at the same points as before. The budget stays 0, and every allocation goes through `allocObj`,
+ * while tasks run on other threads or `BURN_RC_CHECK` is set.
+ */
+@Extern("burn_alloc_budget")
+var allocBudget = 0
+
+var budgetGiven = 0
+
+const BUDGET_MAX = 1048576
+
+/** Adds what native code allocated on its own since the last budget to the counters. */
+pub unsafe fun settleBudget() {
+    var spent = budgetGiven - allocBudget
+    budgetGiven = 0
+    allocBudget = 0
+    if (spent > 0 && counters != 0) {
+        st64(counters + 8, ld64(counters + 8) + spent)
+        st64(counters + 16, ld64(counters + 16) + spent)
+    }
+}
+
+unsafe fun refillBudget(c: int, limit: int, most: int) {
+    if (rcMt != 0 || freeLists == 0 || checkMode == 1 || (checkMode < 0 && checking())) {
+        return
+    }
+    var room = limit - ld64(c + 16)
+    var heap = most - ld64(c + 8)
+    if (heap < room) {
+        room = heap
+    }
+    if (room > BUDGET_MAX) {
+        room = BUDGET_MAX
+    }
+    if (room > 0) {
+        allocBudget = room
+        budgetGiven = room
+    }
+}
 
 /**
  * Objects of up to FREE_MAX bytes are carved out of SLAB_SIZE blocks, and freed ones are kept in a list per size for
