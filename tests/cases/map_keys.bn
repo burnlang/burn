@@ -1,0 +1,36 @@
+/** String keys of every length, and keys that differ only in their first or last byte. */
+fun main() {
+    {string: int} m = {}
+    [string] keys = []
+    var k = ""
+    for i in 0..41 {
+        keys.push(k)
+        m[k] = i
+        k += fromCharCode(97 + i % 26)
+    }
+    var found = 0
+    var sum = 0
+    for key in keys {
+        var v = m[key] ?? -1
+        if (v >= 0) {
+            found += 1
+            sum += v
+        }
+        if (len(key) > 0) {
+            var first = "Z" + substring(key, 1, len(key))
+            var lastOne = substring(key, 0, len(key) - 1) + "Z"
+            if (has(m, first) || has(m, lastOne)) {
+                print("wrong match for length ${len(key)}")
+            }
+        }
+    }
+    print("${found} ${sum} ${len(m)}")
+    for i in 0..41 {
+        var key = keys[i]
+        m[key] = (m[key] ?? 0) + 100
+    }
+    print(m[keys[40]] ?? 0)
+    print(m[""] ?? 0)
+    print(has(m, "abcdefgh"))
+    print(has(m, "abcdefgi"))
+}
