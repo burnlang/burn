@@ -298,11 +298,19 @@ pub fun gateBuiltin(c: Checker, name: string, at: SrcSpan) {
         return
     }
     var text = "import \"std/${home}\"\n\n"
+    var where = scope.importAt
     if (scope.importSeen) {
         text = "\nimport \"std/${home}\""
+        for i in 0..len(scope.importPaths) {
+            if (scope.importPaths[i] > "std/${home}") {
+                where = scope.importStarts[i]
+                text = "import \"std/${home}\"\n"
+                break
+            }
+        }
     }
     var d = c.errorDiag(at, "`${name}` is in the standard library module `std/${home}`")
-    addFix(d.diag, "import it with `import \"std/${home}\"`", scope.importAt, scope.importAt, text, true)
+    addFix(d.diag, "import it with `import \"std/${home}\"`", where, where, text, true)
     c.emit(d)
 }
 

@@ -41,6 +41,8 @@ pub def type ModScope {
     bool snippet
     int importAt
     bool importSeen
+    [string] importPaths
+    [int] importStarts
 }
 
 pub def enum FnState { Pending, InProgress, Done }
@@ -3089,10 +3091,17 @@ pub def struct Checker(loaded: Loaded) {
             }
             var importAt = 0
             var importSeen = false
+            [string] importPaths = []
+            [int] importStarts = []
             for it in m.ast.items {
-                if (it.kind is ItemKind.Import) {
+                var ik = it.kind
+                if (ik is ItemKind.Import) {
                     importAt = it.span.end
                     importSeen = true
+                    if (len(ik.paths) > 0) {
+                        importPaths.push(ik.paths[0].path)
+                        importStarts.push(it.span.start)
+                    }
                 }
             }
             string? stdName = null
@@ -3111,7 +3120,9 @@ pub def struct Checker(loaded: Loaded) {
                 stdName: stdName,
                 snippet: startsWith(m.key, "<<eval>>") || startsWith(m.key, "<repl>"),
                 importAt: importAt,
-                importSeen: importSeen
+                importSeen: importSeen,
+                importPaths: importPaths,
+                importStarts: importStarts
             })
         }
         [TypeAlias] aliases = []
