@@ -83,6 +83,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     [string] fpromo = []
     int heldSlot = -1
     int nullSlot = -1
+    int pinSlot = -1
     string nullStore = ""
     string heldStore = ""
     int capture = 0
@@ -793,6 +794,9 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
                 lbl(end)
             }
         } else if (s is HStmt.Loop) {
+            if (capture == 0 && pinnedLoop(s)) {
+                return
+            }
             if (capture == 0 && !t.windows && promotedLoop(s)) {
                 return
             }
@@ -917,6 +921,76 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         if (ok) {
             out += buf
             cold += coldBuf
+        } else {
+            dataHeld = held0
+        }
+        buf = ""
+        coldBuf = ""
+        return ok
+    }
+
+    /**
+     * A loop `while (i < len(a))` that calls nothing and never sets `a`, with the length of `a` in r11 and the address
+     * of its elements in r10 for the whole loop: nothing in such a loop can grow, shrink or replace the array. Like
+     * `promotedLoop`, the loop is generated aside and kept only when nothing in it calls or uses r10 or r11 itself.
+     */
+    fun pinnedLoop(s: HStmt.Loop): bool {
+        var c = s.cond
+        if (c == null) {
+            return false
+        }
+        var ck = c.kind
+        if (!(ck is HKind.Binary) || !(ck.op is HBinOp.ICmp)) {
+            return false
+        }
+        var rk = ck.right.kind
+        if (!(rk is HKind.ArrLen)) {
+            return false
+        }
+        var ak = rk.value.kind
+        if (!(ak is HKind.Local) || stmtMayCall(s)) {
+            return false
+        }
+        [int] reads = []
+        [bool] writes = []
+        for i in 0..len(localTys) {
+            reads.push(0)
+            writes.push(false)
+        }
+        slotUses([s], reads, writes)
+        if (ak.slot >= len(writes) || writes[ak.slot]) {
+            return false
+        }
+        flushPop()
+        var held0 = dataHeld
+        capture = 1
+        buf = ""
+        coldBuf = ""
+        var at = loc(ak.slot)
+        if (startsWith(at, "qword")) {
+            e("mov rax, ${at}")
+            at = "rax"
+        }
+        e("mov @LEN@, qword ptr [${at} + 16]")
+        e("mov @DATA@, qword ptr [${at} + 32]")
+        pinSlot = ak.slot
+        plainLoop(s)
+        pinSlot = -1
+        flushPop()
+        capture = 0
+        var ok = !contains(buf, "call") && !contains(buf, "r10") && !contains(buf, "r11") && !contains(coldBuf, "r10") && !contains(coldBuf, "r11")
+        if (ok) {
+            for block in split(coldBuf, "\n.") {
+                if (contains(block, "call") && !contains(block, "ud2")) {
+                    ok = false
+                }
+            }
+        }
+        if (ok) {
+            var hot = replace(replace(buf, "@LEN@", "r11"), "@DATA@", "r10")
+            var away = replace(replace(coldBuf, "@LEN@", "r11"), "@DATA@", "r10")
+            out += hot
+            cold += away
         } else {
             dataHeld = held0
         }
@@ -1306,6 +1380,16 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         }
         if (bk is HKind.ArrLen) {
             var arr = bk.value.kind
+            if (arr is HKind.Local && arr.slot == pinSlot) {
+                var pr = regLocal(a)
+                if (pr != "") {
+                    e("cmp ${pr}, @LEN@")
+                    return
+                }
+                expr(a)
+                e("cmp rax, @LEN@")
+                return
+            }
             if (arr is HKind.Local && !writes(a, arr.slot)) {
                 var ar = regLocal(a)
                 var ab = loc(arr.slot)
@@ -2171,6 +2255,26 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     }
 
     fun index(obj: HExpr, idx: HExpr, loc: int): void {
+        var ok = obj.kind
+        if (ok is HKind.Local && ok.slot == pinSlot) {
+            var pi = regLocal(idx)
+            if (pi == "") {
+                expr(idx)
+                e("mov rcx, rax")
+                pi = "rcx"
+            }
+            var pbad = l()
+            var pchecked = loc < IN_BOUNDS
+            if (pchecked) {
+                e("cmp ${pi}, @LEN@")
+                e("jae ${pbad}")
+            }
+            elemLoad("@DATA@", pi, packedElem(obj.ty))
+            if (pchecked) {
+                addCold("${pbad}:\n    mov rsi, ${pi}\n    mov rdx, @LEN@\n    mov edi, ${loc}\n    and rsp, -16\n    ${callTarget(rtSym("ErrIndex"))}\n    ud2\n")
+            }
+            return
+        }
         var arr = regLocal(obj)
         var at = regLocal(idx)
         if (arr == "" || at == "") {
@@ -2185,26 +2289,30 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             e("jae ${bad}")
         }
         e("mov rdx, qword ptr [${arr} + 32]")
-        var elem = packedElem(obj.ty)
-        if (elem < 0) {
-            e("mov rax, qword ptr [rdx + ${at}*8]")
-        } else if (elem == I8) {
-            e("movsx rax, byte ptr [rdx + ${at}]")
-        } else if (elem == U8) {
-            e("movzx eax, byte ptr [rdx + ${at}]")
-        } else if (elem == I16) {
-            e("movsx rax, word ptr [rdx + ${at}*2]")
-        } else if (elem == U16) {
-            e("movzx eax, word ptr [rdx + ${at}*2]")
-        } else if (elem == I32) {
-            e("movsxd rax, dword ptr [rdx + ${at}*4]")
-        } else if (elem == U32) {
-            e("mov eax, dword ptr [rdx + ${at}*4]")
-        } else {
-            e("movss xmm0, dword ptr [rdx + ${at}*4]\n    cvtss2sd xmm0, xmm0\n    movq rax, xmm0")
-        }
+        elemLoad("rdx", at, packedElem(obj.ty))
         if (checked) {
             indexCold(bad, arr, at, loc)
+        }
+    }
+
+    /** Loads element `at` of the elements at `base` into rax, for elements of packed kind `elem` (-1 for words). */
+    fun elemLoad(base: string, at: string, elem: int) {
+        if (elem < 0) {
+            e("mov rax, qword ptr [${base} + ${at}*8]")
+        } else if (elem == I8) {
+            e("movsx rax, byte ptr [${base} + ${at}]")
+        } else if (elem == U8) {
+            e("movzx eax, byte ptr [${base} + ${at}]")
+        } else if (elem == I16) {
+            e("movsx rax, word ptr [${base} + ${at}*2]")
+        } else if (elem == U16) {
+            e("movzx eax, word ptr [${base} + ${at}*2]")
+        } else if (elem == I32) {
+            e("movsxd rax, dword ptr [${base} + ${at}*4]")
+        } else if (elem == U32) {
+            e("mov eax, dword ptr [${base} + ${at}*4]")
+        } else {
+            e("movss xmm0, dword ptr [${base} + ${at}*4]\n    cvtss2sd xmm0, xmm0\n    movq rax, xmm0")
         }
     }
 

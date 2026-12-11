@@ -1,0 +1,53 @@
+/** Loops over arrays that call nothing, nested, over parameters, over every element size, and ones that grow arrays. */
+fun total(xs: [int16]): int {
+    var t = 0
+    var i = 0
+    while (i < len(xs)) {
+        t += xs[i] as int
+        i += 1
+    }
+    return t
+}
+
+fun main() {
+    [int8] a = [1, -2, 3]
+    [uint16] b = [60000, 2, 3]
+    [int32] c = [-100000, 5]
+    [float32] d = [1.5 as float32, 2.25 as float32]
+    [int] e = [7, 8, 9]
+    [string] f = ["x", "yy"]
+    var s = 0
+    for x in a {
+        s += x as int
+    }
+    for x in b {
+        s += x as int
+    }
+    for x in c {
+        s += x as int
+    }
+    var fs = 0.0
+    for x in d {
+        fs += x as float
+    }
+    for x in e {
+        for y in a {
+            s += x * (y as int)
+        }
+    }
+    for w in f {
+        s += len(w)
+    }
+    [int] grown = []
+    for x in e {
+        grown.push(x * 2)
+    }
+    print("${s} ${fs} ${total([1 as int16, 2 as int16, -3 as int16])} ${grown}")
+    var i = 0
+    var t = 0
+    while (i < len(e)) {
+        t += e[i]
+        i += 1
+    }
+    print(t)
+}
