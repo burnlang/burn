@@ -34,7 +34,8 @@ fun blockExpr(e: HExpr, budget: [int]): bool {
         return true
     }
     if (k is HKind.SetLocal || k is HKind.Unary || k is HKind.Binary || k is HKind.Conv || k is HKind.And || k is HKind.Or || k is HKind.Rt || k is HKind.Call) {
-        for x in kids(e) {
+        for kn in 0..kidCount(e) {
+            var x = kidAt(e, kn)
             if (!blockExpr(x, budget)) {
                 return false
             }
@@ -191,7 +192,8 @@ fun exprWrites(e: HExpr, slot: int): bool {
     if (k is HKind.SetLocal && k.slot == slot) {
         return true
     }
-    for x in kids(e) {
+    for kn in 0..kidCount(e) {
+        var x = kidAt(e, kn)
         if (exprWrites(x, slot)) {
             return true
         }
@@ -269,7 +271,8 @@ fun inlinable(e: HExpr, params: int, budget: [int]): bool {
         return k.slot < params
     }
     if (k is HKind.Unary || k is HKind.Binary || k is HKind.Conv || k is HKind.And || k is HKind.Or || k is HKind.GetField || k is HKind.Index || k is HKind.ArrLen || k is HKind.Rt || k is HKind.Call || k is HKind.BoxVal) {
-        for x in kids(e) {
+        for kn in 0..kidCount(e) {
+            var x = kidAt(e, kn)
             if (!inlinable(x, params, budget)) {
                 return false
             }
@@ -386,7 +389,8 @@ fun uses(e: HExpr, k: int): int {
         return 0
     }
     var n = 0
-    for c in kids(e) {
+    for kn in 0..kidCount(e) {
+        var c = kidAt(e, kn)
         n += uses(c, k)
     }
     return n
@@ -398,7 +402,8 @@ fun noWrites(e: HExpr): bool {
     if (k is HKind.SetLocal || k is HKind.SetGlobal || k is HKind.SetField || k is HKind.SetIndex || k is HKind.Seq || k is HKind.Spawn) {
         return false
     }
-    for c in kids(e) {
+    for kn in 0..kidCount(e) {
+        var c = kidAt(e, kn)
         if (!noWrites(c)) {
             return false
         }
@@ -418,7 +423,8 @@ fun spineTo(e: HExpr, k: int): bool {
     if (x is HKind.And || x is HKind.Or) {
         return false
     }
-    for c in kids(e) {
+    for kn in 0..kidCount(e) {
+        var c = kidAt(e, kn)
         var ck = c.kind
         if (uses(c, k) > 0) {
             if (!spineTo(c, k)) {
