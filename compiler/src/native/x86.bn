@@ -485,11 +485,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         dataHeld = -1
         heldSlot = -1
         nullSlot = -1
-        [bool] known = []
-        for i in 0..n {
-            known.push(false)
-        }
-        f.body = dropNullReleases(f.body, known)
+        dropNullReleases(f)
         localTys = f.locals
         regs = []
         for i in 0..n {
