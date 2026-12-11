@@ -114,9 +114,42 @@ pub unsafe fun byteOffset(s: int, ci: int): int {
     return n
 }
 
-/** A new string with bytes `from` to `to` of string `s`. */
+@Extern("memchr")
+fun cMemchr(p: int, c: int, n: int): int
+
+var asciiChars = 0
+
+/** The one-character string for ASCII code `c`, made once and never freed, so `charAt` and `chars` need no memory. */
+pub unsafe fun asciiChar(c: int): int {
+    if (asciiChars == 0) {
+        var t = zalloc(8 * 128)
+        for i in 0..128 {
+            var s = allocObj(K_STR, TID_STR, HDR + 8 + 2)
+            st64(s + STR_LEN, 1)
+            st8(s + STR_BYTES, i)
+            setFlags(s, flagsOf(s) | F_ASCII | F_STATIC)
+            st64(t + 8 * i, s)
+        }
+        asciiChars = t
+    }
+    return ld64(asciiChars + 8 * c)
+}
+
+/** A new string with bytes `from` to `to` of string `s`. Pieces of an ASCII string are ASCII, so they are not scanned again. */
 pub unsafe fun sliceBytes(s: int, from: int, to: int): int {
-    return strNew(s + STR_BYTES + from, to - from)
+    var n = to - from
+    if (strIsAscii(s)) {
+        if (n == 1) {
+            return asciiChar(ld8(s + STR_BYTES + from))
+        }
+        var r = strAlloc(n)
+        if (n > 0) {
+            cMemcpy(r + STR_BYTES, s + STR_BYTES + from, n)
+        }
+        setFlags(r, flagsOf(r) | F_ASCII)
+        return r
+    }
+    return strNew(s + STR_BYTES + from, n)
 }
 
 @Extern("burn_str_concat")
@@ -234,6 +267,16 @@ pub unsafe fun findBytes(s: int, sub: int, from: int): int {
     var p = s + STR_BYTES
     var q = sub + STR_BYTES
     var first = ld8(q)
+    if (from >= n) {
+        return -1
+    }
+    if (m == 1) {
+        var hit = cMemchr(p + from, first, n - from)
+        if (hit == 0) {
+            return -1
+        }
+        return hit - p
+    }
     var i = from
     while (i + m <= n) {
         if (ld8(p + i) == first && cMemcmp(p + i, q, m) == 0) {
@@ -617,6 +660,10 @@ pub unsafe fun strToBytes(s: int, t: int): int {
 @Extern("burn_str_from_bytes")
 pub unsafe fun strFromBytes(a: int): int {
     var n = arrayLen(a)
+    var code = ld8(a + 3)
+    if ((code == NUM_U8 || code == NUM_I8) && n > 0) {
+        return lossyText(ld64(a + ARR_DATA), n)
+    }
     var raw = zalloc(n + 1)
     for i in 0..n {
         st8(raw + i, arrayAt(a, i) & 255)
@@ -732,6 +779,9 @@ unsafe fun invalidRun(p: int, n: int, i: int): int {
 
 pub unsafe fun validUtf8(p: int, n: int): bool {
     var i = 0
+    while (i + 8 <= n && (ld64(p + i) & -9187201950435737472) == 0) {
+        i += 8
+    }
     while (i < n) {
         var l = validSeqAt(p, n, i)
         if (l == 0) {
