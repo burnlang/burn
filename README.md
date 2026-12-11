@@ -150,8 +150,9 @@ sh scripts/package.sh --prefix ~/.burn   # build and install the toolchain from 
 sh scripts/test.sh                       # build a toolchain and run every test
 ```
 
-Contributions are welcome: open an issue or a pull request, and add a test in `tests/cases/` for new language
-features.
+Contributions are welcome: [CONTRIBUTING.md](CONTRIBUTING.md) explains how to build, test and send changes. Please
+follow the [Code of Conduct](CODE_OF_CONDUCT.md), and report security problems privately as [SECURITY.md](SECURITY.md)
+describes.
 
 ## License
 
