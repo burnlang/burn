@@ -388,6 +388,22 @@ pub unsafe fun managedFields(t: int): int {
     return findManagedFields(t)
 }
 
+/** The table that `managedFields` reads when it belongs to the current types, or 0, for code that reads it directly. */
+pub unsafe fun maskTable(): int {
+    if (current == maskMeta) {
+        return masks
+    }
+    return 0
+}
+
+/** How many types the table of `maskTable` covers, or 0 when it is not current. */
+pub unsafe fun maskTableCount(): int {
+    if (current == maskMeta && masks != 0) {
+        return maskCount
+    }
+    return 0
+}
+
 unsafe fun findManagedFields(t: int): int {
     var m = metaCurrent()
     var count = ld64(m + M_COUNT)
