@@ -1,0 +1,51 @@
+/** Elements changed in place while other arrays grow, are reassigned or are walked in nested loops. */
+def value P {
+    float32 x
+    float32 y
+    int n
+}
+
+fun bump(v: float32): float32 {
+    return v + (1.0 as float32)
+}
+
+fun main() {
+    [P] a = []
+    [P] b = []
+    for i in 0..5 {
+        a.push(P { x: i as float32, y: 0.0 as float32, n: i })
+        b.push(P { x: 0.0 as float32, y: i as float32, n: -i })
+    }
+    [int] log = []
+    for &p in a {
+        p.x = p.x + (0.5 as float32)
+        log.push(p.n)
+        p.y = bump(p.x)
+        for &q in b {
+            q.n = q.n + p.n
+            p.n = p.n + 1
+        }
+        if (p.x > (2.0 as float32)) {
+            p.y = -p.y
+        }
+    }
+    var c = a
+    a = b
+    for &p in a {
+        p.x = p.x + p.y
+    }
+    for &p in c {
+        p.n = p.n * 2
+    }
+    var t = 0.0
+    var k = 0
+    for &p in a {
+        t += p.x as float
+        k += p.n
+    }
+    for &p in c {
+        t += (p.x + p.y) as float
+        k += p.n
+    }
+    print("${t} ${k} ${len(log)}")
+}
