@@ -360,7 +360,7 @@ pub fun dumpCheckedOf(loaded: Loaded, owned: bool): string {
     var p = r.program
     if (p != null) {
         if (owned) {
-            p.funcs = lowerOwnership(c.types, p.funcs)
+            p.funcs = lowerOwnership(c.types, p.funcs, p.main ?? -1, p.entry)
         }
         for line in programLines(c, p) {
             out.push(line)

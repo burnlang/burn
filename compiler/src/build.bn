@@ -27,7 +27,7 @@ pub fun moduleValue(c: Checker, p: HProgram): VModule {
             globals.push("${g.module}.${g.name}")
         }
     }
-    return compileModule(c, p.name, lowerOwnership(c.types, p.funcs), globals, p.entry)
+    return compileModule(c, p.name, lowerOwnership(c.types, p.funcs, p.main ?? -1, p.entry), globals, p.entry)
 }
 
 /** The bvm assembly of checked program `p`. */
