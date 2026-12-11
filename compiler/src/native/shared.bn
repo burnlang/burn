@@ -840,6 +840,135 @@ fun exprSlotUses(e: HExpr, reads: [int], writes: [bool]): void {
     slotUses(seqStmts(e), reads, writes)
 }
 
+/**
+ * `l` without the statements that release a local which is surely null there: one set to `null` or moved out (which
+ * also sets it to `null`) on every path to the release, and not set again since. Ownership releases every local
+ * that owns a value at the end of a function and before each return, also the ones a move already emptied.
+ * `known[slot]` says which locals are null where `l` starts, and becomes what holds where it ends.
+ */
+pub fun dropNullReleases(l: [HStmt], known: [bool]): [HStmt] {
+    [HStmt] out = []
+    for s in l {
+        if (s is HStmt.Eval) {
+            var k = s.value.kind
+            if (k is HKind.Release) {
+                var v = k.value.kind
+                if (v is HKind.Local && v.slot < len(known) && known[v.slot]) {
+                    continue
+                }
+            }
+            nullScan(s.value, known)
+            out.push(s)
+        } else if (s is HStmt.If) {
+            nullScan(s.cond, known)
+            var a = copy(known)
+            var b = copy(known)
+            var then = dropNullReleases(s.then, a)
+            var els = dropNullReleases(s.els, b)
+            var aOut = endsFlow(then)
+            var bOut = endsFlow(els)
+            for i in 0..len(known) {
+                if (aOut) {
+                    known[i] = b[i]
+                } else if (bOut) {
+                    known[i] = a[i]
+                } else {
+                    known[i] = a[i] && b[i]
+                }
+            }
+            out.push(HStmt.If(s.cond, then, els))
+        } else if (s is HStmt.Loop) {
+            [int] reads = []
+            [bool] writes = []
+            for i in 0..len(known) {
+                reads.push(0)
+                writes.push(false)
+            }
+            slotUses([s], reads, writes)
+            for i in 0..len(known) {
+                if (writes[i]) {
+                    known[i] = false
+                }
+            }
+            var inner = copy(known)
+            var body = dropNullReleases(s.body, inner)
+            var step = dropNullReleases(s.step, copy(known))
+            out.push(HStmt.Loop(s.cond, body, step))
+        } else if (s is HStmt.Asm) {
+            for i in 0..len(known) {
+                known[i] = false
+            }
+            out.push(s)
+        } else {
+            for x in stmtExprs(s) {
+                nullScan(x, known)
+            }
+            out.push(s)
+        }
+    }
+    return out
+}
+
+/** Whether statements `l` always leave the flow they are in: they end in a return, `break` or `continue`. */
+fun endsFlow(l: [HStmt]): bool {
+    if (len(l) == 0) {
+        return false
+    }
+    var s = l[len(l) - 1]
+    return s is HStmt.Return || s is HStmt.Break || s is HStmt.Continue
+}
+
+/** Follows expression `e` in the order it runs, keeping `known` up to date for the locals it sets. */
+fun nullScan(e: HExpr, known: [bool]): void {
+    var k = e.kind
+    if (k is HKind.SetLocal) {
+        nullScan(k.value, known)
+        if (k.slot < len(known)) {
+            known[k.slot] = k.value.kind is HKind.Null
+        }
+        return
+    }
+    if (k is HKind.And || k is HKind.Or) {
+        nullScan(kids(e)[0], known)
+        forget(kids(e)[1], known)
+        return
+    }
+    if (k is HKind.Seq) {
+        for s in k.stmts {
+            if (s is HStmt.Eval) {
+                nullScan(s.value, known)
+            } else {
+                forgetStmts([s], known)
+            }
+        }
+        nullScan(k.value, known)
+        return
+    }
+    for x in kids(e) {
+        nullScan(x, known)
+    }
+}
+
+/** Marks every local that `e` may set as not known to be null. */
+fun forget(e: HExpr, known: [bool]): void {
+    forgetStmts([HStmt.Eval(e)], known)
+}
+
+fun forgetStmts(l: [HStmt], known: [bool]): void {
+    [int] reads = []
+    [bool] writes = []
+    for i in 0..len(known) {
+        reads.push(0)
+        writes.push(false)
+    }
+    slotUses(l, reads, writes)
+    for i in 0..len(known) {
+        if (writes[i]) {
+            known[i] = false
+        }
+    }
+}
+
 /** `k` when `d` is `2^k` with `k` at least 1, otherwise 0. */
 pub fun log2Exact(d: int): int {
     if (d < 2 || (d & (d - 1)) != 0) {
