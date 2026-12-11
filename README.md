@@ -1,5 +1,8 @@
 <p align="center">
-    <img src="assets/logo.svg" alt="Burn logo" width="160">
+    <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/lockup-dark.svg">
+        <img src="assets/lockup-light.svg" alt="Burn" width="320">
+    </picture>
 </p>
 
 <h1 align="center">Burn</h1>
