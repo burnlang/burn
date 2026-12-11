@@ -14,6 +14,246 @@ const MAX_NODES = 24
 def type Body {
     HExpr value
     bool void
+    [HStmt] stmts
+    [int] locals
+    int params
+    bool block
+}
+
+/** The most expression nodes the statements of an inlined function may have. */
+const MAX_BLOCK_NODES = 64
+
+/** Whether `e` can be part of an inlined function with statements, adding its nodes to `budget`. */
+fun blockExpr(e: HExpr, budget: [int]): bool {
+    budget[0] -= 1
+    if (budget[0] < 0) {
+        return false
+    }
+    var k = e.kind
+    if (k is HKind.Int || k is HKind.Float || k is HKind.Bool || k is HKind.Null || k is HKind.TypeId || k is HKind.LocId || k is HKind.Global || k is HKind.Local) {
+        return true
+    }
+    if (k is HKind.SetLocal || k is HKind.Unary || k is HKind.Binary || k is HKind.Conv || k is HKind.And || k is HKind.Or || k is HKind.Rt || k is HKind.Call) {
+        for x in kids(e) {
+            if (!blockExpr(x, budget)) {
+                return false
+            }
+        }
+        return true
+    }
+    return false
+}
+
+fun blockStmts(ss: [HStmt], budget: [int]): bool {
+    for s in ss {
+        if (s is HStmt.Eval) {
+            if (!blockExpr(s.value, budget)) {
+                return false
+            }
+        } else if (s is HStmt.If) {
+            if (!blockExpr(s.cond, budget) || !blockStmts(s.then, budget) || !blockStmts(s.els, budget)) {
+                return false
+            }
+        } else if (s is HStmt.Return) {
+            var v = s.value
+            if (v != null && !blockExpr(v, budget)) {
+                return false
+            }
+        } else {
+            return false
+        }
+    }
+    return true
+}
+
+fun hasReturn(ss: [HStmt]): bool {
+    for s in ss {
+        if (s is HStmt.Return) {
+            return true
+        }
+        if (s is HStmt.If && (hasReturn(s.then) || hasReturn(s.els))) {
+            return true
+        }
+    }
+    return false
+}
+
+fun joined(a: [HStmt], b: [HStmt]): [HStmt] {
+    [HStmt] out = []
+    for s in a {
+        out.push(s)
+    }
+    for s in b {
+        out.push(s)
+    }
+    return out
+}
+
+/**
+ * `ss` with every `return v` made an assignment of `v` to slot `res` that ends the list: an `if` with a return in it
+ * takes the statements after it into both of its branches. Null when some path reaches the end without a return in
+ * a function that gives a value.
+ */
+fun toResult(ss: [HStmt], res: int, ty: int, void: bool): [HStmt]? {
+    [HStmt] out = []
+    for i in 0..len(ss) {
+        var s = ss[i]
+        if (s is HStmt.Return) {
+            var v = s.value
+            if (v != null) {
+                if (void) {
+                    out.push(HStmt.Eval(v))
+                } else {
+                    out.push(HStmt.Eval(setLocal(res, v, ty)))
+                }
+            }
+            return out
+        }
+        if (s is HStmt.If && (hasReturn(s.then) || hasReturn(s.els))) {
+            var rest = slice(ss, i + 1, len(ss))
+            var t2 = toResult(joined(s.then, rest), res, ty, void)
+            var e2 = toResult(joined(s.els, rest), res, ty, void)
+            if (t2 == null || e2 == null) {
+                return null
+            }
+            out.push(HStmt.If(s.cond, t2, e2))
+            return out
+        }
+        out.push(s)
+    }
+    if (void) {
+        return out
+    }
+    return null
+}
+
+fun countStmts(ss: [HStmt]): int {
+    var n = 0
+    for s in ss {
+        n += 1
+        if (s is HStmt.If) {
+            n += countStmts(s.then) + countStmts(s.els)
+        }
+    }
+    return n
+}
+
+/**
+ * A small function made of statements, such as `var v = x; v = v ^ (v << 13); return v` or an `if` that returns
+ * early, over plain values only: it is inlined with its locals renamed into the caller's.
+ */
+fun blockOf(types: Types, f: HFunc): Body? {
+    if (len(f.body) == 0 || len(f.body) > 12) {
+        return null
+    }
+    for t in f.locals {
+        if (managedTy(types, t)) {
+            return null
+        }
+    }
+    var void = f.ret == T_VOID
+    if (!void && managedTy(types, f.ret)) {
+        return null
+    }
+    [int] budget = [MAX_BLOCK_NODES]
+    if (!blockStmts(f.body, budget)) {
+        return null
+    }
+    var res = len(f.locals)
+    var stmts = toResult(f.body, res, f.ret, void)
+    if (stmts == null) {
+        return null
+    }
+    var ss = stmts
+    if (countStmts(ss) > 24) {
+        return null
+    }
+    [int] locals = slice(f.locals, 0, len(f.locals))
+    locals.push(f.ret)
+    return Body { value: hexpr(HKind.Null, f.ret), void: void, stmts: ss, locals: locals, params: f.params, block: true }
+}
+
+/** Whether the statements write local `slot`. */
+fun writesSlot(ss: [HStmt], slot: int): bool {
+    for s in ss {
+        if (s is HStmt.Eval && exprWrites(s.value, slot)) {
+            return true
+        }
+        if (s is HStmt.If && (exprWrites(s.cond, slot) || writesSlot(s.then, slot) || writesSlot(s.els, slot))) {
+            return true
+        }
+    }
+    return false
+}
+
+fun exprWrites(e: HExpr, slot: int): bool {
+    var k = e.kind
+    if (k is HKind.SetLocal && k.slot == slot) {
+        return true
+    }
+    for x in kids(e) {
+        if (exprWrites(x, slot)) {
+            return true
+        }
+    }
+    return false
+}
+
+/** `e` with the callee's slots moved to the caller's: `map[s]`, or the argument `reps[s]` where `map[s]` is -1. */
+fun renamed(e: HExpr, map: [int], reps: [HExpr]): HExpr {
+    var k = e.kind
+    var t = e.ty
+    if (k is HKind.Local) {
+        if (map[k.slot] < 0) {
+            return reps[k.slot]
+        }
+        return local(map[k.slot], t)
+    }
+    if (k is HKind.SetLocal) {
+        return hexpr(HKind.SetLocal(map[k.slot], renamed(k.value, map, reps)), t)
+    }
+    if (k is HKind.Unary) {
+        return hexpr(HKind.Unary(k.op, renamed(k.value, map, reps)), t)
+    }
+    if (k is HKind.Binary) {
+        return hexpr(HKind.Binary(k.op, renamed(k.left, map, reps), renamed(k.right, map, reps)), t)
+    }
+    if (k is HKind.Conv) {
+        return hexpr(HKind.Conv(k.conv, renamed(k.value, map, reps)), t)
+    }
+    if (k is HKind.And) {
+        return hexpr(HKind.And(renamed(k.left, map, reps), renamed(k.right, map, reps)), t)
+    }
+    if (k is HKind.Or) {
+        return hexpr(HKind.Or(renamed(k.left, map, reps), renamed(k.right, map, reps)), t)
+    }
+    if (k is HKind.Rt) {
+        return hexpr(HKind.Rt(k.name, renamedAll(k.args, map, reps)), t)
+    }
+    if (k is HKind.Call) {
+        return hexpr(HKind.Call(k.func, renamedAll(k.args, map, reps)), t)
+    }
+    return e
+}
+
+fun renamedAll(xs: [HExpr], map: [int], reps: [HExpr]): [HExpr] {
+    [HExpr] out = []
+    for x in xs {
+        out.push(renamed(x, map, reps))
+    }
+    return out
+}
+
+fun renamedStmts(ss: [HStmt], map: [int], reps: [HExpr]): [HStmt] {
+    [HStmt] out = []
+    for s in ss {
+        if (s is HStmt.Eval) {
+            out.push(HStmt.Eval(renamed(s.value, map, reps)))
+        } else if (s is HStmt.If) {
+            out.push(HStmt.If(renamed(s.cond, map, reps), renamedStmts(s.then, map, reps), renamedStmts(s.els, map, reps)))
+        }
+    }
+    return out
 }
 
 fun inlinable(e: HExpr, params: int, budget: [int]): bool {
@@ -40,8 +280,11 @@ fun inlinable(e: HExpr, params: int, budget: [int]): bool {
 }
 
 fun bodyOf(types: Types, f: HFunc): Body? {
-    if (f.isAsync || f.external != null || len(f.annotations) > 0 || len(f.locals) != f.params) {
+    if (f.isAsync || f.external != null || len(f.annotations) > 0) {
         return null
+    }
+    if (len(f.locals) != f.params) {
+        return blockOf(types, f)
     }
     var b = f.body
     HExpr? v = null
@@ -63,7 +306,7 @@ fun bodyOf(types: Types, f: HFunc): Body? {
         }
     }
     if (v == null) {
-        return null
+        return blockOf(types, f)
     }
     if (void && f.ret != T_VOID) {
         return null
@@ -73,9 +316,9 @@ fun bodyOf(types: Types, f: HFunc): Body? {
     }
     [int] budget = [MAX_NODES]
     if (!inlinable(v, f.params, budget)) {
-        return null
+        return blockOf(types, f)
     }
-    return Body { value: v, void: void }
+    return Body { value: v, void: void, stmts: [], locals: [], params: f.params, block: false }
 }
 
 fun substAll(xs: [HExpr], reps: [HExpr]): [HExpr] {
@@ -224,6 +467,9 @@ fun callSite(n: Inliner, e: HExpr, fid: int, args: [HExpr]): HExpr? {
     if (b == null) {
         return null
     }
+    if (b.block) {
+        return blockSite(n, e, b, args)
+    }
     var simple = true
     for a in args {
         if (!(isConstant(a) || a.kind is HKind.Local)) {
@@ -258,6 +504,51 @@ fun callSite(n: Inliner, e: HExpr, fid: int, args: [HExpr]): HExpr? {
         return v
     }
     return hexpr(HKind.Seq(pre, v), v.ty)
+}
+
+/** A call to a function made of statements: its arguments, then its statements with renamed locals, then its result. */
+fun blockSite(n: Inliner, e: HExpr, b: Body, args: [HExpr]): HExpr? {
+    var tidy = true
+    for a in args {
+        if (!(isConstant(a) || a.kind is HKind.Local) && !noWrites(a)) {
+            tidy = false
+        }
+    }
+    [HStmt] pre = []
+    [int] map = []
+    [HExpr] reps = []
+    for i in 0..len(b.locals) {
+        map.push(0)
+        reps.push(hexpr(HKind.Null, b.locals[i]))
+    }
+    for i in 0..b.params {
+        if (i >= len(args)) {
+            return null
+        }
+        var a = args[i]
+        var plain = isConstant(a) || (a.kind is HKind.Local && tidy)
+        if (plain && !writesSlot(b.stmts, i)) {
+            map[i] = -1
+            reps[i] = a
+        } else {
+            var slot = len(n.locals)
+            n.locals.push(b.locals[i])
+            pre.push(HStmt.Eval(setLocal(slot, a, b.locals[i])))
+            map[i] = slot
+        }
+    }
+    for i in b.params..len(b.locals) {
+        map[i] = len(n.locals)
+        n.locals.push(b.locals[i])
+    }
+    for s in renamedStmts(b.stmts, map, reps) {
+        pre.push(s)
+    }
+    if (b.void) {
+        return hexpr(HKind.Seq(pre, hexpr(HKind.Null, e.ty)), e.ty)
+    }
+    var res = b.locals[len(b.locals) - 1]
+    return hexpr(HKind.Seq(pre, local(map[len(b.locals) - 1], res)), res)
 }
 
 fun rewriteAll(n: Inliner, xs: [HExpr]): [HExpr] {

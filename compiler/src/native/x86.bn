@@ -875,10 +875,15 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     }
 
     fun operands(a: HExpr, b: HExpr): void {
+        var ak = a.kind
         if (isSimple(b)) {
             expr(a)
             simpleLoad(b, "rcx")
         } else if (isConst(a)) {
+            expr(b)
+            e("mov rcx, rax")
+            simpleLoad(a, "rax")
+        } else if (ak is HKind.Local && !writes(b, ak.slot)) {
             expr(b)
             e("mov rcx, rax")
             simpleLoad(a, "rax")
@@ -1056,6 +1061,19 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             var rb = loc(bk.slot)
             if (!startsWith(ra, "qword") || !startsWith(rb, "qword")) {
                 e("cmp ${ra}, ${rb}")
+                return
+            }
+        }
+        if (bk is HKind.ArrLen) {
+            var arr = bk.value.kind
+            if (arr is HKind.Local && !writes(a, arr.slot)) {
+                expr(a)
+                var base = loc(arr.slot)
+                if (startsWith(base, "qword")) {
+                    e("mov rcx, ${base}")
+                    base = "rcx"
+                }
+                e("cmp rax, qword ptr [${base} + 16]")
                 return
             }
         }
@@ -1827,7 +1845,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             }
             return true
         }
-        if (f == "NumFit") {
+        if (f == "NumFit" || f == "NumConv") {
             var n = codeArg(args[1])
             if (n < 0 || n == U64 || n == F32) {
                 return false
@@ -1854,7 +1872,11 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
                 e("cmp rcx, rax")
                 e("jne ${bad}")
             }
-            rtCold(bad, "    mov rdi, rax\n    mov esi, ${n + 1}\n    mov edx, ${locArg(args[2])}\n", "NumFit")
+            if (f == "NumConv") {
+                rtCold(bad, "    mov rdi, rax\n    mov esi, ${n + 1}\n    mov edx, ${locArg(args[2])}\n", "NumConv")
+            } else {
+                rtCold(bad, "    mov rdi, rax\n    mov esi, ${n + 1}\n    mov edx, ${locArg(args[2])}\n", "NumFit")
+            }
             return true
         }
         if (f == "F32Round") {

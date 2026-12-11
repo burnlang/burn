@@ -810,10 +810,15 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
     }
 
     fun operands(a: HExpr, b: HExpr): void {
+        var ak = a.kind
         if (isSimple(b)) {
             expr(a)
             simpleLoad(b, "x1")
         } else if (isConst(a)) {
+            expr(b)
+            e("mov x1, x0")
+            simpleLoad(a, "x0")
+        } else if (ak is HKind.Local && !writes(b, ak.slot)) {
             expr(b)
             e("mov x1, x0")
             simpleLoad(a, "x0")
@@ -1750,7 +1755,7 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
             }
             return true
         }
-        if (f == "NumFit") {
+        if (f == "NumFit" || f == "NumConv") {
             var n = numCodeArg(args[1])
             if (n < 0 || n == U64 || n == F32) {
                 return false
@@ -1778,7 +1783,11 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
                 e("cmp x9, x0")
                 e("b.ne ${bad}")
             }
-            coldTrap(bad, immText("x1", n + 1) + immText("x2", locArgOf(args[2])), "NumFit")
+            if (f == "NumConv") {
+                coldTrap(bad, immText("x1", n + 1) + immText("x2", locArgOf(args[2])), "NumConv")
+            } else {
+                coldTrap(bad, immText("x1", n + 1) + immText("x2", locArgOf(args[2])), "NumFit")
+            }
             return true
         }
         if (f == "F32Round") {
