@@ -490,7 +490,7 @@ priv def struct Gen(c: Checker, p: HProgram) {
 
     fun indexText(obj: HExpr, index: HExpr, loc: int): string {
         var a = expr(obj)
-        return "$idx(${a}, ${expr(index)}, ${loc})"
+        return "$idx(${a}, ${expr(index)}, ${plainLoc(loc)})"
     }
 
     fun setIndex(obj: HExpr, index: HExpr, value: HExpr, loc: int): string {

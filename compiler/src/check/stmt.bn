@@ -842,7 +842,7 @@ fun forIn(c: Checker, binding: Ident, index: Ident?, iter: ForIter, body: Block,
         var cond = binary(HBinOp.ICmp(Cmp.Lt), ctrE, hexpr(HKind.ArrLen(arrE), T_INT), T_BOOL)
         [HStmt] b = []
         var l = c.loc(span)
-        var item = hexpr(HKind.Index(arrE, ctrE, l), elem)
+        var item = hexpr(HKind.Index(arrE, ctrE, l + IN_BOUNDS), elem)
         if (index != null && mapSlot >= 0) {
             var key = c.declareLocal(index.name, elem, c.sp(index.span), false, lscope)
             b.push(HStmt.Eval(setLocal(key, item, elem)))

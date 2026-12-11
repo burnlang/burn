@@ -31,6 +31,17 @@ pub fun constArg(a: HirAnnotation, key: string): Const? {
     return null
 }
 
+/** Added to the location of an `Index` that is known to be in bounds, such as the element read of `for x in array` right after its length check, so native code can leave out the check. */
+pub const IN_BOUNDS = 1099511627776
+
+/** The source location of an `Index`, without the `IN_BOUNDS` mark. */
+pub fun plainLoc(loc: int): int {
+    if (loc >= IN_BOUNDS) {
+        return loc - IN_BOUNDS
+    }
+    return loc
+}
+
 pub fun strArg(a: HirAnnotation, key: string): string? {
     var v = constArg(a, key)
     if (v is Const.Str) {
