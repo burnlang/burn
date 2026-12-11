@@ -432,6 +432,21 @@ unsafe fun findTextBurn(d: int, k: int): int {
     }
 }
 
+/** The address of the value of key `k` in map `m`, or 0 when `k` is not in it. */
+pub unsafe fun mapValueSlot(m: int, k: int): int {
+    var d = ld64(m + HDR)
+    var i = 0
+    if (ld64(d + D_MODE) == KEY_STRING) {
+        i = findText(d, k)
+    } else {
+        i = mapFind(m, k)
+    }
+    if (i < 0) {
+        return 0
+    }
+    return ld64(d + D_VALS) + 8 * i
+}
+
 unsafe fun tableInsert(d: int, h: int, pos: int, k: int) {
     var slots = ld64(d + D_SLOTS)
     var table = ld64(d + D_TABLE)
