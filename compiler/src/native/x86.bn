@@ -814,6 +814,9 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
                 e("j${cc(inv(op.cmp))} ${target}")
                 return
             }
+            if (op is HBinOp.FCmp && floatJump(k.left, k.right, op.cmp, false, target)) {
+                return
+            }
         }
         if (k is HKind.Unary && k.op is HUnOp.Not) {
             jumpTrue(k.value, target)
@@ -852,6 +855,9 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
                 e("j${cc(op.cmp)} ${target}")
                 return
             }
+            if (op is HBinOp.FCmp && floatJump(k.left, k.right, op.cmp, true, target)) {
+                return
+            }
         }
         if (k is HKind.Unary && k.op is HUnOp.Not) {
             jumpFalse(k.value, target)
@@ -872,6 +878,35 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         expr(c)
         e("test rax, rax")
         e("jnz ${target}")
+    }
+
+    /**
+     * Jumps to `target` when the float comparison `a cmp b` is `when`, straight from the flags of `ucomisd`; an
+     * unordered result (NaN) makes every ordering comparison false. Only for `<`, `<=`, `>` and `>=` of operands that
+     * stay in SSE registers.
+     */
+    fun floatJump(a: HExpr, b: HExpr, cmp: Cmp, when: bool, target: string): bool {
+        if (cmp == Cmp.Eq || cmp == Cmp.Ne || a.ty != T_FLOAT || b.ty != T_FLOAT || !fpure(a, 0) || !fpure(b, 1)) {
+            return false
+        }
+        fx(a, 0)
+        fx(b, 1)
+        if (cmp == Cmp.Lt || cmp == Cmp.Le) {
+            e("ucomisd xmm1, xmm0")
+        } else {
+            e("ucomisd xmm0, xmm1")
+        }
+        var strict = cmp == Cmp.Lt || cmp == Cmp.Gt
+        var j = "jae"
+        if (when && strict) {
+            j = "ja"
+        } else if (!when && strict) {
+            j = "jbe"
+        } else if (!when) {
+            j = "jb"
+        }
+        e("${j} ${target}")
+        return true
     }
 
     fun simpleLoad(x: HExpr, reg: string): bool {
