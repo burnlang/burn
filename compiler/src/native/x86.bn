@@ -82,6 +82,8 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     bool discard = false
     [string] fpromo = []
     int heldSlot = -1
+    int nullSlot = -1
+    string nullStore = ""
     string heldStore = ""
     int capture = 0
     string buf = ""
@@ -169,6 +171,9 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
 
     fun e(line: string) {
         var s = line
+        if (nullSlot >= 0 && startsWith(s, nullStore)) {
+            nullSlot = -1
+        }
         if (dataHeld >= 0) {
             if (heldSlot != dataHeld) {
                 heldSlot = dataHeld
@@ -229,6 +234,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
 
     fun lbl(name: string) {
         dataHeld = -1
+        nullSlot = -1
         flushPop()
         w(name)
         w(":\n")
@@ -478,6 +484,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         params = f.params
         dataHeld = -1
         heldSlot = -1
+        nullSlot = -1
         [bool] known = []
         for i in 0..n {
             known.push(false)
@@ -808,6 +815,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             e("jmp ${loops[len(loops) - 1].cont}")
         } else if (s is HStmt.Asm) {
             dataHeld = -1
+            nullSlot = -1
             var code = asmFor(s.code, "x86_64")
             if (code != null) {
                 stmts(s.pre)
@@ -1960,6 +1968,10 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         }
         var k = x.kind
         if (k is HKind.SetLocal) {
+            if (k.slot == nullSlot && k.value.kind is HKind.Null) {
+                e("xor eax, eax")
+                return
+            }
             if (x.ty == T_FLOAT && fpure(k.value, 0)) {
                 var v = k.value.kind
                 if (v is HKind.Binary || v is HKind.Rt || v is HKind.Unary) {
@@ -2319,6 +2331,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         operands(s, a)
         if (temp >= 0) {
             e("mov ${loc(temp)}, 0")
+            knownNull(temp)
         }
         var slow = l()
         var neg = l()
@@ -2511,6 +2524,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         }
         if (temp >= 0) {
             e("mov ${loc(temp)}, 0")
+            knownNull(temp)
         }
         e("xor eax, eax")
         addCold("${slow}:\n    inc rcx\n    call ${stub("ArrReserve")}\n    jmp ${retry}\n")
@@ -2581,7 +2595,17 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         addCold("${slow}:\n    call ${stub("Retain")}\n    jmp ${done}\n")
     }
 
+    /** Notes that local `slot` was just set to null, so that releasing it or setting it to null again can be left out. */
+    fun knownNull(slot: int) {
+        nullSlot = slot
+        nullStore = "mov ${loc(slot)},"
+    }
+
     fun release(value: HExpr): void {
+        var vk = value.kind
+        if (vk is HKind.Local && vk.slot == nullSlot) {
+            return
+        }
         expr(value)
         var done = l()
         var mtL = l()
