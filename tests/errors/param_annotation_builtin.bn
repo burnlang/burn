@@ -1,0 +1,7 @@
+fun f(@Getter x: int): int {
+    return x
+}
+
+fun main() {
+    print(f(1))
+}

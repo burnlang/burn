@@ -95,6 +95,7 @@ pub def enum ItemKind {
 pub def type Param {
     Ident name
     TypeExpr ty
+    [Annotation] annotations = []
 }
 
 pub def type FunDecl {

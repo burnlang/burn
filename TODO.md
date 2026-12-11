@@ -34,7 +34,9 @@
 - Windows: native x86-64 executables and the whole toolchain (`burn.exe`), cross-built with mingw-w64 and tested on Windows in CI
 - Generic enums, `std/result` and the `?` operator for errors that a program expects
 - Reflection for fields: `fieldNames`, `getField`, `setField` and `fieldAnnotations`
-- Faster native code and builds: floats in registers, values moved on reassignment, folded constants, and small objects allocated from slabs
+- Annotations on function parameters, and reflection for functions: `paramNames`, `paramAnnotations` and `annotationsOf(f)`
+- Faster native code and builds: floats in registers, values moved on reassignment and into returned values, folded constants, small objects allocated from slabs, no frees at the end of `main`
+- Shared libraries: `@Extern(lib: ...)`, `std/dynlib`, calls through addresses and `--link`
 
 ## Next
 
@@ -42,5 +44,4 @@
 - bvm: inline method calls in the JIT
 - Windows installer in burnup (`install.ps1`)
 - bvm: a debugger
-- Annotations on function parameters, and reflection for functions
 - Compile a Burn program as several bytecode modules, one per source file
