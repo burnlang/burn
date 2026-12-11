@@ -15,6 +15,10 @@ priv const D_CAP = 24
 priv const D_TABLE = 32
 priv const D_SLOTS = 40
 priv const D_MODE = 48
+priv const D_LAST_KEY = 56
+priv const D_LAST_FOUND = 64
+priv const D_LAST_POS = 72
+priv const D_SIZE = 80
 
 priv const KEY_PLAIN = 0
 priv const KEY_STRING = 1
@@ -23,7 +27,7 @@ priv const KEY_ANY = 2
 /** A new, empty map of type `t`. */
 pub unsafe fun mapNew(t: int): int {
     var p = allocObj(K_MAP, t, HDR + 8)
-    var d = dataAlloc(56)
+    var d = dataAlloc(D_SIZE)
     var cap = 8
     st64(d + D_KEYS, dataAlloc(8 * cap))
     st64(d + D_VALS, dataAlloc(8 * cap))
@@ -32,6 +36,7 @@ pub unsafe fun mapNew(t: int): int {
     st64(d + D_SLOTS, 16)
     st64(p + HDR, d)
     st64(d + D_MODE, keyModeOf(t))
+    st64(d + D_LAST_KEY, 0)
     return p
 }
 
@@ -119,22 +124,22 @@ unsafe fun keyBits(mode: int, k: int): int {
 /** A hash of the `n` bytes at `p`, eight bytes at a time. */
 unsafe fun hashBytes(p: int, n: int): int {
     var h = -3750763034362895579 ^ n
+    if (n < 8) {
+        var t = 0
+        if (n >= 4) {
+            t = ld32(p) | (ld32(p + n - 4) << 32)
+        } else if (n > 0) {
+            t = ld8(p) | (ld8(p + (n >> 1)) << 8) | (ld8(p + n - 1) << 16)
+        }
+        return hashBits(wrappingMul(h ^ t, -7046029254386353131))
+    }
     var i = 0
-    while (i + 8 <= n) {
+    while (i + 8 < n) {
         h = wrappingMul(h ^ ld64(p + i), -7046029254386353131)
         h = h ^ (h >>> 31)
         i += 8
     }
-    if (i < n) {
-        var t = 0
-        var sh = 0
-        while (i < n) {
-            t = t | (ld8(p + i) << sh)
-            sh += 8
-            i += 1
-        }
-        h = wrappingMul(h ^ t, -7046029254386353131)
-    }
+    h = wrappingMul(h ^ ld64(p + n - 8), -7046029254386353131)
     return hashBits(h)
 }
 
@@ -176,6 +181,13 @@ unsafe fun keysEqual(mode: int, a: int, b: int): bool {
     return cMemcmp(x + STR_BYTES, y + STR_BYTES, n) == 0
 }
 
+/**
+ * The table of a map has a power of two of 16-byte slots, at most half of them used. A used slot holds the upper 32
+ * bits of the key's hash with the position of the key plus 1 in the lower 32 bits, then the key itself, so a lookup
+ * reads the slot and the key's text without going through the list of keys.
+ */
+const HIGH_HALF = -4294967296
+
 /** The position of key `k` in map `m`, or -1. */
 pub unsafe fun mapFind(m: int, k: int): int {
     var d = dataOf(m)
@@ -186,54 +198,62 @@ pub unsafe fun mapFind(m: int, k: int): int {
     var h = keyHash(mode, k)
     var slots = ld64(d + D_SLOTS)
     var table = ld64(d + D_TABLE)
-    var keys = ld64(d + D_KEYS)
     var i = h & (slots - 1)
     while (true) {
         var e = table + 16 * i
-        var pos = ld64(e + 8)
-        if (pos == 0) {
+        var w = ld64(e)
+        if (w == 0) {
             return -1
         }
-        if (ld64(e) == h && keysEqual(mode, ld64(keys + 8 * (pos - 1)), k)) {
-            return pos - 1
+        if (((w ^ h) & HIGH_HALF) == 0 && keysEqual(mode, ld64(e + 8), k)) {
+            return (w & 4294967295) - 1
         }
         i = (i + 1) & (slots - 1)
     }
 }
 
-/** `mapFind` for a map with string keys: compares lengths and bytes directly. */
+/** `mapFind` for a map with string keys: compares lengths and bytes directly, and remembers the last key it found. */
 unsafe fun findText(d: int, k: int): int {
     var n = ld64(k + STR_LEN)
+    var last = ld64(d + D_LAST_KEY)
+    if (last != 0 && ld64(d + D_LAST_FOUND) == k) {
+        if (last == k || (ld64(last + STR_LEN) == n && cMemcmp(last + STR_BYTES, k + STR_BYTES, n) == 0)) {
+            return ld64(d + D_LAST_POS)
+        }
+    }
     var h = hashBytes(k + STR_BYTES, n) | 1
     var slots = ld64(d + D_SLOTS)
     var table = ld64(d + D_TABLE)
-    var keys = ld64(d + D_KEYS)
     var i = h & (slots - 1)
     while (true) {
         var e = table + 16 * i
-        var pos = ld64(e + 8)
-        if (pos == 0) {
+        var w = ld64(e)
+        if (w == 0) {
             return -1
         }
-        if (ld64(e) == h) {
-            var x = ld64(keys + 8 * (pos - 1))
+        if (((w ^ h) & HIGH_HALF) == 0) {
+            var x = ld64(e + 8)
             if (x == k || (ld64(x + STR_LEN) == n && cMemcmp(x + STR_BYTES, k + STR_BYTES, n) == 0)) {
-                return pos - 1
+                var pos = (w & 4294967295) - 1
+                st64(d + D_LAST_KEY, x)
+                st64(d + D_LAST_FOUND, k)
+                st64(d + D_LAST_POS, pos)
+                return pos
             }
         }
         i = (i + 1) & (slots - 1)
     }
 }
 
-unsafe fun tableInsert(d: int, h: int, pos: int) {
+unsafe fun tableInsert(d: int, h: int, pos: int, k: int) {
     var slots = ld64(d + D_SLOTS)
     var table = ld64(d + D_TABLE)
     var i = h & (slots - 1)
-    while (ld64(table + 16 * i + 8) != 0) {
+    while (ld64(table + 16 * i) != 0) {
         i = (i + 1) & (slots - 1)
     }
-    st64(table + 16 * i, h)
-    st64(table + 16 * i + 8, pos + 1)
+    st64(table + 16 * i, (h & HIGH_HALF) | (pos + 1))
+    st64(table + 16 * i + 8, k)
 }
 
 unsafe fun rebuild(m: int, slots: int) {
@@ -244,7 +264,8 @@ unsafe fun rebuild(m: int, slots: int) {
     var mode = keyMode(m)
     var keys = ld64(d + D_KEYS)
     for i in 0..ld64(d + D_LEN) {
-        tableInsert(d, keyHash(mode, ld64(keys + 8 * i)), i)
+        var k = ld64(keys + 8 * i)
+        tableInsert(d, keyHash(mode, k), i, k)
     }
 }
 
@@ -265,7 +286,7 @@ pub unsafe fun mapAppend(m: int, k: int, v: int) {
     if (2 * (n + 1) > ld64(d + D_SLOTS)) {
         rebuild(m, 2 * ld64(d + D_SLOTS))
     } else {
-        tableInsert(d, keyHash(keyMode(m), k), n)
+        tableInsert(d, keyHash(keyMode(m), k), n, k)
     }
 }
 
@@ -278,6 +299,7 @@ pub unsafe fun mapRemoveAt(m: int, i: int) {
     cMemmove(keys + 8 * i, keys + 8 * (i + 1), 8 * (n - i - 1))
     cMemmove(vals + 8 * i, vals + 8 * (i + 1), 8 * (n - i - 1))
     st64(d + D_LEN, n - 1)
+    st64(d + D_LAST_KEY, 0)
     rebuild(m, ld64(d + D_SLOTS))
 }
 
@@ -325,6 +347,6 @@ pub unsafe fun mapFree(p: int) {
     dataFree(ld64(d + D_KEYS), 8 * cap)
     dataFree(ld64(d + D_VALS), 8 * cap)
     dataFree(ld64(d + D_TABLE), 16 * ld64(d + D_SLOTS))
-    dataFree(d, 56)
+    dataFree(d, D_SIZE)
     st64(p + HDR, 0)
 }

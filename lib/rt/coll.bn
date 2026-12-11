@@ -275,19 +275,25 @@ pub unsafe fun mapNewObj(t: int): int {
 
 @Extern("burn_map_set")
 pub unsafe fun mapSet(m: int, k: int, v: int): int {
-    var kt = mapKeyType(m)
-    var vt = mapValueType(m)
-    retainT(v, vt)
+    var vm = managed(mapValueType(m))
+    if (vm) {
+        retain(v)
+    }
     var i = mapFind(m, k)
     if (i >= 0) {
         var old = mapValAt(m, i)
         setMapValAt(m, i, v)
-        releaseT(old, vt)
+        if (vm) {
+            release(old)
+        }
     } else {
-        retainT(k, kt)
+        retainT(k, mapKeyType(m))
         mapAppend(m, k, v)
     }
-    return retainT(v, vt)
+    if (vm) {
+        retain(v)
+    }
+    return v
 }
 
 /** Adds `k` and `v`, which the map takes over, like `map_insert_owned`. */
