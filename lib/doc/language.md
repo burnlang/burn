@@ -1,7 +1,7 @@
 # Burn keywords and built-in types
 
 This is what your editor shows when you hover over a keyword or a built-in type of Burn, and what opens when you
-go to its definition. The whole language is documented at https://s42yt.github.io/burn-docs/.
+go to its definition. The whole language is documented at https://burn.opengl.tech/.
 
 ## `def`
 
@@ -19,7 +19,7 @@ def enum Color { Red, Green, Blue }
 print(Point { x: 1, y: 2 }, Color.Red)
 ```
 
-More: https://s42yt.github.io/burn-docs/language/types
+More: https://burn.opengl.tech/language/types
 
 ## `type`
 
@@ -39,7 +39,7 @@ UserId id = 7
 print(ada.name, ada.age, id)
 ```
 
-More: https://s42yt.github.io/burn-docs/language/types
+More: https://burn.opengl.tech/language/types
 
 ## `struct`
 
@@ -61,7 +61,7 @@ c.add(5)
 print(c.count)
 ```
 
-More: https://s42yt.github.io/burn-docs/language/structs-and-interfaces
+More: https://burn.opengl.tech/language/structs-and-interfaces
 
 ## `interface`
 
@@ -85,7 +85,7 @@ Shape s = new Square(3.0)
 print(s.area())
 ```
 
-More: https://s42yt.github.io/burn-docs/language/structs-and-interfaces#interfaces
+More: https://burn.opengl.tech/language/structs-and-interfaces#interfaces
 
 ## `enum`
 
@@ -108,7 +108,7 @@ fun area(s: Shape): float {
 print(area(Shape.Rect(2.0, 3.0)))
 ```
 
-More: https://s42yt.github.io/burn-docs/language/enums
+More: https://burn.opengl.tech/language/enums
 
 ## `annotation`
 
@@ -132,7 +132,7 @@ for a in annotationsOf(new CreateUser("ada")) {
 }
 ```
 
-More: https://s42yt.github.io/burn-docs/language/annotations
+More: https://burn.opengl.tech/language/annotations
 
 ## `abstract`
 
@@ -157,7 +157,7 @@ def struct Dog(name: string) :: Animal(name) {
 print(new Dog("Rex").describe())
 ```
 
-More: https://s42yt.github.io/burn-docs/language/structs-and-interfaces#abstract-structs
+More: https://burn.opengl.tech/language/structs-and-interfaces#abstract-structs
 
 ## `static`
 
@@ -177,7 +177,7 @@ var t = Temperature.freezing()
 print(t.celsius, Temperature.created)
 ```
 
-More: https://s42yt.github.io/burn-docs/language/structs-and-interfaces#static-members
+More: https://burn.opengl.tech/language/structs-and-interfaces#static-members
 
 ## `new`
 
@@ -191,7 +191,7 @@ var p = new Point(3, 4)
 print(p.x + p.y)
 ```
 
-More: https://s42yt.github.io/burn-docs/language/structs-and-interfaces#creating-objects
+More: https://burn.opengl.tech/language/structs-and-interfaces#creating-objects
 
 ## `destroy`
 
@@ -210,7 +210,7 @@ var f = new File("data.txt")
 destroy f("done")
 ```
 
-More: https://s42yt.github.io/burn-docs/language/structs-and-interfaces#destroying-objects
+More: https://burn.opengl.tech/language/structs-and-interfaces#destroying-objects
 
 ## `fun`
 
@@ -229,7 +229,7 @@ var twice = fun(x: int): int {
 print(add(2, 3), twice(21))
 ```
 
-More: https://s42yt.github.io/burn-docs/language/functions
+More: https://burn.opengl.tech/language/functions
 
 ## `var`
 
@@ -243,7 +243,7 @@ count += 1
 print(count, ratio)
 ```
 
-More: https://s42yt.github.io/burn-docs/language/variables
+More: https://burn.opengl.tech/language/variables
 
 ## `const`
 
@@ -255,7 +255,7 @@ const NAMES = ["ada", "alan"]
 print(LIMIT, NAMES[0])
 ```
 
-More: https://s42yt.github.io/burn-docs/language/variables#constants
+More: https://burn.opengl.tech/language/variables#constants
 
 ## `if`
 
@@ -273,7 +273,7 @@ if (n > 10) {
 }
 ```
 
-More: https://s42yt.github.io/burn-docs/language/control-flow
+More: https://burn.opengl.tech/language/control-flow
 
 ## `else`
 
@@ -290,7 +290,7 @@ if (n % 2 == 0) {
 print(match n { 1 => "one", else => "more" })
 ```
 
-More: https://s42yt.github.io/burn-docs/language/control-flow
+More: https://burn.opengl.tech/language/control-flow
 
 ## `while`
 
@@ -304,7 +304,7 @@ while (n > 0) {
 }
 ```
 
-More: https://s42yt.github.io/burn-docs/language/control-flow
+More: https://burn.opengl.tech/language/control-flow
 
 ## `for`
 
@@ -321,7 +321,7 @@ for i, name in ["ada", "alan"] {
 }
 ```
 
-More: https://s42yt.github.io/burn-docs/language/control-flow
+More: https://burn.opengl.tech/language/control-flow
 
 ## `in`
 
@@ -333,7 +333,7 @@ for c in "abc" {
 }
 ```
 
-More: https://s42yt.github.io/burn-docs/language/control-flow
+More: https://burn.opengl.tech/language/control-flow
 
 ## `return`
 
@@ -350,7 +350,7 @@ fun sign(n: int): int {
 print(sign(-5))
 ```
 
-More: https://s42yt.github.io/burn-docs/language/control-flow
+More: https://burn.opengl.tech/language/control-flow
 
 ## `break`
 
@@ -365,7 +365,7 @@ for i in 0..10 {
 }
 ```
 
-More: https://s42yt.github.io/burn-docs/language/control-flow
+More: https://burn.opengl.tech/language/control-flow
 
 ## `continue`
 
@@ -380,7 +380,7 @@ for i in 0..5 {
 }
 ```
 
-More: https://s42yt.github.io/burn-docs/language/control-flow
+More: https://burn.opengl.tech/language/control-flow
 
 ## `match`
 
@@ -400,7 +400,7 @@ fun size(n: int): string {
 print(size(5))
 ```
 
-More: https://s42yt.github.io/burn-docs/language/match
+More: https://burn.opengl.tech/language/match
 
 ## `true`
 
@@ -411,7 +411,7 @@ var done = true
 print(done && !false)
 ```
 
-More: https://s42yt.github.io/burn-docs/language/types
+More: https://burn.opengl.tech/language/types
 
 ## `false`
 
@@ -422,7 +422,7 @@ var found = false
 print(found || true)
 ```
 
-More: https://s42yt.github.io/burn-docs/language/types
+More: https://burn.opengl.tech/language/types
 
 ## `null`
 
@@ -437,7 +437,7 @@ if (nickname != null) {
 }
 ```
 
-More: https://s42yt.github.io/burn-docs/language/errors
+More: https://burn.opengl.tech/language/errors
 
 ## `import`
 
@@ -451,7 +451,7 @@ import "std/math" as M
 print(M.sqrt(16.0))
 ```
 
-More: https://s42yt.github.io/burn-docs/language/modules
+More: https://burn.opengl.tech/language/modules
 
 ## `as`
 
@@ -468,7 +468,7 @@ any n = 41
 print((n as int) + 1, show("burn"), show(3))
 ```
 
-More: https://s42yt.github.io/burn-docs/language/smart-casts
+More: https://burn.opengl.tech/language/smart-casts
 
 ## `is`
 
@@ -486,7 +486,7 @@ fun describe(v: any): string {
 print(describe("burn"))
 ```
 
-More: https://s42yt.github.io/burn-docs/language/smart-casts
+More: https://burn.opengl.tech/language/smart-casts
 
 ## `pub`
 
@@ -501,7 +501,7 @@ pub fun greet(name: string): string {
 print(greet("ada"))
 ```
 
-More: https://s42yt.github.io/burn-docs/language/modules
+More: https://burn.opengl.tech/language/modules
 
 ## `priv`
 
@@ -516,7 +516,7 @@ priv fun helper(): int {
 print(helper() + 1)
 ```
 
-More: https://s42yt.github.io/burn-docs/language/modules
+More: https://burn.opengl.tech/language/modules
 
 ## `async`
 
@@ -533,7 +533,7 @@ var a = double(20)
 print(await a + 2)
 ```
 
-More: https://s42yt.github.io/burn-docs/language/async
+More: https://burn.opengl.tech/language/async
 
 ## `await`
 
@@ -547,7 +547,7 @@ async fun answer(): int {
 print(await answer())
 ```
 
-More: https://s42yt.github.io/burn-docs/language/async
+More: https://burn.opengl.tech/language/async
 
 ## `unsafe`
 
@@ -565,7 +565,7 @@ unsafe {
 }
 ```
 
-More: https://s42yt.github.io/burn-docs/language/unsafe
+More: https://burn.opengl.tech/language/unsafe
 
 ## `asm`
 
@@ -591,7 +591,7 @@ unsafe {
 print(r)
 ```
 
-More: https://s42yt.github.io/burn-docs/language/inline-assembly
+More: https://burn.opengl.tech/language/inline-assembly
 
 ## `int`
 
@@ -603,7 +603,7 @@ int n = 0x10
 print(n * 2, toString(255, 16))
 ```
 
-More: https://s42yt.github.io/burn-docs/language/types
+More: https://burn.opengl.tech/language/types
 
 ## `float`
 
@@ -615,7 +615,7 @@ float r = 2.0
 print(3.14159 * r * r)
 ```
 
-More: https://s42yt.github.io/burn-docs/language/types
+More: https://burn.opengl.tech/language/types
 
 ## `bool`
 
@@ -626,7 +626,7 @@ bool ready = 3 > 2
 print(ready, !ready)
 ```
 
-More: https://s42yt.github.io/burn-docs/language/types
+More: https://burn.opengl.tech/language/types
 
 ## `string`
 
@@ -638,7 +638,7 @@ string name = "Burn"
 print("hello ${name}", len(name), name[0])
 ```
 
-More: https://s42yt.github.io/burn-docs/language/strings
+More: https://burn.opengl.tech/language/strings
 
 ## `any`
 
@@ -652,7 +652,7 @@ if (v is string) {
 }
 ```
 
-More: https://s42yt.github.io/burn-docs/language/smart-casts
+More: https://burn.opengl.tech/language/smart-casts
 
 ## `void`
 
@@ -666,7 +666,7 @@ fun log(msg: string): void {
 log("started")
 ```
 
-More: https://s42yt.github.io/burn-docs/language/functions
+More: https://burn.opengl.tech/language/functions
 
 ## `int8`
 
@@ -677,7 +677,7 @@ int8 t = -100
 print(t)
 ```
 
-More: https://s42yt.github.io/burn-docs/language/types#sized-numbers
+More: https://burn.opengl.tech/language/types#sized-numbers
 
 ## `int16`
 
@@ -688,7 +688,7 @@ int16 sample = -1200
 print(sample)
 ```
 
-More: https://s42yt.github.io/burn-docs/language/types#sized-numbers
+More: https://burn.opengl.tech/language/types#sized-numbers
 
 ## `int32`
 
@@ -699,7 +699,7 @@ int32 n = 2000000000
 print(n)
 ```
 
-More: https://s42yt.github.io/burn-docs/language/types#sized-numbers
+More: https://burn.opengl.tech/language/types#sized-numbers
 
 ## `uint8`
 
@@ -711,7 +711,7 @@ element.
 print(pixels)
 ```
 
-More: https://s42yt.github.io/burn-docs/language/types#sized-numbers
+More: https://burn.opengl.tech/language/types#sized-numbers
 
 ## `uint16`
 
@@ -722,7 +722,7 @@ uint16 port = 8080
 print(port)
 ```
 
-More: https://s42yt.github.io/burn-docs/language/types#sized-numbers
+More: https://burn.opengl.tech/language/types#sized-numbers
 
 ## `uint32`
 
@@ -733,7 +733,7 @@ uint32 color = 4294967295
 print(color)
 ```
 
-More: https://s42yt.github.io/burn-docs/language/types#sized-numbers
+More: https://burn.opengl.tech/language/types#sized-numbers
 
 ## `uint64`
 
@@ -744,7 +744,7 @@ uint64 hash = 14695981039346656037
 print(hash)
 ```
 
-More: https://s42yt.github.io/burn-docs/language/types#sized-numbers
+More: https://burn.opengl.tech/language/types#sized-numbers
 
 ## `float32`
 
@@ -755,7 +755,7 @@ float32 ratio = 0.5
 print(ratio)
 ```
 
-More: https://s42yt.github.io/burn-docs/language/types#sized-numbers
+More: https://burn.opengl.tech/language/types#sized-numbers
 
 ## `Future`
 
@@ -771,4 +771,4 @@ Future<string> f = slow()
 print(await f)
 ```
 
-More: https://s42yt.github.io/burn-docs/language/async
+More: https://burn.opengl.tech/language/async
