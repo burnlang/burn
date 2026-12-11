@@ -1486,9 +1486,12 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
     fun index(obj: HExpr, idx: HExpr, loc: int): void {
         operands(obj, idx)
         var bad = l()
-        e("ldr x9, [x0, #16]")
-        e("cmp x1, x9")
-        e("b.hs ${bad}")
+        var checked = loc < IN_BOUNDS
+        if (checked) {
+            e("ldr x9, [x0, #16]")
+            e("cmp x1, x9")
+            e("b.hs ${bad}")
+        }
         e("ldr x2, [x0, #32]")
         var elem = packedElemOf(p.checker, obj.ty)
         if (elem < 0) {
@@ -1510,7 +1513,9 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
             e("fcvt d0, s0")
             e("fmov x0, d0")
         }
-        indexCold(bad, "x0", loc)
+        if (checked) {
+            indexCold(bad, "x0", loc)
+        }
     }
 
     fun stableLocal(x: HExpr, value: HExpr): bool {

@@ -1593,8 +1593,11 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     fun index(obj: HExpr, idx: HExpr, loc: int): void {
         operands(obj, idx)
         var bad = l()
-        e("cmp rcx, qword ptr [rax + 16]")
-        e("jae ${bad}")
+        var checked = loc < IN_BOUNDS
+        if (checked) {
+            e("cmp rcx, qword ptr [rax + 16]")
+            e("jae ${bad}")
+        }
         e("mov rdx, qword ptr [rax + 32]")
         var elem = packedElem(obj.ty)
         if (elem < 0) {
@@ -1614,7 +1617,9 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         } else {
             e("cvtss2sd xmm0, dword ptr [rdx + rcx*4]\n    movq rax, xmm0")
         }
-        indexCold(bad, "rax", loc)
+        if (checked) {
+            indexCold(bad, "rax", loc)
+        }
     }
 
     fun stableLocal(x: HExpr, value: HExpr): bool {

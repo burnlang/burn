@@ -394,7 +394,7 @@ fun expr(b: Builder, e: HExpr): void {
     } else if (k is HKind.Index) {
         expr(b, k.obj)
         expr(b, k.index)
-        emit(b, Op.Index(k.loc))
+        emit(b, Op.Index(plainLoc(k.loc)))
     } else if (k is HKind.SetIndex) {
         expr(b, k.obj)
         expr(b, k.index)
