@@ -5,7 +5,11 @@
  */
 import "../bvm/interp.bn"
 import "../diag/diag.bn"
+import "../lsp/json.bn"
+import "../project/paths.bn"
 import "host.bn"
+import "std/fs"
+import "std/memory"
 import "std/process"
 
 priv const RUN = 0
@@ -40,6 +44,9 @@ priv def struct Debugger(files: [SourceFile]) {
     {int: bool} lines = {}
     [Breakpoint] points = []
     string lastCommand = "step"
+    bool dap = false
+    int ticks = 0
+    string reason = "entry"
 
     fun enter(name: string): int {
         while (len(frames) > lastDepth) {
@@ -60,16 +67,21 @@ priv def struct Debugger(files: [SourceFile]) {
             f.line = ln
         }
         lastDepth = d
-        if (mode == STEP) {
+        if (dap) {
+            ticks += 1
+            if (ticks >= 4096) {
+                ticks = 0
+                dapPump()
+            }
+        }
+        if (mode == STEP || (mode == NEXT && d <= target) || (mode == FINISH && d < target)) {
             return true
         }
-        if (mode == NEXT && d <= target) {
+        if (len(points) > 0 && has(lines, file * LINE_KEY + ln)) {
+            reason = "breakpoint"
             return true
         }
-        if (mode == FINISH && d < target) {
-            return true
-        }
-        return len(points) > 0 && has(lines, file * LINE_KEY + ln)
+        return false
     }
 
     fun leave(d: int) {
@@ -117,6 +129,10 @@ priv def struct Debugger(files: [SourceFile]) {
     }
 
     fun stop(file: int, ln: int, values: string) {
+        if (dap) {
+            dapStop(self, file, ln, parseValues(values))
+            return
+        }
         print(where(file, ln))
         var vars = parseValues(values)
         while (true) {
@@ -250,6 +266,44 @@ priv def struct Debugger(files: [SourceFile]) {
     fun add(file: int, ln: int) {
         points.push(Breakpoint { file: file, line: ln })
         lines[file * LINE_KEY + ln] = true
+    }
+
+    /** Replaces the breakpoints of `file` with `lns`. */
+    fun setLines(file: int, lns: [int]) {
+        [Breakpoint] kept = []
+        for p in points {
+            if (p.file != file) {
+                kept.push(p)
+            }
+        }
+        points = kept
+        for ln in lns {
+            points.push(Breakpoint { file: file, line: ln })
+        }
+        lines = {}
+        for p in points {
+            lines[p.file * LINE_KEY + p.line] = true
+        }
+    }
+
+    /** The absolute path of source file `file`. */
+    fun pathOf(file: int): string {
+        if (file < 0 || file >= len(files)) {
+            return ""
+        }
+        var name = files[file].path ?? files[file].name
+        return realPath(name) ?? name
+    }
+
+    /** The source file at `path`, or -1. */
+    fun fileAt(path: string): int {
+        var want = realPath(path) ?? path
+        for i in 0..len(files) {
+            if (pathOf(i) == want) {
+                return i
+            }
+        }
+        return -1
     }
 
     fun findFile(name: string): int {
@@ -396,6 +450,10 @@ pub fun debugHosts(files: [SourceFile], root: int, points: [BreakAt]): [HostFn] 
     if (len(d.points) == 0) {
         d.mode = STEP
     }
+    return hostsFor(d)
+}
+
+priv fun hostsFor(d: Debugger): [HostFn] {
     var enter = fun(args: [int]): int {
         unsafe {
             return d.enter(__str(args[0]))
@@ -423,4 +481,368 @@ pub fun debugHosts(files: [SourceFile], root: int, points: [BreakAt]): [HostFn] 
         HostFn { name: "burn.debug.stop", argc: 4, call: stop },
         HostFn { name: "burn.debug.leave", argc: 1, call: leave }
     ]
+}
+
+@Extern("write", windows: "_write")
+priv fun cWrite(fd: int, buf: int, n: int): int
+
+@Extern("read", windows: "burn_win_read")
+priv fun cRead(fd: int, buf: int, n: int): int
+
+@Extern("dup", windows: "_dup")
+priv fun cDup(fd: int): Int32
+
+@Extern("dup2", windows: "_dup2")
+priv fun cDup2(from: int, to: int): Int32
+
+@Extern("open", windows: "_open")
+priv fun cOpen(path: int, flags: int): Int32
+
+@Extern("burn_flush")
+priv fun rtFlushOut(): int
+
+priv var dapIn = 0
+priv var dapOut = 1
+priv var outRead = -1
+priv var dapSeq = 1
+priv var pendingLines: {string: [int]} = {}
+priv var dapDebugger: Debugger? = null
+priv var outFile = ""
+
+priv fun dapWrite(j: Json) {
+    var body = encode(j)
+    var all = "Content-Length: ${len(body.bytes())}\r\n\r\n" + body
+    unsafe {
+        var p = __addr(all) + 24
+        var n = Memory.load64(__addr(all) + 16)
+        var done = 0
+        while (done < n) {
+            var w = cWrite(dapOut, p + done, n - done)
+            if (w <= 0) {
+                return
+            }
+            done += w
+        }
+    }
+}
+
+priv fun dapQuit() {
+    if (outFile != "") {
+        Files.remove(outFile)
+    }
+    exit(0)
+}
+
+priv fun dapEvent(name: string, body: Json) {
+    dapWrite(jo(["seq", "type", "event", "body"], [jn(dapSeq), js("event"), js(name), body]))
+    dapSeq += 1
+}
+
+priv fun dapRespond(req: Json, body: Json) {
+    dapWrite(jo(["seq", "type", "request_seq", "success", "command", "body"], [jn(dapSeq), js("response"), jget(req, "seq"), jb(true), jget(req, "command"), body]))
+    dapSeq += 1
+}
+
+priv fun dapFail(req: Json, message: string) {
+    dapWrite(jo(["seq", "type", "request_seq", "success", "command", "message"], [jn(dapSeq), js("response"), jget(req, "seq"), jb(false), jget(req, "command"), js(message)]))
+    dapSeq += 1
+}
+
+priv fun dapOutput(category: string, text: string) {
+    if (text != "") {
+        dapEvent("output", jo(["category", "output"], [js(category), js(text)]))
+    }
+}
+
+/** Sends what the program wrote since the last time as an `output` event. */
+priv fun dapPump() {
+    if (outRead < 0) {
+        return
+    }
+    unsafe {
+        rtFlushOut()
+        var cap = 65536
+        var buf = Memory.alloc(cap)
+        var text = ""
+        while (true) {
+            var r = cRead(outRead, buf, cap)
+            if (r <= 0) {
+                break
+            }
+            text += bytesText(buf, r)
+        }
+        Memory.free(buf)
+        dapOutput("stdout", text)
+    }
+}
+
+priv fun dapRead(): Json? {
+    while (true) {
+        var msg = readMessageFd(dapIn)
+        if (msg == null) {
+            return null
+        }
+        var j = parseJson(msg)
+        if (j != null) {
+            return j
+        }
+    }
+}
+
+priv fun linesOf(req: Json): [int] {
+    [int] out = []
+    for b in jarr(jat(req, ["arguments", "breakpoints"])) {
+        var ln = jint(jget(b, "line"), 0)
+        if (ln > 0) {
+            out.push(ln)
+        }
+    }
+    return out
+}
+
+priv fun setBreakpoints(req: Json) {
+    var path = jstr(jat(req, ["arguments", "source", "path"])) ?? ""
+    var lns = linesOf(req)
+    pendingLines[path] = lns
+    var d = dapDebugger
+    var verified = true
+    if (d != null) {
+        var file = d.fileAt(path)
+        verified = file >= 0
+        if (file >= 0) {
+            d.setLines(file, lns)
+        }
+    }
+    [Json] out = []
+    for ln in lns {
+        out.push(jo(["verified", "line"], [jb(verified), jn(ln)]))
+    }
+    dapRespond(req, jo(["breakpoints"], [ja(out)]))
+}
+
+/** Answers a request that needs nothing from a stopped program; false when `req` is not one of them. */
+priv fun commonRequest(req: Json, cmd: string): bool {
+    if (cmd == "threads") {
+        dapRespond(req, jo(["threads"], [ja([jo(["id", "name"], [jn(1), js("main")])])]))
+        return true
+    }
+    if (cmd == "setBreakpoints") {
+        setBreakpoints(req)
+        return true
+    }
+    if (cmd == "disconnect" || cmd == "terminate") {
+        dapRespond(req, jo([], []))
+        dapPump()
+        dapQuit()
+    }
+    return false
+}
+
+priv fun dapStop(d: Debugger, file: int, ln: int, vars: [[string]]) {
+    dapPump()
+    dapEvent("stopped", jo(["reason", "threadId", "allThreadsStopped"], [js(d.reason), jn(1), jb(true)]))
+    while (true) {
+        var req = dapRead()
+        if (req == null) {
+            dapQuit()
+            return
+        }
+        Json r = req
+        var cmd = jstr(jget(r, "command")) ?? ""
+        if (commonRequest(r, cmd)) {
+            continue
+        }
+        if (cmd == "stackTrace") {
+            [Json] frames = []
+            var i = len(d.frames) - 1
+            while (i >= 0) {
+                var f = d.frames[i]
+                var fl = f.file
+                var fln = f.line
+                if (i == len(d.frames) - 1) {
+                    fl = file
+                    fln = ln
+                }
+                var path = d.pathOf(fl)
+                var source = jo(["name", "path"], [js(pathFileName(path) ?? path), js(path)])
+                frames.push(jo(["id", "name", "source", "line", "column"], [jn(len(d.frames) - 1 - i), js(f.name), source, jn(fln), jn(1)]))
+                i -= 1
+            }
+            dapRespond(r, jo(["stackFrames", "totalFrames"], [ja(frames), jn(len(frames))]))
+        } else if (cmd == "scopes") {
+            [Json] scopes = []
+            if (jint(jat(r, ["arguments", "frameId"]), 0) == 0) {
+                scopes.push(jo(["name", "variablesReference", "expensive"], [js("Locals"), jn(1), jb(false)]))
+            }
+            dapRespond(r, jo(["scopes"], [ja(scopes)]))
+        } else if (cmd == "variables") {
+            [Json] out = []
+            if (jint(jat(r, ["arguments", "variablesReference"]), 0) == 1) {
+                for v in vars {
+                    out.push(jo(["name", "value", "variablesReference"], [js(v[0]), js(v[1]), jn(0)]))
+                }
+            }
+            dapRespond(r, jo(["variables"], [ja(out)]))
+        } else if (cmd == "evaluate") {
+            var name = trim(jstr(jat(r, ["arguments", "expression"])) ?? "")
+            string? found = null
+            for v in vars {
+                if (v[0] == name) {
+                    found = v[1]
+                }
+            }
+            if (found != null) {
+                dapRespond(r, jo(["result", "variablesReference"], [js(found), jn(0)]))
+            } else {
+                dapFail(r, "no variable `${name}` here; only variables can be shown")
+            }
+        } else if (cmd == "continue") {
+            d.mode = RUN
+            dapRespond(r, jo(["allThreadsContinued"], [jb(true)]))
+            return
+        } else if (cmd == "next" || cmd == "stepIn" || cmd == "stepOut") {
+            if (cmd == "next") {
+                d.mode = NEXT
+            } else if (cmd == "stepIn") {
+                d.mode = STEP
+            } else {
+                d.mode = FINISH
+            }
+            d.target = d.lastDepth
+            d.reason = "step"
+            dapRespond(r, jo([], []))
+            return
+        } else {
+            dapRespond(r, jo([], []))
+        }
+    }
+}
+
+/** What an editor asked to debug: the program, its arguments and whether to stop at its first line. */
+pub def type DapLaunch {
+    string program
+    [string] args
+    bool stopOnEntry
+}
+
+/**
+ * Starts a debug session with an editor over the Debug Adapter Protocol (`burn debug --dap`): keeps stdin and stdout
+ * for the protocol, sends the program's output and
+ * errors to `outPath` and gives it an empty stdin, then answers requests until the editor has said what to launch
+ * and has set its breakpoints. Null when the editor went away first.
+ */
+pub fun dapStart(outPath: string): DapLaunch? {
+    writeFile(outPath, "")
+    outFile = outPath
+    var win = startsWith(platform(), "windows")
+    var binary = 0
+    if (win) {
+        binary = 32768
+    }
+    unsafe {
+        dapIn = cDup(0) as int
+        dapOut = cDup(1) as int
+        var p = outPath
+        var w = cOpen(__addr(p) + 24, 1 + binary) as int
+        outRead = cOpen(__addr(p) + 24, binary) as int
+        var nul = "/dev/null"
+        if (win) {
+            nul = "NUL"
+        }
+        var empty = cOpen(__addr(nul) + 24, binary) as int
+        if (empty >= 0) {
+            cDup2(empty, 0)
+        }
+        if (w >= 0) {
+            cDup2(w, 1)
+            cDup2(w, 2)
+        }
+    }
+    Json? launch = null
+    var configured = false
+    while (launch == null || !configured) {
+        var req = dapRead()
+        if (req == null) {
+            return null
+        }
+        Json r = req
+        var cmd = jstr(jget(r, "command")) ?? ""
+        if (commonRequest(r, cmd)) {
+            continue
+        }
+        if (cmd == "initialize") {
+            dapRespond(r, jo(["supportsConfigurationDoneRequest", "supportsEvaluateForHovers", "supportsTerminateRequest"], [jb(true), jb(true), jb(true)]))
+            dapEvent("initialized", jo([], []))
+        } else if (cmd == "launch") {
+            launch = jget(r, "arguments")
+            dapRespond(r, jo([], []))
+        } else if (cmd == "configurationDone") {
+            configured = true
+            dapRespond(r, jo([], []))
+        } else {
+            dapRespond(r, jo([], []))
+        }
+    }
+    Json l = launch
+    [string] args = []
+    for a in jarr(jget(l, "args")) {
+        args.push(jstr(a) ?? "")
+    }
+    return DapLaunch { program: jstr(jget(l, "program")) ?? "", args: args, stopOnEntry: jbool(jget(l, "stopOnEntry")) ?? false }
+}
+
+/** The host functions for debugging a program of `files` for an editor. */
+pub fun dapHosts(files: [SourceFile], stopOnEntry: bool): [HostFn] {
+    var d = new Debugger(files)
+    d.dap = true
+    for path in keys(pendingLines) {
+        var file = d.fileAt(path)
+        if (file >= 0) {
+            d.setLines(file, pendingLines[path] ?? [])
+        }
+    }
+    if (stopOnEntry) {
+        d.mode = STEP
+    }
+    dapDebugger = d
+    return hostsFor(d)
+}
+
+/**
+ * Ends a debug session: sends the rest of the program's output, how it ended (`result` from `runModuleCaught`, or
+ * `"fail\t1\t"` when it did not compile) and the `exited` and `terminated` events, then answers requests until the
+ * editor disconnects.
+ */
+pub fun dapFinish(result: string): int {
+    dapPump()
+    var code = 0
+    if (startsWith(result, "exit\t")) {
+        code = toInt(substring(result, 5, len(result)))
+    } else if (startsWith(result, "error\t")) {
+        dapOutput("stderr", substring(result, 6, len(result)) + "\n")
+        code = 1
+    } else if (startsWith(result, "fail\t")) {
+        var rest = substring(result, 5, len(result))
+        var tab = indexOf(rest, "\t")
+        if (tab > 0) {
+            code = toInt(substring(rest, 0, tab))
+            dapOutput("stderr", substring(rest, tab + 1, len(rest)) + "\n")
+        } else {
+            code = 1
+        }
+    }
+    dapEvent("exited", jo(["exitCode"], [jn(code)]))
+    dapEvent("terminated", jo([], []))
+    while (true) {
+        var req = dapRead()
+        if (req == null) {
+            break
+        }
+        Json r = req
+        var cmd = jstr(jget(r, "command")) ?? ""
+        if (!commonRequest(r, cmd)) {
+            dapRespond(r, jo([], []))
+        }
+    }
+    return code
 }

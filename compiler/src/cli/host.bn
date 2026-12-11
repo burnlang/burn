@@ -278,6 +278,54 @@ pub fun runModuleWith(module: VModule, libs: [string], args: [string], extra: [H
     exit(0)
 }
 
+priv var caughtProgram: Program? = null
+
+@Extern("burn_cli_run_caught")
+priv fun runCaughtEntry(arg: int): int {
+    var p = caughtProgram
+    if (p != null) {
+        runEntry(p)
+    }
+    return 0
+}
+
+/**
+ * Runs `module` like `runModuleWith`, but returns instead of exiting: `"exit\t<code>"` when the program ended or
+ * called `exit`, `"error\t<message>"` for a runtime error, or `"fail\t<code>\t<message>"` when it could not start.
+ */
+pub fun runModuleCaught(module: VModule, libs: [string], args: [string], extra: [HostFn]): string {
+    var l = linkedWith(module, libs)
+    if (l.failure != "") {
+        return "fail\t" + l.failure
+    }
+    var hosts = l.hosts
+    for h in extra {
+        hosts.push(h)
+    }
+    var prog = prepare(l.module, hosts)
+    if (prog.error != "") {
+        return "fail\t" + loadFailure(prog.error)
+    }
+    setProgramArgs(args)
+    caughtProgram = prog
+    var result = "exit\t0"
+    unsafe {
+        rtSetPanicMode(1)
+        var out = Memory.alloc(8)
+        var status = rtTry(__cfun(runCaughtEntry), 0, out)
+        Memory.free(out)
+        rtSetPanicMode(0)
+        rtFlush()
+        if (status == 1) {
+            result = "error\t" + (owned(rtCaught()) ?? "")
+        } else if (status == 2) {
+            result = "exit\t${rtCaughtCode()}"
+        }
+    }
+    caughtProgram = null
+    return result
+}
+
 /** Runs a bvm module or archive file with `args`, then exits with its exit code. */
 pub fun runFile(path: string, args: [string]): int {
     exit(runPath(path, args))
@@ -647,6 +695,11 @@ pub fun replEval(module: VModule, libs: [string], globals: [string], inits: [str
 
 /** Reads one line from stdin without its line break, or null at the end of the input. */
 priv fun readStdinLine(): string? {
+    return readLineFd(0)
+}
+
+/** Reads one line from file descriptor `fd` without its line break, or null at the end of the input. */
+priv fun readLineFd(fd: int): string? {
     unsafe {
         var cap = 256
         var buf = Memory.alloc(cap)
@@ -654,7 +707,7 @@ priv fun readStdinLine(): string? {
         var n = 0
         var any = false
         while (true) {
-            var r = cReadFd(0, one, 1)
+            var r = cReadFd(fd, one, 1)
             if (r <= 0) {
                 break
             }
@@ -685,6 +738,11 @@ priv fun readStdinLine(): string? {
         Memory.free(buf)
         return s
     }
+}
+
+/** The `n` bytes at `p` as text, with invalid UTF-8 replaced. */
+pub unsafe fun bytesText(p: int, n: int): string {
+    return owned(rtLossyText(p, n)) ?? ""
 }
 
 /** Prints `prompt` and reads a line from stdin without its line break, or null at the end of the input. */
@@ -730,9 +788,14 @@ priv fun capMemory() {
 
 /** Reads one language server message from stdin (a `Content-Length` header, then the body), or null at the end of the input. */
 pub fun readMessage(): string? {
+    return readMessageFd(0)
+}
+
+/** Reads one message with a `Content-Length` header from file descriptor `fd`, or null at the end of the input. */
+pub fun readMessageFd(fd: int): string? {
     var size = -1
     while (true) {
-        var line = readStdinLine()
+        var line = readLineFd(fd)
         if (line == null) {
             return null
         }
@@ -754,7 +817,7 @@ pub fun readMessage(): string? {
         var buf = Memory.alloc(size + 1)
         var n = 0
         while (n < size) {
-            var r = cReadFd(0, buf + n, size - n)
+            var r = cReadFd(fd, buf + n, size - n)
             if (r <= 0) {
                 Memory.free(buf)
                 return null

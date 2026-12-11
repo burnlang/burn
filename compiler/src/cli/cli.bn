@@ -43,6 +43,7 @@ priv fun usage() {
         "      --example <name>                run examples/<name>.bn of the project",
         "  burn debug [-b <line>]... [file.bn] [args...]",
         "                                      run a program under the debugger; -b stops at a line (or file.bn:line)",
+        "  burn debug --dap                    debug for an editor over the Debug Adapter Protocol on stdin and stdout",
         "  burn build [file.bn] [options]      compile to a standalone executable, or build the project",
         "                                      (its main file and every program in src/bin, into build/)",
         "      --bin <name>, --example <name>  build only that program",
@@ -163,8 +164,30 @@ priv fun debugFile(file: string, args: [string], opts: Options): int {
     return runModuleWith(moduleOf(c), libraryPaths(c), args, debugHosts(c.loaded.files, root, points))
 }
 
+/** `burn debug --dap`: debugs the program an editor asks for over the Debug Adapter Protocol. */
+priv fun debugDap(opts: Options): int {
+    var out = tempPath("debug-output")
+    var l = dapStart(out)
+    if (l == null) {
+        Files.remove(out)
+        return 0
+    }
+    opts.debug = true
+    var c = compilePath(l.program, opts)
+    var result = "fail\t1\t${l.program} does not compile"
+    if (c != null) {
+        result = runModuleCaught(moduleOf(c), libraryPaths(c), l.args, dapHosts(c.loaded.files, l.stopOnEntry))
+    }
+    var code = dapFinish(result)
+    Files.remove(out)
+    return code
+}
+
 /** `burn debug [-b <line>]... [file.bn] [args...]`: runs the program under the debugger. */
 priv fun cmdDebug(rest: [string], opts: Options): int {
+    if (len(rest) > 0 && rest[0] == "--dap") {
+        return debugDap(opts)
+    }
     opts.debug = true
     [string] others = []
     var i = 0
