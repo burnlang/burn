@@ -76,6 +76,12 @@ fun cSleepMs(ms: int): void
 @Extern("burn_rt_unavailable", windows: "MoveFileExA")
 fun cMoveFileEx(from: int, to: int, flags: int): Int32
 
+@Extern("burn_rt_unavailable", windows: "SetFileAttributesA")
+fun cSetFileAttributes(path: int, attrs: int): Int32
+
+@Extern("burn_rt_unavailable", windows: "_unlink")
+fun cWinUnlink(path: int): Int32
+
 @Extern("burn_rt_unavailable", windows: "WSAStartup")
 fun cWsaStartup(version: int, data: int): Int32
 
@@ -277,6 +283,16 @@ pub unsafe fun winErrno(): int {
 }
 
 /** `rename`, which replaces the target like on other systems. */
+/** `unlink` that also deletes read-only files, which Windows refuses to delete, such as the objects git writes. */
+@Extern("burn_win_unlink")
+pub unsafe fun winUnlink(path: int): int {
+    if (cWinUnlink(path) == 0) {
+        return 0
+    }
+    cSetFileAttributes(path, 128)
+    return cWinUnlink(path) as int
+}
+
 @Extern("burn_win_rename")
 pub unsafe fun winRename(from: int, to: int): int {
     if (cMoveFileEx(from, to, 3) != 0) {

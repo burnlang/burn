@@ -47,8 +47,7 @@ fun cMkdir(path: int, mode: int): Int32
 
 fun cRmdir(path: int): Int32
 
-@Extern("unlink")
-
+@Extern("unlink", windows: "burn_win_unlink")
 fun cUnlink(path: int): Int32
 
 @Extern("rename", windows: "burn_win_rename")
