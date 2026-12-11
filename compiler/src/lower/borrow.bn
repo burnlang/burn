@@ -73,6 +73,10 @@ pub fun stmtExprs(s: HStmt): [HExpr] {
     return []
 }
 
+/** The empty lists that `kids` and `seqStmts` give, shared so that walking a tree does not allocate for every leaf; never changed. */
+[HExpr] noKids = []
+[HStmt] noStmts = []
+
 pub fun kids(e: HExpr): [HExpr] {
     var k = e.kind
     if (k is HKind.SetLocal) {
@@ -148,7 +152,145 @@ pub fun kids(e: HExpr): [HExpr] {
     if (k is HKind.Seq) {
         return [k.value]
     }
-    return []
+    return noKids
+}
+
+/** How many expressions `kids` gives for `e`, without building the list. */
+pub fun kidCount(e: HExpr): int {
+    var k = e.kind
+    if (k is HKind.Local || k is HKind.Int || k is HKind.Null || k is HKind.Bool || k is HKind.Global || k is HKind.Float || k is HKind.Str || k is HKind.TypeId || k is HKind.LocId || k is HKind.FuncRef) {
+        return 0
+    }
+    if (k is HKind.SetLocal || k is HKind.GetField || k is HKind.Seq || k is HKind.Release || k is HKind.Retain || k is HKind.Unary || k is HKind.Conv || k is HKind.ArrLen || k is HKind.BoxVal || k is HKind.SetGlobal) {
+        return 1
+    }
+    if (k is HKind.Binary || k is HKind.Index || k is HKind.SetField || k is HKind.And || k is HKind.Or) {
+        return 2
+    }
+    if (k is HKind.SetIndex) {
+        return 3
+    }
+    if (k is HKind.Call) {
+        return len(k.args)
+    }
+    if (k is HKind.Rt) {
+        return len(k.args)
+    }
+    if (k is HKind.NewStruct) {
+        return len(k.args)
+    }
+    if (k is HKind.CallIface) {
+        return len(k.args)
+    }
+    if (k is HKind.Spawn) {
+        return len(k.args)
+    }
+    if (k is HKind.NewArray) {
+        return len(k.items)
+    }
+    if (k is HKind.CallIndirect) {
+        return 1 + len(k.args)
+    }
+    return 0
+}
+
+/** The expression `kids(e)[i]`, without building the list. */
+pub fun kidAt(e: HExpr, i: int): HExpr {
+    var k = e.kind
+    if (k is HKind.SetLocal) {
+        return k.value
+    }
+    if (k is HKind.GetField) {
+        return k.obj
+    }
+    if (k is HKind.Seq) {
+        return k.value
+    }
+    if (k is HKind.Release) {
+        return k.value
+    }
+    if (k is HKind.Retain) {
+        return k.value
+    }
+    if (k is HKind.Binary) {
+        if (i == 0) {
+            return k.left
+        }
+        return k.right
+    }
+    if (k is HKind.Call) {
+        return k.args[i]
+    }
+    if (k is HKind.Rt) {
+        return k.args[i]
+    }
+    if (k is HKind.NewStruct) {
+        return k.args[i]
+    }
+    if (k is HKind.Index) {
+        if (i == 0) {
+            return k.obj
+        }
+        return k.index
+    }
+    if (k is HKind.SetField) {
+        if (i == 0) {
+            return k.obj
+        }
+        return k.value
+    }
+    if (k is HKind.SetIndex) {
+        if (i == 0) {
+            return k.obj
+        }
+        if (i == 1) {
+            return k.index
+        }
+        return k.value
+    }
+    if (k is HKind.And) {
+        if (i == 0) {
+            return k.left
+        }
+        return k.right
+    }
+    if (k is HKind.Or) {
+        if (i == 0) {
+            return k.left
+        }
+        return k.right
+    }
+    if (k is HKind.Unary) {
+        return k.value
+    }
+    if (k is HKind.Conv) {
+        return k.value
+    }
+    if (k is HKind.ArrLen) {
+        return k.value
+    }
+    if (k is HKind.BoxVal) {
+        return k.value
+    }
+    if (k is HKind.SetGlobal) {
+        return k.value
+    }
+    if (k is HKind.CallIface) {
+        return k.args[i]
+    }
+    if (k is HKind.Spawn) {
+        return k.args[i]
+    }
+    if (k is HKind.NewArray) {
+        return k.items[i]
+    }
+    if (k is HKind.CallIndirect) {
+        if (i == 0) {
+            return k.callee
+        }
+        return k.args[i - 1]
+    }
+    return e
 }
 
 pub fun seqStmts(e: HExpr): [HStmt] {
@@ -156,7 +298,7 @@ pub fun seqStmts(e: HExpr): [HStmt] {
     if (k is HKind.Seq) {
         return k.stmts
     }
-    return []
+    return noStmts
 }
 
 fun mentionsE(e: HExpr, slot: int): bool {
@@ -167,7 +309,8 @@ fun mentionsE(e: HExpr, slot: int): bool {
     if (k is HKind.SetLocal && k.slot == slot) {
         return true
     }
-    for x in kids(e) {
+    for kn in 0..kidCount(e) {
+        var x = kidAt(e, kn)
         if (mentionsE(x, slot)) {
             return true
         }
@@ -260,7 +403,8 @@ fun walkE(w: Walk, e: HExpr): void {
             w.deepAt.push(w.cur)
         }
     }
-    for x in kids(e) {
+    for kn in 0..kidCount(e) {
+        var x = kidAt(e, kn)
         walkE(w, x)
     }
     walkL(w, seqStmts(e))
@@ -470,7 +614,8 @@ fun scanE(types: Types, e: HExpr, calls: [int]): bool {
     } else if (freesHeld(types, [], e)) {
         return true
     }
-    for x in kids(e) {
+    for kn in 0..kidCount(e) {
+        var x = kidAt(e, kn)
         if (scanE(types, x, calls)) {
             return true
         }

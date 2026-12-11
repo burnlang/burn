@@ -707,7 +707,8 @@ fun heatE(e: HExpr, w: int, heat: [int]): void {
     if (k is HKind.SetLocal && k.slot < len(heat)) {
         heat[k.slot] += w
     }
-    for x in kids(e) {
+    for kn in 0..kidCount(e) {
+        var x = kidAt(e, kn)
         heatE(x, w, heat)
     }
     heatL(seqStmts(e), w, heat)
@@ -787,7 +788,8 @@ pub fun mayCall(e: HExpr): bool {
             return true
         }
     }
-    for x in kids(e) {
+    for kn in 0..kidCount(e) {
+        var x = kidAt(e, kn)
         if (mayCall(x)) {
             return true
         }
@@ -834,7 +836,8 @@ fun exprSlotUses(e: HExpr, reads: [int], writes: [bool]): void {
     } else if (k is HKind.SetLocal && k.slot < len(writes)) {
         writes[k.slot] = true
     }
-    for x in kids(e) {
+    for kn in 0..kidCount(e) {
+        var x = kidAt(e, kn)
         exprSlotUses(x, reads, writes)
     }
     slotUses(seqStmts(e), reads, writes)
@@ -944,7 +947,8 @@ fun nullScan(e: HExpr, known: [bool]): void {
         nullScan(k.value, known)
         return
     }
-    for x in kids(e) {
+    for kn in 0..kidCount(e) {
+        var x = kidAt(e, kn)
         nullScan(x, known)
     }
 }
