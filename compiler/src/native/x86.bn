@@ -2625,7 +2625,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         lbl(done)
         addCold("${mtL}:\n    call ${stub("Release")}\n    jmp ${done}\n")
         addCold("${zero}:\n    call ${stub("ReleaseZero")}\n    jmp ${done}\n")
-        addCold("${root}:\n    call ${stub("PossibleRoot")}\n    jmp ${done}\n")
+        addCold("${root}:\n    test byte ptr [rax + 2], 8\n    jnz ${done}\n    call ${stub("PossibleRoot")}\n    jmp ${done}\n")
     }
 
     fun packedElem(arr: int): int {

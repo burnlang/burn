@@ -483,7 +483,7 @@ pub unsafe fun release(p: int): int {
     setRc(p, rcOf(p) - 1)
     if (rcOf(p) == 0) {
         releaseZero(p)
-    } else {
+    } else if ((ld8(p + 2) & (F_TRACK | F_BUFFERED)) == F_TRACK) {
         possibleRoot(p)
     }
     return 0
@@ -650,7 +650,9 @@ unsafe fun dropChild(ws: int, c: int) {
     var rc = rcOf(c) - 1
     setRc(c, rc)
     if (rc != 0) {
-        possibleRoot(c)
+        if ((ld8(c + 2) & (F_TRACK | F_BUFFERED)) == F_TRACK) {
+            possibleRoot(c)
+        }
         return
     }
     var n = ld64(ws + 8)
@@ -844,6 +846,8 @@ unsafe fun freeStructs(p: int) {
                 20:
                     test byte ptr [rcx + 2], 4
                     jz 21f
+                    test byte ptr [rcx + 2], 8
+                    jnz 21f
                     shr rax, 1
                     add rdx, 8
                     mov {mask}, rax
@@ -951,7 +955,7 @@ unsafe fun freeOne(o: int, sp: int): int {
                         }
                         st64(structStack + 8 * top, c)
                         top += 1
-                    } else if ((ld8(c + 2) & F_TRACK) != 0) {
+                    } else if ((ld8(c + 2) & (F_TRACK | F_BUFFERED)) == F_TRACK) {
                         possibleRoot(c)
                     }
                 }
@@ -1002,7 +1006,7 @@ unsafe fun freeStructsBurn(p: int) {
                                 }
                                 st64(structStack + 8 * sp, c)
                                 sp += 1
-                            } else if ((ld8(c + 2) & F_TRACK) != 0) {
+                            } else if ((ld8(c + 2) & (F_TRACK | F_BUFFERED)) == F_TRACK) {
                                 possibleRoot(c)
                             }
                         }
