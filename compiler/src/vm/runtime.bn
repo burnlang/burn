@@ -142,6 +142,7 @@ pub fun runtimeSymbols(): {string: string} {
     out["Mem"] = "mem"
     out["ValueGet"] = "value_get"
     out["ArrReserve"] = "arr_reserve"
+    out["StrCodeAt"] = "str_code_at"
     out["ValueRef"] = "value_ref"
     out["RefGet"] = "ref_get"
     out["RefSet"] = "ref_set"

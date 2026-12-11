@@ -1846,7 +1846,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             e("call rax")
             popArgs(n)
         } else if (k is HKind.Rt) {
-            if (!inlineNum(k.name, k.args) && !inlineMem(k.name, k.args) && !inlineValue(k.name, k.args) && !inlinePush(k.name, k.args) && !inlineStrLen(k.name, k.args)) {
+            if (!inlineNum(k.name, k.args) && !inlineMem(k.name, k.args) && !inlineValue(k.name, k.args) && !inlinePush(k.name, k.args) && !inlineStrLen(k.name, k.args) && !inlineStrCode(k.name, k.args)) {
                 rtCall(k.name, k.args)
             }
         } else if (k is HKind.Spawn) {
@@ -2057,6 +2057,88 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         lbl(done)
         addCold("${slow}:\n    call ${stub("StrLen")}\n    jmp ${done}\n")
         return true
+    }
+
+    /**
+     * `charCode(s)` and `charCode(charAt(s, i))` of an ASCII string as one byte load, without making the one-character
+     * string; other strings go to the runtime.
+     */
+    fun inlineStrCode(f: string, args: [HExpr]): bool {
+        if (f != "StrCode" || len(args) != 1) {
+            return false
+        }
+        var x = args[0]
+        var k = x.kind
+        if (k is HKind.Local) {
+            expr(x)
+            var slow = l()
+            var neg = l()
+            var done = l()
+            e("test byte ptr [rax + 2], 2")
+            e("jz ${slow}")
+            e("cmp qword ptr [rax + 16], 0")
+            e("je ${neg}")
+            e("movzx eax, byte ptr [rax + 24]")
+            lbl(done)
+            addCold("${neg}:\n    mov rax, -1\n    jmp ${done}\n${slow}:\n    call ${stub("StrCode")}\n    jmp ${done}\n")
+            return true
+        }
+        [HStmt] pre = []
+        var temp = -1
+        var v = x
+        if (k is HKind.Seq) {
+            pre = k.stmts
+            v = k.value
+        }
+        var vk = v.kind
+        if (vk is HKind.SetLocal) {
+            temp = vk.slot
+            v = vk.value
+        }
+        var sk = v.kind
+        if (!(sk is HKind.Rt) || sk.name != "StrSub" || len(sk.args) != 3) {
+            return false
+        }
+        var s = sk.args[0]
+        var a = sk.args[1]
+        var b = sk.args[2].kind
+        if (!(s.kind is HKind.Local) || !(b is HKind.Binary) || !(b.op is HBinOp.IAdd) || !sameSimple(b.left, a) || !isOne(b.right)) {
+            return false
+        }
+        stmts(pre)
+        operands(s, a)
+        if (temp >= 0) {
+            e("mov ${loc(temp)}, 0")
+        }
+        var slow = l()
+        var neg = l()
+        var done = l()
+        e("test byte ptr [rax + 2], 2")
+        e("jz ${slow}")
+        e("cmp rcx, qword ptr [rax + 16]")
+        e("jae ${neg}")
+        e("movzx eax, byte ptr [rax + rcx + 24]")
+        lbl(done)
+        addCold("${neg}:\n    mov rax, -1\n    jmp ${done}\n${slow}:\n    call ${stub("StrCodeAt")}\n    jmp ${done}\n")
+        return true
+    }
+
+    /** Whether `a` and `b` are the same local or the same integer. */
+    fun sameSimple(a: HExpr, b: HExpr): bool {
+        var x = a.kind
+        var y = b.kind
+        if (x is HKind.Local && y is HKind.Local) {
+            return x.slot == y.slot
+        }
+        if (x is HKind.Int && y is HKind.Int) {
+            return x.value == y.value
+        }
+        return false
+    }
+
+    fun isOne(a: HExpr): bool {
+        var x = a.kind
+        return x is HKind.Int && x.value == 1
     }
 
     /** Sets rdx to the address of element rcx of the array of values in rax, whose elements take `w` bytes. */

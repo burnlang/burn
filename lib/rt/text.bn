@@ -385,6 +385,9 @@ pub unsafe fun strSplit(s: int, sep: int): int {
     if (m == 0) {
         return strChars(s)
     }
+    if (m == 1 && strIsAscii(s)) {
+        return splitAscii(s, ld8(sep + STR_BYTES))
+    }
     var out = stringArray()
     var at = 0
     while (true) {
@@ -397,6 +400,62 @@ pub unsafe fun strSplit(s: int, sep: int): int {
     }
     arrayPush(out, sliceBytes(s, at, ld64(s + STR_LEN)))
     return out
+}
+
+/** `split` of ASCII string `s` at byte `c`: counts the pieces first, then fills an array of the right size. */
+unsafe fun splitAscii(s: int, c: int): int {
+    var n = ld64(s + STR_LEN)
+    var p = s + STR_BYTES
+    var count = 1
+    var at = 0
+    while (at < n) {
+        var hit = cMemchr(p + at, c, n - at)
+        if (hit == 0) {
+            break
+        }
+        count += 1
+        at = hit - p + 1
+    }
+    var out = arrayNew(TID_ARR_STR, count)
+    var d = ld64(out + ARR_DATA)
+    var k = 0
+    at = 0
+    while (k < count) {
+        var end = n
+        if (k + 1 < count) {
+            end = cMemchr(p + at, c, n - at) - p
+        }
+        st64(d + 8 * k, asciiPiece(p + at, end - at))
+        k += 1
+        at = end + 1
+    }
+    return out
+}
+
+/** A new ASCII string of the `n` bytes at `src`. */
+unsafe fun asciiPiece(src: int, n: int): int {
+    if (n == 1) {
+        return asciiChar(ld8(src))
+    }
+    var r = strAlloc(n)
+    var dst = r + STR_BYTES
+    if (n <= 8) {
+        if (n >= 4) {
+            st32(dst, ld32(src))
+            st32(dst + n - 4, ld32(src + n - 4))
+        } else {
+            for i in 0..n {
+                st8(dst + i, ld8(src + i))
+            }
+        }
+    } else if (n <= 16) {
+        st64(dst, ld64(src))
+        st64(dst + n - 8, ld64(src + n - 8))
+    } else {
+        cMemcpy(dst, src, n)
+    }
+    st8(r + 2, ld8(r + 2) | F_ASCII)
+    return r
 }
 
 @Extern("burn_str_chars")
@@ -876,6 +935,15 @@ pub unsafe fun strCode(s: int): int {
         return -1
     }
     return decodeAt(s + STR_BYTES, n, 0)
+}
+
+/** The code of character `i` of `s`, or -1 when there is none: `charCode(charAt(s, i))` without the one-character string. */
+@Extern("burn_str_code_at")
+pub unsafe fun strCodeAt(s: int, i: int): int {
+    if (i < 0 || i >= charCount(s)) {
+        return -1
+    }
+    return decodeAt(s + STR_BYTES, ld64(s + STR_LEN), byteOffset(s, i))
 }
 
 @Extern("burn_str_from_code")
