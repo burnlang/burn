@@ -12,6 +12,7 @@ import "../project/paths.bn"
 import "../project/project.bn"
 import "../vm/asm.bn"
 import "compile.bn"
+import "debug.bn"
 import "doc.bn"
 import "host.bn"
 import "init.bn"
@@ -40,6 +41,8 @@ priv fun usage() {
         "                                      run a program, or the project's main file; --native compiles it first",
         "      --bin <name>                    run src/bin/<name>.bn of the project",
         "      --example <name>                run examples/<name>.bn of the project",
+        "  burn debug [-b <line>]... [file.bn] [args...]",
+        "                                      run a program under the debugger; -b stops at a line (or file.bn:line)",
         "  burn build [file.bn] [options]      compile to a standalone executable, or build the project",
         "                                      (its main file and every program in src/bin, into build/)",
         "      --bin <name>, --example <name>  build only that program",
@@ -121,6 +124,9 @@ priv fun shown(path: string): string {
 }
 
 priv fun runFileWith(file: string, args: [string], opts: Options): int {
+    if (opts.debug) {
+        return debugFile(file, args, opts)
+    }
     if (isBvmFile(file) && !opts.native) {
         return runFile(file, args)
     }
@@ -132,6 +138,50 @@ priv fun runFileWith(file: string, args: [string], opts: Options): int {
         return runNative(c, args)
     }
     return runModule(moduleOf(c), libraryPaths(c), args)
+}
+
+priv fun debugFile(file: string, args: [string], opts: Options): int {
+    if (isBvmFile(file)) {
+        return fail("`burn debug` needs the program's source; ${file} is compiled bytecode", 2)
+    }
+    if (opts.native) {
+        return fail("`burn debug` runs programs on bvm; leave out --native", 2)
+    }
+    [BreakAt] points = []
+    for b in opts.breaks {
+        var at = parseBreak(b)
+        if (at == null) {
+            return fail("`${b}` is not a breakpoint; give a line like `12` or `app.bn:12`", 2)
+        }
+        points.push(at)
+    }
+    var c = compilePath(file, opts)
+    if (c == null) {
+        return 1
+    }
+    var root = c.loaded.modules[c.loaded.root].file
+    return runModuleWith(moduleOf(c), libraryPaths(c), args, debugHosts(c.loaded.files, root, points))
+}
+
+/** `burn debug [-b <line>]... [file.bn] [args...]`: runs the program under the debugger. */
+priv fun cmdDebug(rest: [string], opts: Options): int {
+    opts.debug = true
+    [string] others = []
+    var i = 0
+    while (i < len(rest)) {
+        var a = rest[i]
+        if (len(others) == 0 && (a == "-b" || a == "--break")) {
+            if (i + 1 >= len(rest)) {
+                return fail("`${a}` needs a line, like `${a} 12` or `${a} app.bn:12`", 2)
+            }
+            opts.breaks.push(rest[i + 1])
+            i += 2
+            continue
+        }
+        others.push(a)
+        i += 1
+    }
+    return cmdRun(others, opts)
 }
 
 priv fun runNative(c: Compiled, args: [string]): int {
@@ -976,6 +1026,9 @@ pub fun cliMain(argv: [string]): int {
     }
     if (first == "run") {
         return cmdRun(rest, opts)
+    }
+    if (first == "debug") {
+        return cmdDebug(rest, opts)
     }
     if (startsWith(first, "-")) {
         eprint("error: unknown option `${first}`")

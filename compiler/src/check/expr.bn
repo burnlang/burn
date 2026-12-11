@@ -5,6 +5,7 @@ import "builtins.bn"
 import "calls.bn"
 import "check.bn"
 import "closures.bn"
+import "debug.bn"
 import "generics.bn"
 import "hazards.bn"
 import "hir.bn"
@@ -2099,7 +2100,7 @@ fun tryExpr(c: Checker, x: Expr, span: SrcSpan): HExpr {
             return errExpr()
         }
         var test = rt("IsType", [tmp, tid(from), tid(parts[1])], T_BOOL)
-        stmts.push(HStmt.If(test, [HStmt.Return(hexpr(HKind.NewStruct(rparts[1], [conv]), rt0))], []))
+        stmts.push(HStmt.If(test, debugReturns(c, [HStmt.Return(hexpr(HKind.NewStruct(rparts[1], [conv]), rt0))]), []))
         var okTy = onlyField(c, parts[0])
         return hexpr(HKind.Seq(stmts, hexpr(HKind.GetField(retype(tmp, parts[0]), 0), okTy)), okTy)
     }
@@ -2112,7 +2113,7 @@ fun tryExpr(c: Checker, x: Expr, span: SrcSpan): HExpr {
             return errExpr()
         }
         var isNull = equality(c, true, tmp, hexpr(HKind.Null, T_NULL), span)
-        stmts.push(HStmt.If(isNull, [HStmt.Return(hexpr(HKind.Null, rt0))], []))
+        stmts.push(HStmt.If(isNull, debugReturns(c, [HStmt.Return(hexpr(HKind.Null, rt0))]), []))
         return hexpr(HKind.Seq(stmts, payloadConv(c, tmp, from, fk.inner)), fk.inner)
     }
     c.error(span, "`?` works on a Result or an optional value, not on ${c.show(from)}")

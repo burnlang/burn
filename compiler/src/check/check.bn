@@ -201,6 +201,7 @@ pub def type FnCtx {
     [Capture] captures
     int unsafeDepth
     int unsafeUses
+    int debugSlot = -1
 }
 
 /** An `asm` block of the program: the targets it has code for, whether it has an `else` section, and where it is. */
@@ -591,6 +592,8 @@ pub def struct Checker(loaded: Loaded) {
     [string] strings = []
     {string: int} stringIds = {}
     [string] locs = []
+    bool debug = false
+    [int] debugFns = []
     {string: int} locIds = {}
     {string: int} lambdas = {}
     {string: int} anon = {}
