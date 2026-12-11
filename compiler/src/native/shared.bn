@@ -501,10 +501,29 @@ pub fun cSymbol(f: HFunc, t: AsmTarget): string? {
         return exported
     }
     var ext = f.external
-    if (ext is External.C) {
+    if (ext is External.C && ext.lib == "" && !ext.pointer) {
         return cName(ext, t)
     }
     return null
+}
+
+/** The library an `@Extern(lib: ...)` function comes from on target `t`, or "" for a C function linked into the program. */
+pub fun cLib(ext: External?, t: AsmTarget): string {
+    if (ext is External.C) {
+        if (t.macos) {
+            return ext.macosLib
+        }
+        if (t.windows) {
+            return ext.windowsLib
+        }
+        return ext.lib
+    }
+    return ""
+}
+
+/** Whether `ext` is an `@Extern(pointer: true)` function, which calls the C function at the address in its first argument. */
+pub fun cPointer(ext: External): bool {
+    return ext is External.C && ext.pointer
 }
 
 /** The space for the program's global variables after the label `name`, with a C symbol at each one marked `@Extern`. */
@@ -612,7 +631,7 @@ pub fun log2Exact(d: int): int {
 }
 
 /** The name of C function `ext` on target `t`. */
-pub fun cName(ext: External, t: AsmTarget): string {
+pub fun cName(ext: External?, t: AsmTarget): string {
     if (ext is External.C) {
         if (t.macos) {
             return ext.macos

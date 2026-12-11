@@ -323,6 +323,13 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
                 put("${glob("burn_libfn_${i}")}burn_libfn_${i}:\n")
                 textBytes(ext.name)
             }
+            var lib = cLib(ext, t)
+            if (lib != "") {
+                put("${glob("burn_dynlib_${i}")}burn_dynlib_${i}:\n")
+                textBytes(lib)
+                put("${glob("burn_dynsym_${i}")}burn_dynsym_${i}:\n")
+                textBytes(cName(ext, t))
+            }
         }
         if (len(p.libs) > 0) {
             for k in 0..len(exps) {
@@ -392,6 +399,11 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             put(".bss\n")
         }
         put(".p2align 4\n")
+        for i in 0..len(p.funcs) {
+            if (cLib(p.funcs[i].external, t) != "") {
+                put("${glob("burn_dyn_${i}")}burn_dyn_${i}:\n    .zero 8\n")
+            }
+        }
         put(glob(globSym) + globalsData(p, globSym, t.prefix))
         if (!t.macos && !t.windows) {
             put(".section .note.GNU-stack,\"\",@progbits\n")
@@ -420,7 +432,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             return
         }
         if (ext is External.C) {
-            cImport(f, cName(ext, t))
+            cImport(f, fid, cName(ext, t), cLib(ext, t), ext.pointer)
             return
         }
         e("push rbp")
@@ -488,57 +500,94 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         }
     }
 
-    fun cImportWin(f: HFunc, name: string) {
+    /**
+     * Puts the address of the C function to call in r11, for a function that does not call a linked symbol: the
+     * first argument of a `pointer` function, or the function of a library, looked up through `burn_dl_resolve` on
+     * the first call and kept in `burn_dyn_<fid>`. Gives the call instruction, which calls `name` otherwise.
+     */
+    fun cCallee(f: HFunc, fid: int, name: string, lib: string, pointer: bool): string {
+        if (pointer) {
+            e("mov r11, qword ptr [rbp + ${16 + 8 * (f.params - 1)}]")
+            return "call r11"
+        }
+        if (lib == "") {
+            return callTarget(name)
+        }
+        e("mov r11, qword ptr [rip + burn_dyn_${fid}]")
+        e("test r11, r11")
+        e("jnz burn_dyn_ok_${fid}")
+        e("lea rdi, [rip + burn_dynlib_${fid}]")
+        e("lea rsi, [rip + burn_dynsym_${fid}]")
+        e(callTarget("burn_dl_resolve"))
+        e("mov qword ptr [rip + burn_dyn_${fid}], rax")
+        e("mov r11, rax")
+        lbl("burn_dyn_ok_${fid}")
+        return "call r11"
+    }
+
+    fun cImportWin(f: HFunc, fid: int, name: string, lib: string, pointer: bool) {
         e("push rbp")
         e("mov rbp, rsp")
+        e("and rsp, -16")
+        var call = cCallee(f, fid, name, lib, pointer)
+        var first = 0
+        if (pointer) {
+            first = 1
+        }
         var np = f.params
+        var nc = np - first
         var floats = cFloatParams(p.checker, f)
         var extra = 0
-        if (np > 4) {
-            extra = np - 4
+        if (nc > 4) {
+            extra = nc - 4
         }
-        e("and rsp, -16")
         e("sub rsp, ${(32 + 8 * extra + 15) / 16 * 16}")
-        for i in 0..np {
+        for i in first..np {
             var at = "qword ptr [rbp + ${16 + 8 * (np - 1 - i)}]"
-            if (i >= 4) {
+            var k = i - first
+            if (k >= 4) {
                 e("mov rax, ${at}")
-                e("mov qword ptr [rsp + ${32 + 8 * (i - 4)}], rax")
+                e("mov qword ptr [rsp + ${32 + 8 * (k - 4)}], rax")
             } else {
-                e("mov ${WIN_REGS[i]}, ${at}")
+                e("mov ${WIN_REGS[k]}, ${at}")
                 if (floats[i]) {
-                    e("movq xmm${i}, ${at}")
+                    e("movq xmm${k}, ${at}")
                 }
             }
         }
-        e(callTarget(name))
+        e(call)
         cResult(f)
         e("leave")
         e("ret")
     }
 
-    fun cImport(f: HFunc, name: string) {
-        if (t.windows && !startsWith(name, "burn_")) {
-            cImportWin(f, name)
+    fun cImport(f: HFunc, fid: int, name: string, lib: string, pointer: bool) {
+        if (t.windows && (lib != "" || pointer || !startsWith(name, "burn_"))) {
+            cImportWin(f, fid, name, lib, pointer)
             return
         }
         e("push rbp")
         e("mov rbp, rsp")
+        e("and rsp, -16")
+        var call = cCallee(f, fid, name, lib, pointer)
+        var first = 0
+        if (pointer) {
+            first = 1
+        }
         var np = f.params
         var floats = cFloatParams(p.checker, f)
         var nints = 0
-        for i in 0..np {
+        for i in first..np {
             if (!floats[i]) {
                 nints += 1
             }
         }
-        e("and rsp, -16")
         if (nints > 6) {
             e("sub rsp, ${(8 * (nints - 6) + 15) / 16 * 16}")
         }
         var ni = 0
         var nf = 0
-        for i in 0..np {
+        for i in first..np {
             var at = "qword ptr [rbp + ${16 + 8 * (np - 1 - i)}]"
             if (floats[i]) {
                 e("movq xmm${nf}, ${at}")
@@ -553,7 +602,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             }
         }
         e("mov eax, ${nf}")
-        e(callTarget(name))
+        e(call)
         cResult(f)
         e("leave")
         e("ret")

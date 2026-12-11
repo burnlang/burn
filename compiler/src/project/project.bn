@@ -35,6 +35,7 @@ pub def type Manifest {
     string? output
     bool std
     [Dependency] dependencies
+    [string] link
 }
 
 pub def type Locked {
@@ -378,6 +379,22 @@ pub fun parseManifest(src: string, err: Problem): Manifest? {
         err.set("`package.std` must be true or false")
         return null
     }
+    [string] link = []
+    var linkValue = lookup(pkg, "link")
+    if (linkValue != null) {
+        if (!(linkValue is TomlValue.Array)) {
+            err.set("`package.link` must be a list, like [\"vendor/fast.o\", \"-lsqlite3\"]")
+            return null
+        }
+        for it in linkValue.items {
+            var s = textOf(it)
+            if (s == null) {
+                err.set("`package.link` must be a list of files and linker options in quotes")
+                return null
+            }
+            link.push(s)
+        }
+    }
     [Dependency] dependencies = []
     var deps = lookup(doc.table, "dependencies")
     if (deps != null) {
@@ -430,7 +447,8 @@ pub fun parseManifest(src: string, err: Problem): Manifest? {
         main: main,
         output: textOf(lookup(pkg, "output")),
         std: std,
-        dependencies: dependencies
+        dependencies: dependencies,
+        link: link
     }
 }
 

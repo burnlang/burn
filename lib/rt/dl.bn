@@ -1,0 +1,218 @@
+/**
+ * Shared libraries loaded while a program runs: `.so` files on Linux, `.dylib` files on macOS and `.dll` files on
+ * Windows. `@Extern(lib: ...)` functions find their C function through `burn_dl_resolve` the first time they are
+ * called, and `std/dynlib` opens libraries by name with the other functions here.
+ */
+import "core.bn"
+import "fmt.bn"
+import "heap.bn"
+import "io.bn"
+import "sys.bn"
+import "text.bn"
+
+@Extern("dlopen", windows: "burn_rt_unavailable")
+fun cDlopen(path: int, flags: int): int
+
+@Extern("dlsym", windows: "GetProcAddress")
+fun cDlsymIn(handle: int, name: int): int
+
+@Extern("dlclose", windows: "FreeLibrary")
+fun cDlclose(handle: int): Int32
+
+@Extern("dlerror", windows: "burn_rt_unavailable")
+fun cDlerror(): int
+
+@Extern("burn_rt_unavailable", windows: "LoadLibraryA")
+fun cLoadLibrary(path: int): int
+
+@Extern("burn_rt_unavailable", windows: "GetLastError")
+fun cLastError(): Int32
+
+@Extern("strlen")
+fun cStrlenDl(s: int): int
+
+@Extern("free")
+fun cFreeDl(p: int): void
+
+@Extern("memcpy")
+fun cMemcpyDl(to: int, from: int, n: int): int
+
+const RTLD_NOW = 2
+
+var dlLast = ""
+
+unsafe fun fromC(p: int): string {
+    if (p == 0) {
+        return ""
+    }
+    return textOf(lossyText(p, cStrlenDl(p)))
+}
+
+unsafe fun toC(s: string): int {
+    var t = s
+    return cString(__addr(t) + STR_BYTES, ld64(__addr(t) + STR_LEN))
+}
+
+unsafe fun systemError(): string {
+    if (isWindows()) {
+        var code = cLastError() as int
+        if (code == 126) {
+            return "the library, or a library it needs, was not found"
+        }
+        if (code == 127) {
+            return "the function was not found"
+        }
+        if (code == 193) {
+            return "the file is not a library for this processor"
+        }
+        return "Windows error ${code}"
+    }
+    var text = fromC(cDlerror())
+    if (text == "") {
+        return "unknown error"
+    }
+    return text
+}
+
+/** Whether `name` names a file rather than a library: it has a folder or the extension of a library. */
+fun isFileName(name: string): bool {
+    var l = lower(name)
+    return contains(name, "/") || contains(name, "\\") || endsWith(l, ".so") || contains(l, ".so.") || endsWith(l, ".dylib") || endsWith(l, ".dll")
+}
+
+/** The files to try for the library `name`, in order: `sqlite3` is `libsqlite3.so`, `libsqlite3.dylib` or `sqlite3.dll`. */
+unsafe fun libraryFiles(name: string): [string] {
+    [string] out = []
+    if (isFileName(name)) {
+        out.push(name)
+        return out
+    }
+    var base = name
+    if (!startsWith(name, "lib")) {
+        base = "lib" + name
+    }
+    if (isWindows()) {
+        out.push(name + ".dll")
+        out.push(base + ".dll")
+    } else if (isMacos()) {
+        out.push(base + ".dylib")
+        out.push("/opt/homebrew/lib/" + base + ".dylib")
+        out.push("/usr/local/lib/" + base + ".dylib")
+        out.push("/System/Library/Frameworks/" + name + ".framework/" + name)
+    } else {
+        out.push(base + ".so")
+        for v in 0..10 {
+            out.push("${base}.so.${v}")
+        }
+    }
+    return out
+}
+
+unsafe fun openFile(path: string): int {
+    var h = 0
+    if (isWindows()) {
+        var c = toC(replace(path, "/", "\\"))
+        h = cLoadLibrary(c)
+        cFreeDl(c)
+        return h
+    }
+    var c = toC(path)
+    h = cDlopen(c, RTLD_NOW)
+    cFreeDl(c)
+    return h
+}
+
+unsafe fun missing(text: string): bool {
+    return contains(text, "No such file") || contains(text, "not found") || contains(text, "no such file") || contains(text, "image not found")
+}
+
+/** Opens the library `name`, trying each of its files; 0 and an error in `dlLast` when none can be opened. */
+unsafe fun openLibrary(name: string): int {
+    var files = libraryFiles(name)
+    var first = ""
+    var better = ""
+    for f in files {
+        var h = openFile(f)
+        if (h != 0) {
+            dlLast = ""
+            return h
+        }
+        var e = systemError()
+        if (first == "") {
+            first = e
+        }
+        if (better == "" && !missing(e)) {
+            better = e
+        }
+    }
+    if (better == "") {
+        better = first
+    }
+    if (len(files) > 4) {
+        dlLast = "cannot load the library `${name}` (tried ${files[0]}, ${files[1]}, ..., ${files[len(files) - 1]}): ${better}"
+    } else if (len(files) > 1) {
+        dlLast = "cannot load the library `${name}` (tried ${join(files, ", ")}): ${better}"
+    } else {
+        dlLast = "cannot load the library `${name}`: ${better}"
+    }
+    return 0
+}
+
+/** `std/dynlib`: opens the library named by the C string `name`, or gives 0. */
+@Extern("burn_dl_open")
+pub unsafe fun dlOpen(name: int): int {
+    return openLibrary(fromC(name))
+}
+
+/** `std/dynlib`: the address of the function or variable named by the C string `name` in a library, or 0. */
+@Extern("burn_dl_symbol")
+pub unsafe fun dlSymbol(handle: int, name: int): int {
+    var f = cDlsymIn(handle, name)
+    if (f == 0) {
+        dlLast = "the library has no symbol `${fromC(name)}`"
+    }
+    return f
+}
+
+/** `std/dynlib`: closes a library; 1 when that worked. */
+@Extern("burn_dl_close")
+pub unsafe fun dlClose(handle: int): int {
+    var r = cDlclose(handle) as int
+    if (isWindows()) {
+        if (r != 0) {
+            return 1
+        }
+        return 0
+    }
+    if (r == 0) {
+        return 1
+    }
+    return 0
+}
+
+/** `std/dynlib`: the last error of the functions above, as a C string in a block `Memory.free` gives back. */
+@Extern("burn_dl_error")
+pub unsafe fun dlError(): int {
+    var t = dlLast
+    var n = ld64(__addr(t) + STR_LEN)
+    var c = memAlloc(n + 1)
+    if (c != 0) {
+        cMemcpyDl(c, __addr(t) + STR_BYTES, n)
+    }
+    return c
+}
+
+/** Finds the C function `sym` of an `@Extern(lib: ...)` function in the library `lib`, or stops the program. */
+@Extern("burn_dl_resolve")
+pub unsafe fun dlResolve(lib: int, sym: int): int {
+    var name = fromC(lib)
+    var h = openLibrary(name)
+    if (h == 0) {
+        fatalError("${dlLast}, which has `${fromC(sym)}`", -1)
+    }
+    var f = cDlsymIn(h, sym)
+    if (f == 0) {
+        fatalError("the library `${name}` has no function `${fromC(sym)}`", -1)
+    }
+    return f
+}

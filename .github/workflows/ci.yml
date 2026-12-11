@@ -106,6 +106,18 @@ jobs:
             echo "failed:$failed"
             exit 1
           fi
+      - name: Native programs load DLLs and link object files
+        run: |
+          B="$PWD/burn-windows/bin/burn.exe"
+          mkdir dyn
+          gcc -shared tests/native/dynlib/plug.c -o dyn/plug.dll
+          "$B" build tests/native/dynlib/program.bn -o dyn/program
+          (cd dyn && ./program.exe > out.txt 2> err.txt || true)
+          tr -d '\r' < dyn/out.txt | diff - tests/native/dynlib/program.out
+          grep -q "has no function .not_in_the_library." dyn/err.txt
+          gcc -c tests/native/dynlib/plug.c -o dyn/plug.o
+          "$B" build tests/native/dynlib/linked.bn -o dyn/linked --link dyn/plug.o
+          test "$(./dyn/linked.exe | tr -d '\r')" = 42
 
   bootstrap:
     name: The Burn compiler builds itself from the seed

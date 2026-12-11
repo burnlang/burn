@@ -849,7 +849,7 @@ pub unsafe fun memOp(op: int, a: int, b: int, c: int): int {
     return 0
 }
 
-unsafe fun memAlloc(n: int): int {
+pub unsafe fun memAlloc(n: int): int {
     var size = n
     if (size < 0 || size > 9223372036854775807 - 32) {
         return 0

@@ -727,11 +727,15 @@ def struct Parser(toks: [Token]) {
     fun funDecl(inClass: bool): FunDecl? {
         var start = spanOf(peek())
         var isStatic = false
+        var isUnsafe = false
+        if (inClass && atUnsafeStatic()) {
+            advance()
+            isUnsafe = true
+        }
         if (inClass && atIdent("static")) {
             advance()
             isStatic = true
         }
-        var isUnsafe = false
         if (atUnsafeFun()) {
             advance()
             isUnsafe = true
@@ -777,6 +781,13 @@ def struct Parser(toks: [Token]) {
             tparams: tparams,
             isUnsafe: isUnsafe
         }
+    }
+
+    /** At `unsafe static fun`, the other order of `static unsafe fun`. */
+    fun atUnsafeStatic(): bool {
+        var n = peekAt(1)
+        var f = peekAt(2)
+        return atIdent("unsafe") && n.kind == Kind.Ident && n.text == "static" && !n.nl && (f.kind == Kind.Fun || f.kind == Kind.Async)
     }
 
     fun atUnsafeFun(): bool {
@@ -1179,7 +1190,7 @@ def struct Parser(toks: [Token]) {
                 methods.push(Method { vis: vis, decl: f })
                 continue
             }
-            var isMethod = at(Kind.Fun) || at(Kind.Async) || atUnsafeFun() || (atIdent("static") && (next == Kind.Fun || next == Kind.Async || (next == Kind.Ident && peekAt(1).text == "unsafe")))
+            var isMethod = at(Kind.Fun) || at(Kind.Async) || atUnsafeFun() || atUnsafeStatic() || (atIdent("static") && (next == Kind.Fun || next == Kind.Async || (next == Kind.Ident && peekAt(1).text == "unsafe")))
             if (isMethod) {
                 var f = funDecl(true)
                 if (f == null) {

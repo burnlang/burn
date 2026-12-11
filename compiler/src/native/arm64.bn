@@ -389,6 +389,13 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
                 put("${glob("burn_libfn_${i}")}burn_libfn_${i}:\n")
                 textBytes(ext.name)
             }
+            var lib = cLib(ext, t)
+            if (lib != "") {
+                put("${glob("burn_dynlib_${i}")}burn_dynlib_${i}:\n")
+                textBytes(lib)
+                put("${glob("burn_dynsym_${i}")}burn_dynsym_${i}:\n")
+                textBytes(cName(ext, t))
+            }
         }
         if (len(p.libs) > 0) {
             for k in 0..len(exps) {
@@ -456,6 +463,11 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
             out += ".bss\n"
         }
         out += ".p2align 4\n"
+        for k in 0..len(p.funcs) {
+            if (cLib(p.funcs[k].external, t) != "") {
+                put("${glob("burn_dyn_${k}")}burn_dyn_${k}:\n    .zero 8\n")
+            }
+        }
         put(glob(sym(globalsName(p))) + globalsData(p, sym(globalsName(p)), t.prefix))
         if (!t.macos) {
             out += ".section .note.GNU-stack,\"\",@progbits\n"
@@ -497,7 +509,7 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
             return
         }
         if (ext is External.C) {
-            cImport(f, cName(ext, t))
+            cImport(f, fid, cName(ext, t), cLib(ext, t), ext.pointer)
             return
         }
         var n = len(f.locals)
@@ -536,13 +548,32 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
     }
 
     /** The body of a function that C provides: loads the arguments from the stack into the registers C reads them from, and widens the result. */
-    fun cImport(f: HFunc, name: string) {
+    fun cImport(f: HFunc, fid: int, name: string, lib: string, pointer: bool) {
         e("stp x29, x30, [sp, #-16]!")
         e("mov x29, sp")
         var np = f.params
+        var first = 0
+        var direct = true
+        if (pointer) {
+            e("ldr x15, [x29, #${16 + 8 * (np - 1)}]")
+            first = 1
+            direct = false
+        } else if (lib != "") {
+            adr("x9", "burn_dyn_${fid}")
+            e("ldr x15, [x9]")
+            e("cbnz x15, burn_dyn_ok_${fid}")
+            adr("x0", "burn_dynlib_${fid}")
+            adr("x1", "burn_dynsym_${fid}")
+            call("burn_dl_resolve")
+            adr("x9", "burn_dyn_${fid}")
+            e("str x0, [x9]")
+            e("mov x15, x0")
+            lbl("burn_dyn_ok_${fid}")
+            direct = false
+        }
         var floats = cFloatParams(p.checker, f)
         var nints = 0
-        for i in 0..np {
+        for i in first..np {
             if (!floats[i]) {
                 nints += 1
             }
@@ -552,7 +583,7 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
         }
         var ni = 0
         var nf = 0
-        for i in 0..np {
+        for i in first..np {
             var off = 16 + 8 * (np - 1 - i)
             if (floats[i]) {
                 e("ldr d${nf}, [x29, #${off}]")
@@ -566,7 +597,11 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
                 ni += 1
             }
         }
-        call(name)
+        if (direct) {
+            call(name)
+        } else {
+            e("blr x15")
+        }
         e("mov sp, x29")
         var r = cRet(p.checker, f.ret)
         if (r is CRet.Float) {
