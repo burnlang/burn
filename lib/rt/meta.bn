@@ -57,7 +57,8 @@ priv const M_INFO = 48
 priv const M_NAME = 56
 priv const M_LOCS = 64
 priv const M_NLOCS = 72
-priv const M_SIZE = 80
+priv const M_SLOTS = 80
+priv const M_SIZE = 88
 
 /** The table in use, a block of `M_SIZE` bytes. */
 var current = 0
@@ -150,6 +151,13 @@ pub unsafe fun metaDecode(p: int, n: int): int {
             st64(descs + 8 * t, vars)
         }
     }
+    var slots = zalloc(8 * count + 8)
+    st64(m + M_SLOTS, slots)
+    for t in 0..count {
+        if (ld8(kinds + t) == D_RECORD && (ld64(bs + 8 * t) & 2) != 0) {
+            st64(slots + 8 * t, recordSlots(kinds, descs, ld64(descs + 8 * t)))
+        }
+    }
     var nl = ld32(at)
     at += 4
     var locs = zalloc(16 * nl + 8)
@@ -163,6 +171,71 @@ pub unsafe fun metaDecode(p: int, n: int): int {
     st64(m + M_NLOCS, nl)
     st64(m + M_INFO, typeInfo(m))
     return m
+}
+
+/**
+ * Where the fields of a packed record go: its size in bytes, then per field its offset with its number code
+ * (`NUM_*`, or 0 for an 8-byte value) in the upper 32 bits. Fields of sized number types other than `uint64` take
+ * their own size; the other fields come first, 8 bytes each in order, and the sized ones follow in order, each at a
+ * multiple of its size. The compiler lays out `def type` records the same way (`packedLayout` in the compiler).
+ */
+unsafe fun recordSlots(kinds: int, descs: int, fields: int): int {
+    var nf = ld64(fields)
+    var out = zalloc(8 + 8 * nf)
+    var at = HDR
+    for i in 0..nf {
+        if (sizedField(kinds, descs, ld64(fields + 8 + 24 * i)) == 0) {
+            st64(out + 8 + 8 * i, at)
+            at += 8
+        }
+    }
+    for i in 0..nf {
+        var code = sizedField(kinds, descs, ld64(fields + 8 + 24 * i))
+        if (code != 0) {
+            var size = sizedBytes(code)
+            at = (at + size - 1) & -size
+            st64(out + 8 + 8 * i, at | (code << 32))
+            at += size
+        }
+    }
+    at = (at + 7) & -8
+    if (at < HDR + 8) {
+        at = HDR + 8
+    }
+    st64(out, at)
+    return out
+}
+
+unsafe fun sizedField(kinds: int, descs: int, ft: int): int {
+    if (ld8(kinds + ft) == D_NUM) {
+        var code = ld64(descs + 8 * ft)
+        if (code != NUM_U64) {
+            return code
+        }
+    }
+    return 0
+}
+
+/** The layout of record `t` when it is packed (see `recordSlots`), or 0 when its fields are 8 bytes each. */
+pub unsafe fun slotsOf(t: int): int {
+    var m = metaCurrent()
+    if (t < 0 || t >= ld64(m + M_COUNT)) {
+        return 0
+    }
+    var s = ld64(m + M_SLOTS)
+    if (s == 0) {
+        return 0
+    }
+    return ld64(s + 8 * t)
+}
+
+/** The offset of field `i` of a record of type `t` from the start of the object, with its number code above bit 32. */
+pub unsafe fun fieldSlot(t: int, i: int): int {
+    var s = slotsOf(t)
+    if (s == 0) {
+        return HDR + 8 * i
+    }
+    return ld64(s + 8 + 8 * i)
 }
 
 unsafe fun recordImpls(m: int, t: int, impls: int) {
@@ -321,7 +394,7 @@ unsafe fun findManagedFields(t: int): int {
         } else {
             for i in 0..nf {
                 if (managed(fieldType(t, i))) {
-                    mask = mask | (1 << i)
+                    mask = mask | (1 << (((fieldSlot(t, i) & 4294967295) - HDR) >> 3))
                 }
             }
         }

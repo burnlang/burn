@@ -2,6 +2,7 @@ import "../check/check.bn"
 import "../check/types.bn"
 import "../vm/compile.bn"
 import "../vm/module.bn"
+import "shared.bn"
 
 priv fun u32(out: [int], v: int) {
     out.push(v & 255)
@@ -18,7 +19,7 @@ priv fun text(out: [int], s: string) {
     }
 }
 
-priv fun desc(out: [int], d: Desc) {
+priv fun desc(out: [int], d: Desc, packed: bool) {
     if (d is Desc.Error) {
         out.push(0)
     } else if (d is Desc.Void) {
@@ -53,11 +54,14 @@ priv fun desc(out: [int], d: Desc) {
     } else if (d is Desc.Record) {
         out.push(13)
         text(out, d.name)
+        var flags = 0
         if (d.isClass) {
-            out.push(1)
-        } else {
-            out.push(0)
+            flags = 1
         }
+        if (packed) {
+            flags += 2
+        }
+        out.push(flags)
         u32(out, len(d.fields))
         for f in d.fields {
             text(out, f.name)
@@ -89,7 +93,7 @@ pub fun encodeMeta(c: Checker): [int] {
     var n = c.types.count()
     u32(out, n)
     for t in 0..n {
-        desc(out, descOf(c.types, t))
+        desc(out, descOf(c.types, t), packedIndex(c, t) >= 0)
     }
     u32(out, len(c.locs))
     for l in c.locs {

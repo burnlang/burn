@@ -1204,7 +1204,8 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
             return true
         }
         if (k is HKind.GetField) {
-            return k.obj.kind is HKind.Local
+            var c = fieldPlace(p.checker, k.obj.ty, k.index).code
+            return k.obj.kind is HKind.Local && (c < 0 || c == F32)
         }
         if (k is HKind.Binary) {
             var op = k.op
@@ -1250,8 +1251,13 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
         }
         if (k is HKind.GetField) {
             var o = k.obj.kind
-            if (o is HKind.Local) {
-                mem("ldr", r, objBase(o.slot), 16 + 8 * k.index)
+            var pl = fieldPlace(p.checker, k.obj.ty, k.index)
+            if (o is HKind.Local && pl.code == F32) {
+                var s = "s" + substring(r, 1, len(r))
+                e("ldr ${s}, [${objBase(o.slot)}, #${pl.at}]")
+                e("fcvt ${r}, ${s}")
+            } else if (o is HKind.Local) {
+                mem("ldr", r, objBase(o.slot), pl.at)
             }
             return
         }
@@ -1396,25 +1402,33 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
             newObject(k.args, k.ty, "StructNew", -1, false)
         } else if (k is HKind.GetField) {
             expr(k.obj)
-            mem("ldr", "x0", "x0", 16 + 8 * k.index)
+            loadField("x0", fieldPlace(p.checker, k.obj.ty, k.index))
         } else if (k is HKind.SetField) {
-            var at = 16 + 8 * k.index
+            var pl = fieldPlace(p.checker, k.obj.ty, k.index)
+            var at = pl.at
             var ok2 = k.obj.kind
-            if (ok2 is HKind.Local && fpure(k.value, 0)) {
+            var vk = k.value.kind
+            if (ok2 is HKind.Local && pl.code == F32 && vk is HKind.Rt && vk.name == "F32Round" && len(vk.args) == 1 && fpure(vk.args[0], 0)) {
+                fx(vk.args[0], 0)
+                e("fcvt s0, d0")
+                e("str s0, [${objBase(ok2.slot)}, #${at}]")
+                e("fcvt d0, s0")
+                e("fmov x0, d0")
+            } else if (ok2 is HKind.Local && pl.code < 0 && fpure(k.value, 0)) {
                 fx(k.value, 0)
                 mem("str", "d0", objBase(ok2.slot), at)
                 e("fmov x0, d0")
             } else if (isSimple(k.value)) {
                 expr(k.obj)
                 simpleLoad(k.value, "x1")
-                mem("str", "x1", "x0", at)
+                storeField("x0", pl, "x1")
                 e("mov x0, x1")
             } else {
                 expr(k.obj)
                 pushReg("x0")
                 expr(k.value)
                 popReg("x1")
-                mem("str", "x0", "x1", at)
+                storeField("x1", pl, "x0")
             }
         } else if (k is HKind.NewArray) {
             newObject(k.items, k.ty, "ArrNew", packedElemOf(p.checker, k.ty), true)
@@ -1441,11 +1455,8 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
     /** A struct or array: the values go into a stack area first, then into the new object's fields or elements. */
     /** Like `inlineStructAlloc` on x86-64: a struct from the free list or the slab while the allocation budget lasts, in x0, then a jump to `done`; otherwise falls through to the runtime call. */
     fun inlineStructAlloc(tid: int, n: int, done: string) {
-        var count = n
-        if (count < 1) {
-            count = 1
-        }
-        var used = 16 + 8 * count
+        var used = structBytes(p.checker, tid, n)
+        var packed = packedIndex(p.checker, tid) >= 0
         var sz = (used + 15) & -16
         if (sz > 256) {
             return
@@ -1490,14 +1501,67 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
         e("mov w9, #4")
         e("strb w9, [x0, #2]")
         lbl(plain)
-        if (n == 0) {
-            e("str xzr, [x0, #16]")
-        }
-        if (used < sz) {
-            e("str xzr, [x0, #${used}]")
+        if (packed) {
+            var z = 16
+            while (z < sz) {
+                e("str xzr, [x0, #${z}]")
+                z += 8
+            }
+        } else {
+            if (n == 0) {
+                e("str xzr, [x0, #16]")
+            }
+            if (used < sz) {
+                e("str xzr, [x0, #${used}]")
+            }
         }
         e("b ${done}")
         lbl(slow)
+    }
+
+    /** Loads the field at `pl` of the object in register `base` into x0. */
+    fun loadField(base: string, pl: FieldPlace) {
+        var m = "[${base}, #${pl.at}]"
+        var c = pl.code
+        if (c < 0) {
+            mem("ldr", "x0", base, pl.at)
+        } else if (c == I8) {
+            e("ldrsb x0, ${m}")
+        } else if (c == U8) {
+            e("ldrb w0, ${m}")
+        } else if (c == I16) {
+            e("ldrsh x0, ${m}")
+        } else if (c == U16) {
+            e("ldrh w0, ${m}")
+        } else if (c == I32) {
+            e("ldrsw x0, ${m}")
+        } else if (c == U32) {
+            e("ldr w0, ${m}")
+        } else {
+            e("ldr s0, ${m}")
+            e("fcvt d0, s0")
+            e("fmov x0, d0")
+        }
+    }
+
+    /** Stores register `v` (an x register other than x16) into the field at `pl` of the object in register `base`. */
+    fun storeField(base: string, pl: FieldPlace, v: string) {
+        var m = "[${base}, #${pl.at}]"
+        var w = "w" + substring(v, 1, len(v))
+        var c = pl.code
+        if (c < 0) {
+            mem("str", v, base, pl.at)
+        } else if (c == I8 || c == U8) {
+            e("strb ${w}, ${m}")
+        } else if (c == I16 || c == U16) {
+            e("strh ${w}, ${m}")
+        } else if (c == I32 || c == U32) {
+            e("str ${w}, ${m}")
+        } else {
+            e("fmov d16, ${v}")
+            e("fcvt s16, d16")
+            e("str s16, ${m}")
+        }
     }
 
     fun newObject(items: [HExpr], ty: int, rt: string, elem: int, isArray: bool): void {
@@ -1522,7 +1586,7 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
         for i in 0..n {
             mem("ldr", "x9", "sp", 8 * i)
             if (!isArray) {
-                mem("str", "x9", "x0", 16 + 8 * i)
+                storeField("x0", fieldPlace(p.checker, ty, i), "x9")
             } else if (elem < 0) {
                 mem("str", "x9", "x2", 8 * i)
             } else if (elem == F32) {
