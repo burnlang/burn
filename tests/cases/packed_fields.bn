@@ -1,0 +1,58 @@
+import "std/json"
+
+def type Mixed {
+    uint8 tag
+    string name
+    float32 x
+    int16 small
+    int big
+    int32 mid
+    bool ok
+    [string] items
+    uint32 u
+    int8 neg
+    float32 y
+}
+
+def type Pair {
+    float32 a
+    float32 b
+}
+
+def type Holder {
+    Mixed? m
+    int32 n
+}
+
+fun main() {
+    var m = Mixed { tag: 200, name: "burn", x: 1.5, small: -1234, big: 1 << 40, mid: -70000, ok: true, items: ["a", "b"], u: 4000000000, neg: -5, y: -0.25 }
+    print(m)
+    print(m.tag, m.name, m.x, m.small, m.big, m.mid, m.ok, m.items, m.u, m.neg, m.y)
+    m.tag = 7
+    m.x = m.x * 3.0
+    m.small -= 1
+    m.mid = m.mid * 2
+    m.neg = -128
+    m.u += 1
+    m.y = m.y + m.x
+    m.items.push("c")
+    print(m)
+    var n = Mixed { tag: 7, name: "burn", x: 4.5, small: -1235, big: 1 << 40, mid: -140000, ok: true, items: ["a", "b", "c"], u: 4000000001, neg: -128, y: 4.25 }
+    print(m == n)
+    [Pair] ps = []
+    for i in 0..10 {
+        ps.push(Pair { a: i as float32, b: (i * 2) as float32 / 3.0 })
+    }
+    var s = 0.0
+    for p in ps {
+        s += p.a + p.b
+    }
+    print(s, ps[3])
+    var h = Holder { m: m, n: 42 }
+    print(h.n, h.m?.name)
+    print(fieldNames(m))
+    print(getField(m, "mid"), getField(m, "y"))
+    setField(m, "small", 99)
+    print(m.small)
+    print(toJSON(ps[1]))
+}

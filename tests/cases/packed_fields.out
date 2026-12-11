@@ -1,0 +1,10 @@
+Mixed { tag: 200, name: "burn", x: 1.5, small: -1234, big: 1099511627776, mid: -70000, ok: true, items: ["a", "b"], u: 4000000000, neg: -5, y: -0.25 }
+200 burn 1.5 -1234 1099511627776 -70000 true ["a", "b"] 4000000000 -5 -0.25
+Mixed { tag: 7, name: "burn", x: 4.5, small: -1235, big: 1099511627776, mid: -140000, ok: true, items: ["a", "b", "c"], u: 4000000001, neg: -128, y: 4.25 }
+true
+75.00000023841858 Pair { a: 3.0, b: 2.0 }
+42 burn
+["tag", "name", "x", "small", "big", "mid", "ok", "items", "u", "neg", "y"]
+-140000 4.25
+-1235
+{"a":1.0,"b":0.6666667}

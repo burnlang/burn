@@ -348,6 +348,122 @@ pub fun packedElemOf(c: Checker, arr: int): int {
     return -1
 }
 
+/** Where a field is in a struct object in native code: its offset from the start, and its number code (`I8`...) or -1. */
+pub def type FieldPlace {
+    int at
+    int code
+}
+
+/** The sized number code (`I8`...`F32`, not `U64`) of field type `t`, or -1 when the field takes 8 bytes. */
+fun sizedCode(c: Checker, t: int): int {
+    var k = c.types.kindOf(t)
+    if (k is Ty.Num && k.code != U64) {
+        return k.code
+    }
+    return -1
+}
+
+/** How many bytes a number of sized type `code` takes. */
+pub fun codeBytes(code: int): int {
+    if (code == I8 || code == U8) {
+        return 1
+    }
+    if (code == I16 || code == U16) {
+        return 2
+    }
+    return 4
+}
+
+/**
+ * Whether native code stores record `ri` packed: a `def type` (never extended, so a field is at the same place in
+ * every object that has it) with a field of a sized number type, which then takes its own size instead of 8 bytes.
+ * Closures, cells and enum variants keep 8 bytes per field.
+ */
+pub fun packedRecord(c: Checker, ri: int): bool {
+    var r = c.types.records[ri]
+    if (r.isClass || r.parent != null || startsWith(r.name, "<") || contains(r.name, ".")) {
+        return false
+    }
+    var sized = false
+    for f in r.fields {
+        if (startsWith(f.name, "<")) {
+            return false
+        }
+        if (sizedCode(c, f.ty) >= 0) {
+            sized = true
+        }
+    }
+    return sized
+}
+
+/** The record index of type `ty` when native code stores it packed, or -1. */
+pub fun packedIndex(c: Checker, ty: int): int {
+    var k = c.types.kindOf(ty)
+    if (k is Ty.Optional) {
+        k = c.types.kindOf(k.inner)
+    }
+    if (k is Ty.Record && packedRecord(c, k.index)) {
+        return k.index
+    }
+    return -1
+}
+
+/**
+ * The places of the fields of a packed record, then its size in bytes: the fields that take 8 bytes first, in order,
+ * then the sized ones in order, each at a multiple of its size. The runtime lays them out the same way (`recordSlots`).
+ */
+pub fun packedLayout(c: Checker, ri: int): [FieldPlace] {
+    var r = c.types.records[ri]
+    [FieldPlace] out = []
+    var at = 16
+    for f in r.fields {
+        out.push(FieldPlace { at: 0, code: sizedCode(c, f.ty) })
+    }
+    for p in out {
+        if (p.code < 0) {
+            p.at = at
+            at += 8
+        }
+    }
+    for p in out {
+        if (p.code >= 0) {
+            var size = codeBytes(p.code)
+            at = (at + size - 1) & -size
+            p.at = at
+            at += size
+        }
+    }
+    at = (at + 7) & -8
+    if (at < 24) {
+        at = 24
+    }
+    out.push(FieldPlace { at: at, code: -1 })
+    return out
+}
+
+/** Where field `i` of an object of type `ty` is. */
+pub fun fieldPlace(c: Checker, ty: int, i: int): FieldPlace {
+    var ri = packedIndex(c, ty)
+    if (ri < 0) {
+        return FieldPlace { at: 16 + 8 * i, code: -1 }
+    }
+    return packedLayout(c, ri)[i]
+}
+
+/** The bytes a struct object of type `ty` with `n` fields takes before rounding, header included. */
+pub fun structBytes(c: Checker, ty: int, n: int): int {
+    var ri = packedIndex(c, ty)
+    if (ri >= 0) {
+        var l = packedLayout(c, ri)
+        return l[len(l) - 1].at
+    }
+    var count = n
+    if (count < 1) {
+        count = 1
+    }
+    return 16 + 8 * count
+}
+
 /** The checker code of a numeric type given as an `Int` argument, or -1, like `Num::from_code`. */
 pub fun numCodeArg(x: HExpr): int {
     var k = x.kind

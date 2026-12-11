@@ -1280,11 +1280,8 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
      * Jumps to `done` with the object in rax, or falls through to the runtime call.
      */
     fun inlineStructAlloc(tid: int, n: int, done: string) {
-        var count = n
-        if (count < 1) {
-            count = 1
-        }
-        var used = 16 + 8 * count
+        var used = structBytes(p.checker, tid, n)
+        var packed = packedIndex(p.checker, tid) >= 0
         var sz = (used + 15) & -16
         if (sz > 256) {
             return
@@ -1321,11 +1318,19 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         e("jz ${plain}")
         e("mov byte ptr [rax + 2], 4")
         lbl(plain)
-        if (n == 0) {
-            e("mov qword ptr [rax + 16], 0")
-        }
-        if (used < sz) {
-            e("mov qword ptr [rax + ${used}], 0")
+        if (packed) {
+            var z = 16
+            while (z < sz) {
+                e("mov qword ptr [rax + ${z}], 0")
+                z += 8
+            }
+        } else {
+            if (n == 0) {
+                e("mov qword ptr [rax + 16], 0")
+            }
+            if (used < sz) {
+                e("mov qword ptr [rax + ${used}], 0")
+            }
         }
         e("jmp ${done}")
         lbl(slow)
@@ -1421,7 +1426,8 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             return true
         }
         if (k is HKind.GetField) {
-            return k.obj.kind is HKind.Local
+            var c = fieldPlace(p.checker, k.obj.ty, k.index).code
+            return k.obj.kind is HKind.Local && (c < 0 || c == F32)
         }
         if (k is HKind.Binary) {
             var op = k.op
@@ -1449,16 +1455,22 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         }
         if (k is HKind.GetField) {
             var o = k.obj.kind
-            if (o is HKind.Local) {
-                var base = loc(o.slot)
-                if (startsWith(base, "qword")) {
-                    e("mov rax, ${base}")
-                    base = "rax"
-                }
-                return "qword ptr [${base} + ${16 + 8 * k.index}]"
+            var pl = fieldPlace(p.checker, k.obj.ty, k.index)
+            if (o is HKind.Local && pl.code < 0) {
+                return "qword ptr [${fieldBase(o.slot)} + ${pl.at}]"
             }
         }
         return ""
+    }
+
+    /** The register that holds the object in local `slot`, loading it into rax when it is on the stack. */
+    fun fieldBase(slot: int): string {
+        var base = loc(slot)
+        if (startsWith(base, "qword")) {
+            e("mov rax, ${base}")
+            return "rax"
+        }
+        return base
     }
 
     /** Computes float expression `x` (for which `fpure` holds) into xmm`d`. */
@@ -1485,6 +1497,13 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             return
         }
         if (k is HKind.GetField) {
+            var pl = fieldPlace(p.checker, k.obj.ty, k.index)
+            var o = k.obj.kind
+            if (pl.code == F32 && o is HKind.Local) {
+                e("movss ${r}, dword ptr [${fieldBase(o.slot)} + ${pl.at}]")
+                e("cvtss2sd ${r}, ${r}")
+                return
+            }
             e("movsd ${r}, ${foperand(x)}")
             return
         }
@@ -1678,16 +1697,24 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             var i = n - 1
             while (i >= 0) {
                 e("pop rcx")
-                e("mov qword ptr [rax + ${16 + 8 * i}], rcx")
+                storeField("rax", fieldPlace(p.checker, k.ty, i), "rcx")
                 i -= 1
             }
         } else if (k is HKind.GetField) {
             expr(k.obj)
-            e("mov rax, qword ptr [rax + ${16 + 8 * k.index}]")
+            loadField("rax", fieldPlace(p.checker, k.obj.ty, k.index))
         } else if (k is HKind.SetField) {
-            var at = 16 + 8 * k.index
+            var pl = fieldPlace(p.checker, k.obj.ty, k.index)
+            var at = pl.at
             var ok2 = k.obj.kind
-            if (ok2 is HKind.Local && fpure(k.value, 0)) {
+            var vk = k.value.kind
+            if (ok2 is HKind.Local && pl.code == F32 && vk is HKind.Rt && vk.name == "F32Round" && len(vk.args) == 1 && fpure(vk.args[0], 0)) {
+                fx(vk.args[0], 0)
+                e("cvtsd2ss xmm0, xmm0")
+                e("movss dword ptr [${fieldBase(ok2.slot)} + ${at}], xmm0")
+                e("cvtss2sd xmm0, xmm0")
+                e("movq rax, xmm0")
+            } else if (ok2 is HKind.Local && pl.code < 0 && fpure(k.value, 0)) {
                 fx(k.value, 0)
                 var base = loc(ok2.slot)
                 if (startsWith(base, "qword")) {
@@ -1699,14 +1726,14 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             } else if (isSimple(k.value)) {
                 expr(k.obj)
                 simpleLoad(k.value, "rcx")
-                e("mov qword ptr [rax + ${at}], rcx")
+                storeField("rax", pl, "rcx")
                 e("mov rax, rcx")
             } else {
                 expr(k.obj)
                 e("push rax")
                 expr(k.value)
                 e("pop rcx")
-                e("mov qword ptr [rcx + ${at}], rax")
+                storeField("rcx", pl, "rax")
             }
         } else if (k is HKind.NewArray) {
             newArray(k.ty, k.items)
@@ -1789,7 +1816,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         } else if (elem == U32) {
             e("mov eax, dword ptr [rdx + rcx*4]")
         } else {
-            e("cvtss2sd xmm0, dword ptr [rdx + rcx*4]\n    movq rax, xmm0")
+            e("movss xmm0, dword ptr [rdx + rcx*4]\n    cvtss2sd xmm0, xmm0\n    movq rax, xmm0")
         }
         if (checked) {
             indexCold(bad, "rax", loc)
@@ -1942,6 +1969,54 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
 
     fun packedElem(arr: int): int {
         return packedElemOf(p.checker, arr)
+    }
+
+    /** Loads the field at `pl` of the object in register `base` into rax. */
+    fun loadField(base: string, pl: FieldPlace) {
+        var m = "[${base} + ${pl.at}]"
+        var c = pl.code
+        if (c < 0) {
+            e("mov rax, qword ptr ${m}")
+        } else if (c == I8) {
+            e("movsx rax, byte ptr ${m}")
+        } else if (c == U8) {
+            e("movzx eax, byte ptr ${m}")
+        } else if (c == I16) {
+            e("movsx rax, word ptr ${m}")
+        } else if (c == U16) {
+            e("movzx eax, word ptr ${m}")
+        } else if (c == I32) {
+            e("movsxd rax, dword ptr ${m}")
+        } else if (c == U32) {
+            e("mov eax, dword ptr ${m}")
+        } else {
+            e("movss xmm0, dword ptr ${m}")
+            e("cvtss2sd xmm0, xmm0")
+            e("movq rax, xmm0")
+        }
+    }
+
+    /** Stores register `v` (rax or rcx) into the field at `pl` of the object in register `base`. */
+    fun storeField(base: string, pl: FieldPlace, v: string) {
+        var m = "[${base} + ${pl.at}]"
+        var c = pl.code
+        var low = "a"
+        if (v == "rcx") {
+            low = "c"
+        }
+        if (c < 0) {
+            e("mov qword ptr ${m}, ${v}")
+        } else if (c == I8 || c == U8) {
+            e("mov byte ptr ${m}, ${low}l")
+        } else if (c == I16 || c == U16) {
+            e("mov word ptr ${m}, ${low}x")
+        } else if (c == I32 || c == U32) {
+            e("mov dword ptr ${m}, e${low}x")
+        } else {
+            e("movq xmm1, ${v}")
+            e("cvtsd2ss xmm1, xmm1")
+            e("movss dword ptr ${m}, xmm1")
+        }
     }
 
     /** Adds `text` to the code that runs only on slow paths, after the function. */

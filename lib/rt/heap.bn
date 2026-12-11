@@ -601,14 +601,14 @@ unsafe fun children(p: int): int {
         }
         var nf = fieldCount(t)
         var n = (sizeOf(p) - HDR) / 8
-        if (nf < n) {
+        if (nf < n || slotsOf(t) != 0) {
             n = nf
         }
         var out = zalloc(8 + 8 * n)
         var c = 0
         for i in 0..n {
             if (managed(fieldType(t, i))) {
-                var w = ld64(p + HDR + 8 * i)
+                var w = ld64(p + (fieldSlot(t, i) & 4294967295))
                 if (w != 0) {
                     st64(out + 8 + 8 * c, w)
                     c += 1
@@ -711,12 +711,12 @@ unsafe fun dropChildren(o: int, ws: int) {
             return
         }
         var nf = fieldCount(t)
-        if (nf < n) {
+        if (nf < n || slotsOf(t) != 0) {
             n = nf
         }
         for i in 0..n {
             if (managed(fieldType(t, i))) {
-                dropChild(ws, ld64(o + HDR + 8 * i))
+                dropChild(ws, ld64(o + (fieldSlot(t, i) & 4294967295)))
             }
         }
         return
@@ -1159,14 +1159,14 @@ unsafe fun kidsOf(p: int): int {
             return kidBuf
         }
         var nf = fieldCount(t)
-        if (nf < n) {
+        if (nf < n || slotsOf(t) != 0) {
             n = nf
         }
         kidRoom(n)
         var c = 0
         for i in 0..n {
             if (managed(fieldType(t, i))) {
-                var w = ld64(p + HDR + 8 * i)
+                var w = ld64(p + (fieldSlot(t, i) & 4294967295))
                 if (w != 0) {
                     st64(kidBuf + 8 + 8 * c, w)
                     c += 1
@@ -1582,49 +1582,71 @@ pub unsafe fun arrayAt(p: int, i: int): int {
     if (code == 0) {
         return ld64(d + 8 * i)
     }
+    return loadSized(d + sizedBytes(code) * i, code)
+}
+
+pub unsafe fun arrayPut(p: int, i: int, v: int) {
+    var d = ld64(p + ARR_DATA)
+    var code = ld8(p + 3)
+    if (code == 0) {
+        st64(d + 8 * i, v)
+    } else {
+        storeSized(d + sizedBytes(code) * i, code, v)
+    }
+}
+
+/** How many bytes a number of sized type `code` (`NUM_*`, not `NUM_U64`) takes. */
+pub unsafe fun sizedBytes(code: int): int {
+    if (code == NUM_I8 || code == NUM_U8) {
+        return 1
+    }
+    if (code == NUM_I16 || code == NUM_U16) {
+        return 2
+    }
+    return 4
+}
+
+/** The number of sized type `code` stored at `a`, as a value: integers widened, float32 as the bits of a float. */
+pub unsafe fun loadSized(a: int, code: int): int {
     if (code == NUM_I8) {
-        var v = ld8(d + i)
+        var v = ld8(a)
         if (v >= 128) {
             return v - 256
         }
         return v
     }
     if (code == NUM_U8) {
-        return ld8(d + i)
+        return ld8(a)
     }
     if (code == NUM_I16) {
-        var v = ld16(d + 2 * i)
+        var v = ld16(a)
         if (v >= 32768) {
             return v - 65536
         }
         return v
     }
     if (code == NUM_U16) {
-        return ld16(d + 2 * i)
+        return ld16(a)
     }
     if (code == NUM_I32) {
-        return ld32s(d + 4 * i)
+        return ld32s(a)
     }
     if (code == NUM_U32) {
-        return ld32(d + 4 * i)
+        return ld32(a)
     }
-    return f32ToBits(ld32(d + 4 * i))
+    return f32ToBits(ld32(a))
 }
 
-/** Stores `v` as element `i` of array `p`, narrowing it like `array_put`. */
-pub unsafe fun arrayPut(p: int, i: int, v: int) {
-    var d = ld64(p + ARR_DATA)
-    var code = ld8(p + 3)
-    if (code == 0) {
-        st64(d + 8 * i, v)
-    } else if (code == NUM_I8 || code == NUM_U8) {
-        st8(d + i, v & 255)
+/** Stores value `v` at `a` as a number of sized type `code`. */
+pub unsafe fun storeSized(a: int, code: int, v: int) {
+    if (code == NUM_I8 || code == NUM_U8) {
+        st8(a, v & 255)
     } else if (code == NUM_I16 || code == NUM_U16) {
-        st16(d + 2 * i, v & 65535)
+        st16(a, v & 65535)
     } else if (code == NUM_I32 || code == NUM_U32) {
-        st32(d + 4 * i, v & 4294967295)
+        st32(a, v & 4294967295)
     } else {
-        st32(d + 4 * i, bitsToF32(v))
+        st32(a, bitsToF32(v))
     }
 }
 
@@ -1729,19 +1751,49 @@ pub unsafe fun structNew(t: int, n: int): int {
     if (count < 1) {
         count = 1
     }
+    var s = slotsOf(t)
+    if (s != 0) {
+        return allocObj(K_STRUCT, t, ld64(s))
+    }
     return allocObj(K_STRUCT, t, HDR + 8 * count)
 }
 
+/** How many fields struct object `p` has. */
 pub unsafe fun structLen(p: int): int {
+    var t = ld32(p + 4)
+    if (slotsOf(t) != 0) {
+        return fieldCount(t)
+    }
     return (sizeOf(p) - HDR) / 8
 }
 
+/** Field `i` of struct object `p`, widened like an array element when it is a sized number. */
 pub unsafe fun fieldOf(p: int, i: int): int {
-    return ld64(p + HDR + 8 * i)
+    var s = slotsOf(ld32(p + 4))
+    if (s == 0) {
+        return ld64(p + HDR + 8 * i)
+    }
+    var slot = ld64(s + 8 + 8 * i)
+    var code = slot >>> 32
+    if (code == 0) {
+        return ld64(p + (slot & 4294967295))
+    }
+    return loadSized(p + (slot & 4294967295), code)
 }
 
 pub unsafe fun setFieldOf(p: int, i: int, v: int) {
-    st64(p + HDR + 8 * i, v)
+    var s = slotsOf(ld32(p + 4))
+    if (s == 0) {
+        st64(p + HDR + 8 * i, v)
+        return
+    }
+    var slot = ld64(s + 8 + 8 * i)
+    var code = slot >>> 32
+    if (code == 0) {
+        st64(p + (slot & 4294967295), v)
+    } else {
+        storeSized(p + (slot & 4294967295), code, v)
+    }
 }
 
 /** A box of type `t` holding `v`, which the box takes over. */
