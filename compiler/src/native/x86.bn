@@ -1103,6 +1103,17 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             e("cmp rax, ${v}")
             return
         }
+        var ak0 = a.kind
+        var src = srcOperand(b, a)
+        if (src != null && ak0 is HKind.Local && !startsWith(loc(ak0.slot), "qword")) {
+            e("cmp ${loc(ak0.slot)}, ${src}")
+            return
+        }
+        if (src != null && !(b.kind is HKind.Local && ak0 is HKind.Local)) {
+            expr(a)
+            e("cmp rax, ${src}")
+            return
+        }
         var bk = b.kind
         var ak = a.kind
         if (ak is HKind.Local && bk is HKind.Local) {
@@ -1165,8 +1176,108 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         }
     }
 
+    /** The right operand of an integer instruction for `b`, when it needs no code: a 32-bit constant, or a local or global that evaluating `left` first cannot change. */
+    fun srcOperand(b: HExpr, left: HExpr): string? {
+        var k = b.kind
+        if (k is HKind.Int && k.value >= I32_MIN && k.value <= I32_MAX) {
+            return "${k.value}"
+        }
+        if (k is HKind.Local && !writes(left, k.slot)) {
+            return loc(k.slot)
+        }
+        if (k is HKind.Global && !writes(left, -1)) {
+            return global(k.id)
+        }
+        return null
+    }
+
+    /** `rax op src` for the integer operations that take any operand, or false. */
+    fun opWith(op: HBinOp, src: string): bool {
+        if (op is HBinOp.IAdd) {
+            e("add rax, ${src}")
+            overflow(op.loc)
+        } else if (op is HBinOp.ISub) {
+            e("sub rax, ${src}")
+            overflow(op.loc)
+        } else if (op is HBinOp.IMul) {
+            if (startsWith(src, "qword") || startsWith(src, "r")) {
+                e("imul rax, ${src}")
+            } else {
+                e("imul rax, rax, ${src}")
+            }
+            overflow(op.loc)
+        } else if (op is HBinOp.WAdd) {
+            e("add rax, ${src}")
+        } else if (op is HBinOp.WSub) {
+            e("sub rax, ${src}")
+        } else if (op is HBinOp.WMul) {
+            if (startsWith(src, "qword") || startsWith(src, "r")) {
+                e("imul rax, ${src}")
+            } else {
+                e("imul rax, rax, ${src}")
+            }
+        } else if (op is HBinOp.BitAnd) {
+            e("and rax, ${src}")
+        } else if (op is HBinOp.BitOr) {
+            e("or rax, ${src}")
+        } else if (op is HBinOp.BitXor) {
+            e("xor rax, ${src}")
+        } else if (op is HBinOp.ICmp) {
+            e("cmp rax, ${src}")
+            e("set${cc(op.cmp)} al")
+            e("movzx eax, al")
+        } else if (op is HBinOp.UCmp) {
+            e("cmp rax, ${src}")
+            e("set${ucc(op.cmp)} al")
+            e("movzx eax, al")
+        } else {
+            return false
+        }
+        return true
+    }
+
+    fun commutes(op: HBinOp): bool {
+        return op is HBinOp.IAdd || op is HBinOp.IMul || op is HBinOp.WAdd || op is HBinOp.WMul || op is HBinOp.BitAnd || op is HBinOp.BitOr || op is HBinOp.BitXor
+    }
+
+    /** Integer operations whose right side needs no code, and shifts by a constant, without moving values through rcx. */
+    fun directBinary(op: HBinOp, a: HExpr, b: HExpr): bool {
+        var bk = b.kind
+        if ((op is HBinOp.Shl || op is HBinOp.Shr || op is HBinOp.UShr) && bk is HKind.Int && bk.value >= 0 && bk.value <= 63) {
+            expr(a)
+            if (op is HBinOp.Shl) {
+                e("shl rax, ${bk.value}")
+            } else if (op is HBinOp.Shr) {
+                e("sar rax, ${bk.value}")
+            } else {
+                e("shr rax, ${bk.value}")
+            }
+            return true
+        }
+        var src = srcOperand(b, a)
+        if (src != null) {
+            var probe = op
+            if (probe is HBinOp.IAdd || probe is HBinOp.ISub || probe is HBinOp.IMul || probe is HBinOp.WAdd || probe is HBinOp.WSub || probe is HBinOp.WMul || probe is HBinOp.BitAnd || probe is HBinOp.BitOr || probe is HBinOp.BitXor || probe is HBinOp.ICmp || probe is HBinOp.UCmp) {
+                expr(a)
+                return opWith(op, src)
+            }
+            return false
+        }
+        if (commutes(op)) {
+            var other = srcOperand(a, b)
+            if (other != null) {
+                expr(b)
+                return opWith(op, other)
+            }
+        }
+        return false
+    }
+
     fun binary(op: HBinOp, a: HExpr, b: HExpr): void {
         if (immBinary(op, a, b)) {
+            return
+        }
+        if (directBinary(op, a, b)) {
             return
         }
         var bk = b.kind
