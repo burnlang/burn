@@ -1,0 +1,45 @@
+fun xsNext(x: int): int {
+    var v = x
+    v = v ^ (v << 13)
+    v = v ^ (v >>> 7)
+    v = v ^ (v << 17)
+    return v
+}
+
+fun xsMod(x: int, k: int): int {
+    if (x >= 0) {
+        return x % k
+    }
+    return (2 * ((x >>> 1) % k) + (x & 1)) % k
+}
+
+def type Item {
+    int key
+    int val
+}
+
+fun main() {
+    var n = 16000000
+    [Item] items = []
+    [int] marks = []
+    var r = 12345
+    for i in 0..n {
+        r = xsNext(r)
+        items.push(Item { key: xsMod(r, 1000000), val: i % 97 })
+        if (i % 64 == 0) {
+            marks.push(len(items) - 1)
+        }
+    }
+    var total = 0
+    for it in items {
+        total += it.key
+    }
+    var mt = 0
+    for m in marks {
+        mt += items[m].val
+    }
+    print(len(items))
+    print(len(marks))
+    print(total)
+    print(mt)
+}

@@ -1,0 +1,55 @@
+fun xsNext(x: int): int {
+    var v = x
+    v = v ^ (v << 13)
+    v = v ^ (v >>> 7)
+    v = v ^ (v << 17)
+    return v
+}
+
+fun xsMod(x: int, k: int): int {
+    if (x >= 0) {
+        return x % k
+    }
+    return (2 * ((x >>> 1) % k) + (x & 1)) % k
+}
+
+fun main() {
+    var n = 4000000
+    var vocab = n / 10 + 16
+    var r = 12345
+    [string] dict = []
+    for i in 0..vocab {
+        r = xsNext(r)
+        var wl = 3 + xsMod(r, 12)
+        [uint8] w = []
+        for j in 0..wl {
+            r = xsNext(r)
+            w.push((97 + xsMod(r, 26)) as uint8)
+        }
+        dict.push(fromBytes(w))
+    }
+    [string] parts = []
+    for i in 0..n {
+        r = xsNext(r)
+        var a = xsMod(r, vocab)
+        parts.push(dict[(a * a) / vocab])
+    }
+    var text = join(parts, " ") + " "
+    [string] words = []
+    for w in split(text, " ") {
+        if (len(w) > 0) {
+            words.push(w)
+        }
+    }
+    {string: int} counts = {}
+    for w in words {
+        counts[w] = (counts[w] ?? 0) + 1
+    }
+    var total = 0
+    for k in keys(counts) {
+        total += (counts[k] ?? 0) * (len(k) + charCode(k))
+    }
+    print(len(words))
+    print(len(counts))
+    print(total)
+}

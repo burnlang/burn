@@ -1,0 +1,62 @@
+fun xsNext(x: int): int {
+    var v = x
+    v = v ^ (v << 13)
+    v = v ^ (v >>> 7)
+    v = v ^ (v << 17)
+    return v
+}
+
+fun xsMod(x: int, k: int): int {
+    if (x >= 0) {
+        return x % k
+    }
+    return (2 * ((x >>> 1) % k) + (x & 1)) % k
+}
+
+def type P {
+    float32 x
+    float32 y
+    float32 z
+    float32 vx
+    float32 vy
+    float32 vz
+}
+
+fun main() {
+    var n = 1000000
+    [P] ps = []
+    var r = 12345
+    for i in 0..n {
+        r = xsNext(r)
+        ps.push(P {
+            x: xsMod(r, 1024) as float32,
+            y: xsMod(r >>> 12, 1024) as float32,
+            z: xsMod(r >>> 24, 1024) as float32,
+            vx: (xsMod(r >>> 36, 256) - 128) as float32 / (16.0 as float32),
+            vy: (xsMod(r >>> 44, 256) - 128) as float32 / (16.0 as float32),
+            vz: (xsMod(r >>> 52, 256) - 128) as float32 / (16.0 as float32)
+        })
+    }
+    var G = -0.0625 as float32
+    var Z = 0.0 as float32
+    var HALF = 0.5 as float32
+    var S16 = 16.0 as float32
+    for s in 0..200 {
+        for p in ps {
+            p.vy = p.vy + G
+            p.x = p.x + p.vx
+            p.y = p.y + p.vy
+            p.z = p.z + p.vz
+            if (p.y < Z) {
+                p.y = -p.y
+                p.vy = - (p.vy * HALF)
+            }
+        }
+    }
+    var total = 0
+    for p in ps {
+        total += (p.x * S16) as int + (p.y * S16) as int + (p.z * S16) as int
+    }
+    print(n)
+    print(total)
+}
