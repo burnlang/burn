@@ -143,6 +143,31 @@ unsafe fun hashBytes(p: int, n: int): int {
     return hashBits(h)
 }
 
+/** Whether the `n` bytes at `a` and at `b` are the same, compared eight at a time without calling C. */
+pub unsafe fun sameBytes(a: int, b: int, n: int): bool {
+    if (n < 8) {
+        if (n >= 4) {
+            return ld32(a) == ld32(b) && ld32(a + n - 4) == ld32(b + n - 4)
+        }
+        var i = 0
+        while (i < n) {
+            if (ld8(a + i) != ld8(b + i)) {
+                return false
+            }
+            i += 1
+        }
+        return true
+    }
+    var i = 0
+    while (i + 8 < n) {
+        if (ld64(a + i) != ld64(b + i)) {
+            return false
+        }
+        i += 8
+    }
+    return ld64(a + n - 8) == ld64(b + n - 8)
+}
+
 unsafe fun hashBits(v: int): int {
     var x = v
     x = x ^ (x >>> 33)
@@ -178,7 +203,7 @@ unsafe fun keysEqual(mode: int, a: int, b: int): bool {
     if (n != ld64(y + STR_LEN)) {
         return false
     }
-    return cMemcmp(x + STR_BYTES, y + STR_BYTES, n) == 0
+    return sameBytes(x + STR_BYTES, y + STR_BYTES, n)
 }
 
 /**
@@ -217,7 +242,7 @@ unsafe fun findText(d: int, k: int): int {
     var n = ld64(k + STR_LEN)
     var last = ld64(d + D_LAST_KEY)
     if (last != 0 && ld64(d + D_LAST_FOUND) == k) {
-        if (last == k || (ld64(last + STR_LEN) == n && cMemcmp(last + STR_BYTES, k + STR_BYTES, n) == 0)) {
+        if (last == k || (ld64(last + STR_LEN) == n && sameBytes(last + STR_BYTES, k + STR_BYTES, n))) {
             return ld64(d + D_LAST_POS)
         }
     }
@@ -233,7 +258,7 @@ unsafe fun findText(d: int, k: int): int {
         }
         if (((w ^ h) & HIGH_HALF) == 0) {
             var x = ld64(e + 8)
-            if (x == k || (ld64(x + STR_LEN) == n && cMemcmp(x + STR_BYTES, k + STR_BYTES, n) == 0)) {
+            if (x == k || (ld64(x + STR_LEN) == n && sameBytes(x + STR_BYTES, k + STR_BYTES, n))) {
                 var pos = (w & 4294967295) - 1
                 st64(d + D_LAST_KEY, x)
                 st64(d + D_LAST_FOUND, k)

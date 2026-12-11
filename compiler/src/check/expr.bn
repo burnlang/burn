@@ -1571,9 +1571,53 @@ pub fun writePlace(c: Checker, p: Place, v: HExpr, span: SrcSpan): HExpr {
     }
     if (p is Place.MapKey) {
         var x = coerce(c, v, p.ty, span)
+        var add = mapAddOf(p.obj, p.key, x)
+        if (add != null) {
+            return add
+        }
         return rt("MapSet", [p.obj, p.key, x], p.ty)
     }
     return errExpr()
+}
+
+/** `m[k] = (m[k] ?? d) + e` with `int` values, as one lookup that adds `e`, when `d` and `e` are constants or variables. */
+fun mapAddOf(m: HExpr, k: HExpr, x: HExpr): HExpr? {
+    var xk = x.kind
+    if (x.ty != T_INT || !(xk is HKind.Binary)) {
+        return null
+    }
+    var op = xk.op
+    if (!(op is HBinOp.IAdd) || op.loc == 4294967295) {
+        return null
+    }
+    var got = xk.left
+    var e = xk.right
+    var gk = got.kind
+    if (!(gk is HKind.Rt && gk.name == "MapGetOr")) {
+        got = xk.right
+        e = xk.left
+        gk = got.kind
+    }
+    if (!(gk is HKind.Rt && gk.name == "MapGetOr") || len(gk.args) != 3) {
+        return null
+    }
+    if (!sameSimple(gk.args[0], m) || !sameSimple(gk.args[1], k) || !plainValue(gk.args[2]) || !plainValue(e)) {
+        return null
+    }
+    return rt("MapAddInt", [m, k, gk.args[2], e, hexpr(HKind.LocId(op.loc), T_INT)], T_INT)
+}
+
+/** Whether `a` and `b` are the same variable. */
+fun sameSimple(a: HExpr, b: HExpr): bool {
+    var x = a.kind
+    var y = b.kind
+    if (x is HKind.Local && y is HKind.Local) {
+        return x.slot == y.slot
+    }
+    if (x is HKind.Global && y is HKind.Global) {
+        return x.id == y.id
+    }
+    return false
 }
 
 fun placeTy(p: Place): int? {
