@@ -43,5 +43,6 @@
 
 ## Next
 
-- Native code as fast as Go and Rust on `bench/run.sh`: single-precision `float32` arithmetic, string views for `split` and `substring`, reusing freed memory and arenas, a register allocator for all locals and temporaries, arguments passed in registers
+- Native code as fast as Go and Rust on `bench/run.sh` (bintrees is already ahead of both): string views for `split` and `substring`, reusing freed memory and arenas, arguments passed in registers, more of the runtime's hot paths in assembly (allocation, `split`, `join`)
+- Locals in the registers that calls change (rsi, rdi, r8, r9, r11): tried with per-statement liveness, saving them around statements that call. It is correct, but the benchmarks' hot loops either fit in the four saved registers already or call something every turn, so only `push` gained (5%), while building got 8% slower. Worth another look together with arguments in registers, which changes where calls clobber
 - Compile a Burn program as several bytecode modules, one per source file
