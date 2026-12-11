@@ -38,9 +38,9 @@
 
 ## Next
 
+- Native code as fast as Go and Rust on `bench/run.sh`: registers for more locals, structs stored inline in arrays, cheaper allocation
 - bvm: inline method calls in the JIT
 - Windows installer in burnup (`install.ps1`)
 - bvm: a debugger
 - Annotations on function parameters, and reflection for functions
 - Compile a Burn program as several bytecode modules, one per source file
-- More languages on bvm (a Lisp)

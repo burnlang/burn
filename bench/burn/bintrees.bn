@@ -1,0 +1,44 @@
+def struct TNode(l: TNode?, r: TNode?) {}
+
+fun make(depth: int): TNode {
+    if (depth == 0) {
+        return new TNode(null, null)
+    }
+    var l = make(depth - 1)
+    var r = make(depth - 1)
+    return new TNode(l, r)
+}
+
+fun check(n: TNode): int {
+    var l = n.l
+    var r = n.r
+    if (l != null && r != null) {
+        return 1 + check(l) + check(r)
+    }
+    return 1
+}
+
+fun treeCheck(depth: int): int {
+    var root = make(depth)
+    return check(root)
+}
+
+fun main() {
+    var maxDepth = 17
+    var minDepth = 4
+    print(treeCheck(maxDepth + 1))
+    var long = make(maxDepth)
+    var d = minDepth
+    while (d <= maxDepth) {
+        var iters = 1 << (maxDepth - d + minDepth)
+        var sum = 0
+        for i in 0..iters {
+            sum += treeCheck(d)
+        }
+        print(iters)
+        print(d)
+        print(sum)
+        d += 2
+    }
+    print(check(long))
+}

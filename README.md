@@ -84,6 +84,38 @@ speed. `burnc` compiles a program to native code instead, or to JavaScript.
 The compiler, the toolchain, bvm and the runtime are all written in Burn. To build Burn from source you only need a C
 compiler: the repository keeps the compiler as assembly (`compiler/boot`), which builds the current sources.
 
+## Speed
+
+Burn compiles fast. Six programs from the benchmark suite of [Goose](https://github.com/aardappel/goose/tree/main/bench)
+build into native executables in:
+
+| Language | All six programs |
+| --- | ---: |
+| **Burn** | **0.28 s** |
+| Go (standard library cached) | 0.97 s |
+| Rust (`-O`) | 1.29 s |
+| Goose (to C, then `clang -O2`) | 2.20 s |
+
+That is the whole way from source to an optimized native executable. Burn has its own code generator and assembles in
+parallel; Go uses its own toolchain; Rust and Goose hand their code to LLVM or a C compiler. Goose's own front end is
+quick (62 ms to turn all six into C), and most of its time is spent in clang.
+
+The compiler (57,000 lines of Burn) builds itself in about 4.5 seconds and type-checks itself in 1.2 seconds.
+
+The programs themselves still run slower than in those languages, which compile through LLVM, GCC or Go's optimizer.
+Each program does the same work in every language and prints the same checksum:
+
+| Benchmark | Rust | Go | Goose | Burn |
+| --- | ---: | ---: | ---: | ---: |
+| sum: build and scan an int array | 152 ms | 213 ms | 162 ms | 624 ms |
+| push: 16M small records | 114 ms | 151 ms | 114 ms | 1331 ms |
+| strlist: split and scan 2M words | 279 ms | 423 ms | 160 ms | 1543 ms |
+| words: count words in a map | 700 ms | 1026 ms | 348 ms | 3242 ms |
+| particles: float32 vector math | 328 ms | 478 ms | 350 ms | 1754 ms |
+| bintrees: build and drop binary trees | 645 ms | 1267 ms | 100 ms | 2771 ms |
+
+`bench/run.sh <goose checkout>` builds and runs all of them. Closing this gap is on the [TODO list](TODO.md).
+
 ## Documentation
 
 The documentation is at **[s42yt.github.io/burn-docs](https://s42yt.github.io/burn-docs/)**: the language, the
