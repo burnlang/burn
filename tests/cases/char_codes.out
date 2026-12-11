@@ -1,0 +1,7 @@
+104 104 111 -1 -1
+97 97 99 -1 -1
+-1 -1 -1 -1 -1
+252 252 252 -1 -1
+97 97 252 -1 -1
+13 ["a", "bb", "", "ccc", "dddd", "eeeee", "ffffff", "ggggggg", "hhhhhhhh", "iiiiiiiii", "jjjjjjjjjjjjjjjjj", "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkk", ""]
+["ü", "a", "", "b"] [""] ["", ""]

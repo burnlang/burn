@@ -1,0 +1,13 @@
+fun main() {
+    for w in ["héllo", "abc", "", "ü", "aü"] {
+        print(charCode(w), charCode(charAt(w, 0)), charCode(charAt(w, len(w) - 1)), charCode(charAt(w, 9)), charCode(charAt(w, -1)))
+    }
+    pieces()
+}
+
+fun pieces() {
+    var text = "a bb  ccc dddd eeeee ffffff ggggggg hhhhhhhh iiiiiiiii jjjjjjjjjjjjjjjjj kkkkkkkkkkkkkkkkkkkkkkkkkkkkkk "
+    var parts = split(text, " ")
+    print(len(parts), parts)
+    print(split("ü,a,,b", ","), split("", ","), split(",", ","))
+}
