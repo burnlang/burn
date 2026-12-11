@@ -1,0 +1,22 @@
+/** `join` of strings: empty arrays and pieces, separators of every size, text that is not ASCII and long pieces. */
+fun main() {
+    [string] none = []
+    print("[" + join(none, ",") + "]")
+    print(join(["one"], ","))
+    print(join(["", "", ""], "-"))
+    print(join(["a", "bb", "ccc", "dddddddd", "eeeeeeeee", "ffffffffffffffffff"], ""))
+    print(join(["x", "y", "z"], " <=> "))
+    print(join(["grüße", "über", "naïve"], " · "))
+    var t = join(["ab", "cd"], "→")
+    print("${t} ${len(t)} ${t == "ab→cd"}")
+    [string] parts = []
+    for i in 0..40 {
+        parts.push(repeat("q", i))
+    }
+    var long = join(parts, "|")
+    print("${len(long)} ${substring(long, 0, 12)}")
+    var back = split(long, "|")
+    print("${len(back)} ${back[39] == repeat("q", 39)}")
+    print(len(join(split(repeat("word ", 1000), " "), "")))
+    print(join([1, 2, 3], "+"))
+}
