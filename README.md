@@ -118,9 +118,9 @@ Each program does the same work in every language and prints the same checksum:
 
 ## Documentation
 
-The documentation is at **[s42yt.github.io/burn-docs](https://s42yt.github.io/burn-docs/)**: the language, the
+The documentation is at **[burn.opengl.tech](https://burn.opengl.tech/)**: the language, the
 standard library, the tools, bvm, how Burn works inside, and the
-[changelog](https://s42yt.github.io/burn-docs/changelog). Its sources are in
+[changelog](https://burn.opengl.tech/changelog). Its sources are in
 [burnlang/docs](https://github.com/burnlang/docs).
 
 ## Repository
