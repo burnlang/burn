@@ -31,7 +31,7 @@
 - `unsafe`, inline assembly for every target, raw memory (`std/memory`) and calling C both ways (`@Extern`)
 - Import aliases (`import "std/memory" as Mem`) and imports inside functions and blocks
 - bvm: a JIT that compiles hot functions and loops to x86-64 and arm64 machine code, with on-stack replacement, values in registers and inline integer and float arithmetic, arrays and reference counting
-- Windows: native x86-64 executables and the whole toolchain (`burn.exe`), cross-built with mingw-w64 and tested on Windows in CI
+- Windows: native x86-64 executables and the whole toolchain (`burn.exe`), cross-built with mingw-w64 and tested on Windows in CI, and an installer (`install.ps1` in burnup)
 - Generic enums, `std/result` and the `?` operator for errors that a program expects
 - Reflection for fields: `fieldNames`, `getField`, `setField` and `fieldAnnotations`
 - Annotations on function parameters, and reflection for functions: `paramNames`, `paramAnnotations` and `annotationsOf(f)`
@@ -42,6 +42,5 @@
 
 - Native code as fast as Go and Rust on `bench/run.sh`: registers for more locals, structs stored inline in arrays, cheaper allocation
 - bvm: inline method calls in the JIT
-- Windows installer in burnup (`install.ps1`)
 - bvm: a debugger
 - Compile a Burn program as several bytecode modules, one per source file
