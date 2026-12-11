@@ -154,6 +154,9 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
 
     fun e(line: string) {
         var s = line
+        if (dataHeld >= 0 && (startsWith(s, "call") || startsWith(s, "mov ${loc(dataHeld)},"))) {
+            dataHeld = -1
+        }
         if (pendingPop > 0) {
             if (s == "push rax") {
                 if (pendingPop > 8) {
@@ -198,6 +201,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     }
 
     fun lbl(name: string) {
+        dataHeld = -1
         flushPop()
         out += name
         out += ":\n"
@@ -445,6 +449,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             n = f.params
         }
         params = f.params
+        dataHeld = -1
         localTys = f.locals
         regs = []
         for i in 0..n {
@@ -780,6 +785,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         } else if (s is HStmt.Continue) {
             e("jmp ${loops[len(loops) - 1].cont}")
         } else if (s is HStmt.Asm) {
+            dataHeld = -1
             var code = asmFor(s.code, "x86_64")
             if (code != null) {
                 stmts(s.pre)
@@ -791,6 +797,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
                     lines += 1
                     put("    ${line}\n")
                 }
+                dataHeld = -1
                 stmts(s.post)
             } else {
                 stmts(s.fallback)
@@ -1516,11 +1523,20 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             return ""
         }
         var ref = loc(rk.slot)
+        if (dataHeld != ak.slot) {
+            var held = loc(ak.slot)
+            if (startsWith(held, "qword")) {
+                e("mov r10, ${held}")
+                e("mov r10, qword ptr [r10 + 32]")
+            } else {
+                e("mov r10, qword ptr [${held} + 32]")
+            }
+            dataHeld = ak.slot
+        }
         if (dataHeld == ak.slot) {
             if (startsWith(ref, "qword")) {
-                e("mov rdx, r10")
-                e("add rdx, ${ref}")
-                return "[rdx + ${pl.at}]"
+                e("mov rdx, ${ref}")
+                return "[r10 + rdx + ${pl.at}]"
             }
             return "[r10 + ${ref} + ${pl.at}]"
         }
@@ -2222,8 +2238,13 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
                 return false
             }
             var w = structBytes(p.checker, ak.elem, 1) - 16
-            expr(args[1])
-            e("imul rax, rax, ${w}")
+            var at = regLocal(args[1])
+            if (at != "") {
+                e("imul rax, ${at}, ${w}")
+            } else {
+                expr(args[1])
+                e("imul rax, rax, ${w}")
+            }
             return true
         }
         if (f == "RefGet" && len(args) == 3) {
@@ -2245,7 +2266,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             var vk = args[3].kind
             if (pl.code == F32 && f32src(args[3], 0)) {
                 var a0 = args[0].kind
-                if (a0 is HKind.Local) {
+                if (a0 is HKind.Local && dataHeld != a0.slot) {
                     var arr = loc(a0.slot)
                     if (startsWith(arr, "qword")) {
                         e("mov r10, ${arr}")
@@ -2257,7 +2278,6 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
                 }
                 fx32(args[3], 0)
                 var m = refAddr(args, pl)
-                dataHeld = -1
                 e("movss dword ptr ${m}, xmm0")
                 if (keep) {
                     e("cvtss2sd xmm0, xmm0")
