@@ -1,0 +1,37 @@
+/** float32 locals read in loops that call nothing, in loops that call something, and ones the loop changes. */
+fun half(v: float32): float32 {
+    return v * (0.5 as float32)
+}
+
+fun main() {
+    var g = -0.25 as float32
+    var k = 1.5 as float32
+    var z = 0.0 as float32
+    [float32] xs = []
+    for i in 0..8 {
+        xs.push((i as float32) - (3.0 as float32))
+    }
+    var acc = 0.0 as float32
+    for s in 0..3 {
+        for i in 0..len(xs) {
+            var v = xs[i] * k + g
+            if (v < z) {
+                v = -v
+            }
+            xs[i] = v
+            acc = acc + v
+        }
+    }
+    print(acc)
+    var b = 0.0 as float32
+    for i in 0..len(xs) {
+        b = b + half(xs[i]) * k
+    }
+    print(b)
+    var w = 1.0 as float32
+    for i in 0..5 {
+        w = w * k + g
+    }
+    print(w)
+    print(xs)
+}
