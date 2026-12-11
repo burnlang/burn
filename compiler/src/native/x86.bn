@@ -77,6 +77,9 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     int params = 0
     int pendingPop = 0
     string held = ""
+    [int] localTys = []
+    int dataHeld = -1
+    bool discard = false
 
     fun sym(name: string): string {
         return t.prefix + name
@@ -442,6 +445,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             n = f.params
         }
         params = f.params
+        localTys = f.locals
         regs = []
         for i in 0..n {
             regs.push("")
@@ -726,7 +730,12 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
 
     fun stmt(s: HStmt): void {
         if (s is HStmt.Eval) {
-            if (!inPlace(s.value)) {
+            var sv = s.value.kind
+            if (sv is HKind.Rt && sv.name == "RefSet") {
+                discard = true
+                expr(s.value)
+                discard = false
+            } else if (!inPlace(s.value)) {
                 expr(s.value)
             }
         } else if (s is HStmt.If) {
@@ -1465,6 +1474,15 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         if (!(ak is HKind.Local) || !(rk is HKind.Local)) {
             return ""
         }
+        var ref = loc(rk.slot)
+        if (dataHeld == ak.slot) {
+            if (startsWith(ref, "qword")) {
+                e("mov rdx, r10")
+                e("add rdx, ${ref}")
+                return "[rdx + ${pl.at}]"
+            }
+            return "[r10 + ${ref} + ${pl.at}]"
+        }
         var arr = loc(ak.slot)
         if (startsWith(arr, "qword")) {
             e("mov rdx, ${arr}")
@@ -1472,7 +1490,6 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         } else {
             e("mov rdx, qword ptr [${arr} + 32]")
         }
-        var ref = loc(rk.slot)
         if (startsWith(ref, "qword")) {
             e("add rdx, ${ref}")
             return "[rdx + ${pl.at}]"
@@ -1508,6 +1525,113 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             return "rax"
         }
         return base
+    }
+
+    /** Whether `x` is a float that is exactly a float32: a float32 field or local, a float32 constant, or a float32 result. */
+    fun f32src(x: HExpr, d: int): bool {
+        if (d > 4) {
+            return false
+        }
+        var k = x.kind
+        if (k is HKind.Rt && k.name == "RefGet") {
+            var pl = refPlace(k.args)
+            return pl != null && pl.code == F32
+        }
+        if (k is HKind.GetField) {
+            return k.obj.kind is HKind.Local && fieldPlace(p.checker, k.obj.ty, k.index).code == F32
+        }
+        if (k is HKind.Local) {
+            return k.slot < len(localTys) && localTys[k.slot] == T_F32
+        }
+        if (k is HKind.Float) {
+            return f32Exact(k.value)
+        }
+        if (k is HKind.Unary) {
+            return k.op is HUnOp.FNeg && f32src(k.value, d + 1)
+        }
+        return f32op(x, d)
+    }
+
+    /** Whether `x` rounds one float operation on two float32 values to float32, which single precision gives exactly. */
+    fun f32op(x: HExpr, d: int): bool {
+        var k = x.kind
+        if (!(k is HKind.Rt) || k.name != "F32Round" || len(k.args) != 1) {
+            return false
+        }
+        var b = k.args[0].kind
+        if (!(b is HKind.Binary)) {
+            return false
+        }
+        var op = b.op
+        return (op is HBinOp.FAdd || op is HBinOp.FSub || op is HBinOp.FMul || op is HBinOp.FDiv) && f32src(b.left, d + 1) && f32src(b.right, d + 2)
+    }
+
+    /** Computes `x`, for which `f32src` holds, into xmm`d` as a float32. */
+    fun fx32(x: HExpr, d: int): void {
+        var r = "xmm${d}"
+        var k = x.kind
+        if (k is HKind.Rt && k.name == "RefGet") {
+            var pl = refPlace(k.args)
+            if (pl != null) {
+                e("movss ${r}, dword ptr ${refAddr(k.args, pl)}")
+            }
+            return
+        }
+        if (k is HKind.GetField) {
+            var o = k.obj.kind
+            if (o is HKind.Local) {
+                var pl = fieldPlace(p.checker, k.obj.ty, k.index)
+                e("movss ${r}, dword ptr [${fieldBase(o.slot)} + ${pl.at}]")
+            }
+            return
+        }
+        if (k is HKind.Local) {
+            var at = loc(k.slot)
+            if (startsWith(at, "qword")) {
+                e("movsd ${r}, ${at}")
+            } else {
+                e("movq ${r}, ${at}")
+            }
+            e("cvtsd2ss ${r}, ${r}")
+            return
+        }
+        if (k is HKind.Float) {
+            e("mov eax, ${f32BitsOf(k.value)}")
+            e("movd ${r}, eax")
+            return
+        }
+        if (k is HKind.Unary) {
+            fx32(k.value, d)
+            e("movd eax, ${r}")
+            e("xor eax, 2147483648")
+            e("movd ${r}, eax")
+            return
+        }
+        if (k is HKind.Rt && len(k.args) == 1) {
+            var b = k.args[0].kind
+            if (b is HKind.Binary) {
+                var op = b.op
+                var ins = "divss"
+                if (op is HBinOp.FAdd) {
+                    ins = "addss"
+                } else if (op is HBinOp.FSub) {
+                    ins = "subss"
+                } else if (op is HBinOp.FMul) {
+                    ins = "mulss"
+                }
+                fx32(b.left, d)
+                var rk = b.right.kind
+                if (rk is HKind.Rt && rk.name == "RefGet") {
+                    var pl = refPlace(rk.args)
+                    if (pl != null) {
+                        e("${ins} ${r}, dword ptr ${refAddr(rk.args, pl)}")
+                        return
+                    }
+                }
+                fx32(b.right, d + 1)
+                e("${ins} ${r}, xmm${d + 1}")
+            }
+        }
     }
 
     /** Computes float expression `x` (for which `fpure` holds) into xmm`d`. */
@@ -1758,7 +1882,12 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             var at = pl.at
             var ok2 = k.obj.kind
             var vk = k.value.kind
-            if (ok2 is HKind.Local && pl.code == F32 && vk is HKind.Rt && vk.name == "F32Round" && len(vk.args) == 1 && fpure(vk.args[0], 0)) {
+            if (ok2 is HKind.Local && pl.code == F32 && f32src(k.value, 0)) {
+                fx32(k.value, 0)
+                e("movss dword ptr [${fieldBase(ok2.slot)} + ${at}], xmm0")
+                e("cvtss2sd xmm0, xmm0")
+                e("movq rax, xmm0")
+            } else if (ok2 is HKind.Local && pl.code == F32 && vk is HKind.Rt && vk.name == "F32Round" && len(vk.args) == 1 && fpure(vk.args[0], 0)) {
                 fx(vk.args[0], 0)
                 e("cvtsd2ss xmm0, xmm0")
                 e("movss dword ptr [${fieldBase(ok2.slot)} + ${at}], xmm0")
@@ -1966,11 +2095,35 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             return true
         }
         if (f == "RefSet" && len(args) == 4) {
+            var keep = !discard
+            discard = false
             var pl = refPlace(args)
             if (pl == null) {
                 return false
             }
             var vk = args[3].kind
+            if (pl.code == F32 && f32src(args[3], 0)) {
+                var a0 = args[0].kind
+                if (a0 is HKind.Local) {
+                    var arr = loc(a0.slot)
+                    if (startsWith(arr, "qword")) {
+                        e("mov r10, ${arr}")
+                        e("mov r10, qword ptr [r10 + 32]")
+                    } else {
+                        e("mov r10, qword ptr [${arr} + 32]")
+                    }
+                    dataHeld = a0.slot
+                }
+                fx32(args[3], 0)
+                var m = refAddr(args, pl)
+                dataHeld = -1
+                e("movss dword ptr ${m}, xmm0")
+                if (keep) {
+                    e("cvtss2sd xmm0, xmm0")
+                    e("movq rax, xmm0")
+                }
+                return true
+            }
             if (pl.code == F32 && vk is HKind.Rt && vk.name == "F32Round" && len(vk.args) == 1 && fpure(vk.args[0], 0)) {
                 fx(vk.args[0], 0)
                 e("cvtsd2ss xmm0, xmm0")
