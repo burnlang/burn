@@ -159,7 +159,7 @@ pub unsafe fun metaDecode(p: int, n: int): int {
     st64(m + M_SLOTS, slots)
     for t in 0..count {
         if (ld8(kinds + t) == D_RECORD && (ld64(bs + 8 * t) & 2) != 0) {
-            st64(slots + 8 * t, recordSlots(kinds, descs, ld64(descs + 8 * t)))
+            st64(slots + 8 * t, recordSlots(kinds, descs, ld64(descs + 8 * t), (ld64(bs + 8 * t) & 4) != 0))
         }
     }
     var nl = ld32(at)
@@ -181,16 +181,19 @@ pub unsafe fun metaDecode(p: int, n: int): int {
  * Where the fields of a packed record go: its size in bytes, then per field its offset with its number code
  * (`NUM_*`, or 0 for an 8-byte value) in the upper 32 bits. Fields of sized number types other than `uint64` take
  * their own size; the other fields come first, 8 bytes each in order, and the sized ones follow in order, each at a
- * multiple of its size. The compiler lays out `def type` records the same way (`packedLayout` in the compiler).
+ * multiple of its size. A record is rounded up to 8 bytes, a `def value` (`isValue`) only to its largest field. The
+ * compiler lays out `def type` records the same way (`packedLayout` in the compiler).
  */
-unsafe fun recordSlots(kinds: int, descs: int, fields: int): int {
+unsafe fun recordSlots(kinds: int, descs: int, fields: int, isValue: bool): int {
     var nf = ld64(fields)
     var out = zalloc(8 + 8 * nf)
     var at = HDR
+    var align = 1
     for i in 0..nf {
         if (sizedField(kinds, descs, ld64(fields + 8 + 24 * i)) == 0) {
             st64(out + 8 + 8 * i, at)
             at += 8
+            align = 8
         }
     }
     for i in 0..nf {
@@ -200,10 +203,16 @@ unsafe fun recordSlots(kinds: int, descs: int, fields: int): int {
             at = (at + size - 1) & -size
             st64(out + 8 + 8 * i, at | (code << 32))
             at += size
+            if (size > align) {
+                align = size
+            }
         }
     }
-    at = (at + 7) & -8
-    if (at < HDR + 8) {
+    if (!isValue) {
+        align = 8
+    }
+    at = (at + align - 1) & -align
+    if (at < HDR + 8 && (!isValue || at == HDR)) {
         at = HDR + 8
     }
     st64(out, at)
