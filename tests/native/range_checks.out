@@ -1,0 +1,14 @@
+3505328
+2000
+rlbaqzczfuzm
+-1073774591
+-1073643521
+5
+255
+30000
+runtime error: cannot convert 299 to uint8
+  --> tests/native/range_checks.bn:34:12
+   |
+34 |     return (v % 300) as uint8
+   |            ^
+   = help: uint8 holds values from 0 to 255; check the value before converting it with `as`

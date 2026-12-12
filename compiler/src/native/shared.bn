@@ -1420,6 +1420,141 @@ fun nullWritesE(c: NullFlow, e: HExpr): int {
     return m | nullWrites(c, seqStmts(e))
 }
 
+/** The smallest and largest value of each sized integer type by its code, from int8 to uint32. */
+const NUM_LO = [-128, 0, -32768, 0, -2147483648, 0]
+
+const NUM_HI = [127, 255, 32767, 65535, 2147483647, 4294967295]
+
+/** Bounds within which a range stays far from overflowing an `int` when added or multiplied once. */
+const RANGE_LIMIT = 1 << 31
+
+/**
+ * Bounds `[lo, hi]` that the integer value of `e` surely lies in, or null when they are not known: constants, sized
+ * integer types, array lengths, remainders by a constant and sums, differences and products of those. Only ranges
+ * within 2^31 either side of zero are given, so that one more step on them cannot overflow.
+ */
+pub fun rangeOf(c: Checker, e: HExpr, d: int): [int]? {
+    if (d > 6) {
+        return null
+    }
+    var k = e.kind
+    if (k is HKind.Int) {
+        return bounded(k.value, k.value)
+    }
+    var t = c.types.kindOf(e.ty)
+    if (t is Ty.Num && t.code <= U32) {
+        if (k is HKind.Rt && k.name == "NumConv" && len(k.args) >= 2) {
+            var inner = rangeOf(c, k.args[0], d + 1)
+            if (inner != null && inner[0] >= NUM_LO[t.code] && inner[1] <= NUM_HI[t.code]) {
+                return inner
+            }
+        }
+        if (k is HKind.Local || k is HKind.GetField || k is HKind.Index || k is HKind.Call || k is HKind.Rt && (k.name == "ValueGet" || k.name == "NumFit" || k.name == "NumWrap")) {
+            return [NUM_LO[t.code], NUM_HI[t.code]]
+        }
+    }
+    if (k is HKind.ArrLen) {
+        return [0, RANGE_LIMIT]
+    }
+    if (k is HKind.Rt && len(k.args) >= 2) {
+        if (k.name == "UMod") {
+            var m = constUnsigned(k.args[1])
+            if (m > 0 && m <= RANGE_LIMIT) {
+                return [0, m - 1]
+            }
+        } else if (k.name == "NumConv") {
+            return rangeOf(c, k.args[0], d + 1)
+        }
+        return null
+    }
+    if (k is HKind.Binary) {
+        var op = k.op
+        if (!(op is HBinOp.IAdd || op is HBinOp.ISub || op is HBinOp.IMul || op is HBinOp.WAdd || op is HBinOp.WSub || op is HBinOp.WMul || op is HBinOp.BitAnd)) {
+            return null
+        }
+        var b = rangeOf(c, k.right, d + 1)
+        if (op is HBinOp.BitAnd && b != null && b[0] >= 0) {
+            return [0, b[1]]
+        }
+        if (b == null) {
+            return null
+        }
+        var a = rangeOf(c, k.left, d + 1)
+        if (a == null) {
+            return null
+        }
+        if (op is HBinOp.IAdd || op is HBinOp.WAdd) {
+            return bounded(a[0] + b[0], a[1] + b[1])
+        }
+        if (op is HBinOp.ISub || op is HBinOp.WSub) {
+            return bounded(a[0] - b[1], a[1] - b[0])
+        }
+        if (op is HBinOp.IMul || op is HBinOp.WMul) {
+            var p = [a[0] * b[0], a[0] * b[1], a[1] * b[0], a[1] * b[1]]
+            var lo = p[0]
+            var hi = p[0]
+            for x in p {
+                if (x < lo) {
+                    lo = x
+                }
+                if (x > hi) {
+                    hi = x
+                }
+            }
+            return bounded(lo, hi)
+        }
+    }
+    return null
+}
+
+fun bounded(lo: int, hi: int): [int]? {
+    if (lo < -RANGE_LIMIT || hi > RANGE_LIMIT) {
+        return null
+    }
+    return [lo, hi]
+}
+
+/** Whether integer operation `op` on `a` and `b` surely does not overflow, so it needs no check. */
+pub fun cannotOverflow(c: Checker, op: HBinOp, a: HExpr, b: HExpr): bool {
+    if (!(op is HBinOp.IAdd || op is HBinOp.ISub || op is HBinOp.IMul)) {
+        return false
+    }
+    var rb = rangeOf(c, b, 1)
+    if (rb == null) {
+        return false
+    }
+    return rangeOf(c, a, 1) != null
+}
+
+/** The checked operation `op` without its overflow check when `cannotOverflow` says it needs none, otherwise `op`. */
+pub fun uncheckedOp(c: Checker, op: HBinOp, a: HExpr, b: HExpr): HBinOp {
+    if (!cannotOverflow(c, op, a, b)) {
+        return op
+    }
+    if (op is HBinOp.IAdd) {
+        return HBinOp.WAdd
+    }
+    if (op is HBinOp.ISub) {
+        return HBinOp.WSub
+    }
+    return HBinOp.WMul
+}
+
+/**
+ * Whether converting `x` to number code `n` (int8 to uint32, or -1 for `int` and `uint64`, which take any value that
+ * is not negative) surely succeeds.
+ */
+pub fun convertFits(c: Checker, x: HExpr, n: int): bool {
+    var r = rangeOf(c, x, 1)
+    if (r == null) {
+        return false
+    }
+    if (n < 0) {
+        return r[0] >= 0
+    }
+    return n <= U32 && r[0] >= NUM_LO[n] && r[1] <= NUM_HI[n]
+}
+
 /** The value of `x` when it is a constant that is not negative, also as a conversion of one to `uint64`; otherwise -1. */
 pub fun constUnsigned(x: HExpr): int {
     var k = x.kind
