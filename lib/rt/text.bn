@@ -940,6 +940,13 @@ pub unsafe fun strRepeat(s: int, count: int): int {
 pub unsafe fun strToBytes(s: int, t: int): int {
     var n = ld64(s + STR_LEN)
     var a = arrayNew(t, n)
+    var code = ld8(a + 3)
+    if (code == NUM_U8 || code == NUM_I8) {
+        if (n > 0) {
+            cMemcpy(ld64(a + ARR_DATA), s + STR_BYTES, n)
+        }
+        return a
+    }
     for i in 0..n {
         arrayPut(a, i, ld8(s + STR_BYTES + i))
     }

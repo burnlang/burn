@@ -253,10 +253,20 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
      * which change neither, and none after anything else.
      */
     fun raxAfter(s: string): string {
-        if (startsWith(s, "mov qword ptr [rbp ") && endsWith(s, "], rax") || startsWith(s, "mov rax, qword ptr [rbp ")) {
-            return s
+        if (len(s) < 4) {
+            return ""
         }
-        if ((startsWith(s, "cmp ") || startsWith(s, "test ") || startsWith(s, "ucomis") || startsWith(s, "j") && !startsWith(s, "jmp")) && !contains(s, "\n")) {
+        var c = charCode(s)
+        if (c == 109) {
+            if (startsWith(s, "mov qword ptr [rbp ") && endsWith(s, "], rax") || startsWith(s, "mov rax, qword ptr [rbp ")) {
+                return s
+            }
+            return ""
+        }
+        if (raxIs == "" || !(c == 99 || c == 116 || c == 117 || c == 106)) {
+            return ""
+        }
+        if ((startsWith(s, "cmp ") || startsWith(s, "test ") || startsWith(s, "ucomis") || c == 106 && !startsWith(s, "jmp")) && !contains(s, "\n")) {
             return raxIs
         }
         return ""
