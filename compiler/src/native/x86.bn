@@ -95,6 +95,8 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     string raxIs = ""
     {int: bool} trackedTys = {}
     int pinSlot = -1
+    [string] fcKeys = []
+    int fcNext = 0
     [HStmt] funcBody = []
     [int] funcReads = []
     [bool] funcWrites = []
@@ -281,6 +283,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     fun lbl(name: string) {
         dataHeld = -1
         nullSlot = -1
+        fcClear()
         flushPop()
         w(name)
         w(":\n")
@@ -994,6 +997,9 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     }
 
     fun stmt(s: HStmt): void {
+        if (len(fcKeys) > 0 && !fcSafe(s)) {
+            fcClear()
+        }
         if (s is HStmt.Eval) {
             var sv = s.value.kind
             if (sv is HKind.Rt && sv.name == "RefSet") {
@@ -2393,6 +2399,91 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         return FieldPlace { at: pl.at - 16, code: pl.code }
     }
 
+    /**
+     * The key under which the float32 field at `pl` of the element that `RefGet` or `RefSet` with `args` names is kept
+     * in a register: the array local, the reference local and the offset.
+     */
+    fun fcKey(args: [HExpr], pl: FieldPlace): string {
+        var a = args[0].kind as HKind.Local
+        var r = args[1].kind as HKind.Local
+        return "${a.slot}:${r.slot}:${pl.at}"
+    }
+
+    /** The register that holds the float32 field with key `key` since it was last stored, or "". */
+    fun fcFind(key: string): string {
+        for i in 0..len(fcKeys) {
+            if (fcKeys[i] == key) {
+                return "xmm${6 + i}"
+            }
+        }
+        return ""
+    }
+
+    /**
+     * Keeps xmm0, just stored to the float32 field with key `key`, in one of xmm6 to xmm9, so that reading the field
+     * again in the same run of statements takes no load (see `fcSafe`). A store through another array or reference,
+     * which could be the same element, forgets the fields kept before. Not on Windows, which keeps xmm6 to xmm9 for
+     * the caller.
+     */
+    fun fcStore(key: string) {
+        if (t.windows) {
+            return
+        }
+        var at = indexOf(key, ":")
+        var prefix = substring(key, 0, at + 1 + indexOf(substring(key, at + 1, len(key)), ":") + 1)
+        for k in fcKeys {
+            if (k != "" && !startsWith(k, prefix)) {
+                fcClear()
+                break
+            }
+        }
+        var i = -1
+        for j in 0..len(fcKeys) {
+            if (fcKeys[j] == key) {
+                i = j
+            }
+        }
+        if (i < 0) {
+            if (len(fcKeys) < 4) {
+                fcKeys.push(key)
+                i = len(fcKeys) - 1
+            } else {
+                i = fcNext
+                fcKeys[i] = key
+                fcNext = (fcNext + 1) % 4
+            }
+        }
+        e("movaps xmm${6 + i}, xmm0")
+    }
+
+    fun fcClear() {
+        if (len(fcKeys) > 0) {
+            fcKeys = []
+            fcNext = 0
+        }
+    }
+
+    /**
+     * Whether statement `s` keeps the float32 fields held in registers valid up to where it reads them: a store of
+     * a float32 field whose value only reads fields, locals and constants, or an `if` that compares two such values
+     * (its branches start with the same fields held, and the label after it forgets them).
+     */
+    fun fcSafe(s: HStmt): bool {
+        if (s is HStmt.Eval) {
+            var k = s.value.kind
+            if (k is HKind.Rt && k.name == "RefSet" && len(k.args) == 4) {
+                var pl = refPlace(k.args)
+                return pl != null && pl.code == F32 && f32src(k.args[3], 0)
+            }
+            return false
+        }
+        if (s is HStmt.If) {
+            var c = s.cond.kind
+            return c is HKind.Binary && c.op is HBinOp.FCmp && f32src(c.left, 0) && f32src(c.right, 0)
+        }
+        return false
+    }
+
     /** Sets rdx so that the memory operand it gives reaches the field at `pl` of the element that `RefGet` or `RefSet` with `args` names. */
     fun refAddr(args: [HExpr], pl: FieldPlace): string {
         var ak = args[0].kind
@@ -2515,7 +2606,12 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         if (k is HKind.Rt && k.name == "RefGet") {
             var pl = refPlace(k.args)
             if (pl != null) {
-                e("movss ${r}, dword ptr ${refAddr(k.args, pl)}")
+                var held = fcFind(fcKey(k.args, pl))
+                if (held != "") {
+                    e("movaps ${r}, ${held}")
+                } else {
+                    e("movss ${r}, dword ptr ${refAddr(k.args, pl)}")
+                }
             }
             return
         }
@@ -2571,7 +2667,12 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
                 if (rk is HKind.Rt && rk.name == "RefGet") {
                     var pl = refPlace(rk.args)
                     if (pl != null) {
-                        e("${ins} ${r}, dword ptr ${refAddr(rk.args, pl)}")
+                        var held = fcFind(fcKey(rk.args, pl))
+                        if (held != "") {
+                            e("${ins} ${r}, ${held}")
+                        } else {
+                            e("${ins} ${r}, dword ptr ${refAddr(rk.args, pl)}")
+                        }
                         return
                     }
                 }
@@ -3242,6 +3343,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
                 fx32(args[3], 0)
                 var m = refAddr(args, pl)
                 e("movss dword ptr ${m}, xmm0")
+                fcStore(fcKey(args, pl))
                 if (keep) {
                     e("cvtss2sd xmm0, xmm0")
                     e("movq rax, xmm0")
