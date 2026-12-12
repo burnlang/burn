@@ -7,6 +7,7 @@ import "../vm/asm.bn"
 import "../vm/bits.bn"
 import "../vm/runtime.bn"
 import "meta.bn"
+import "rx.bn"
 import "shared.bn"
 
 /** The entry point of every native program, from `entry_x86_64.s` of the Rust compiler. */
@@ -84,6 +85,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     [string] regs = []
     [string] saved = []
     {string: bool} stubs = {}
+    bool rxOn = rxEnabled()
     bool splitAsm = !t.macos && !p.library
     int lines = 0
     int lastCut = 0
@@ -752,6 +754,18 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             cImport(f, fid, cName(ext, t), cLib(ext, t), ext.pointer)
             return
         }
+        f.body = directValuePushes(f.body)
+        dropNullReleases(f)
+        dropDeadInits(p.checker, f)
+        returnTemps(p.checker, f)
+        if (rxOn) {
+            var rx = rxFunction(p.checker, f, fid, t, symbols, stubs, sym(globalsName(p)), !p.library)
+            if (rx != null) {
+                put(rx)
+                lines += rxLines
+                return
+            }
+        }
         e("push rbp")
         e("mov rbp, rsp")
         var n = len(f.locals)
@@ -764,10 +778,6 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         offClear()
         heldSlot = -1
         nullSlot = -1
-        f.body = directValuePushes(f.body)
-        dropNullReleases(f)
-        dropDeadInits(p.checker, f)
-        returnTemps(p.checker, f)
         funcBody = f.body
         funcReads = []
         nnCache = []
