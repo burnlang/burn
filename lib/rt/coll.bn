@@ -336,6 +336,10 @@ unsafe fun joinStrings(a: int, sep: int): int {
     var s = strAlloc(total)
     var dst = s + STR_BYTES
     var sb = sep + STR_BYTES
+    var one = -1
+    if (sl == 1) {
+        one = ld8(sb)
+    }
     unsafe {
         asm {
             x86_64 {
@@ -348,6 +352,13 @@ unsafe fun joinStrings(a: int, sep: int): int {
                 jge 99f
                 test r11, r11
                 jz 91f
+                mov rax, {one}
+                test rax, rax
+                js 92f
+                mov byte ptr [r10], al
+                inc r10
+                jmp 91f
+            92:
                 mov rcx, {sb}
                 mov rdx, {sl}
                 call 70f
