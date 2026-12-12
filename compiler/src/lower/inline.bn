@@ -458,6 +458,61 @@ fun directArg(body: HExpr, args: [HExpr]): bool {
     return spineTo(body, at)
 }
 
+/**
+ * Like `directArg` for several arguments that are not constants or variables: each is read exactly once, and all
+ * are read as operands of the same node of the body, in the order of the arguments, with only constants and
+ * parameters around them and on the way to that node. They then still run in order before anything else the body
+ * does.
+ */
+fun directArgs(body: HExpr, args: [HExpr]): bool {
+    [int] complex = []
+    for i in 0..len(args) {
+        var a = args[i]
+        if (!(isConstant(a) || a.kind is HKind.Local)) {
+            if (!noWrites(a) || uses(body, i) != 1) {
+                return false
+            }
+            complex.push(i)
+        }
+    }
+    return len(complex) > 1 && operandsAt(body, complex)
+}
+
+fun operandsAt(e: HExpr, ks: [int]): bool {
+    var x = e.kind
+    if (x is HKind.And || x is HKind.Or || x is HKind.Local) {
+        return false
+    }
+    var next = 0
+    var inner = -1
+    for kn in 0..kidCount(e) {
+        var c = kidAt(e, kn)
+        var ck = c.kind
+        if (next < len(ks) && ck is HKind.Local && ck.slot == ks[next]) {
+            next += 1
+            continue
+        }
+        var used = false
+        for k in ks {
+            if (uses(c, k) > 0) {
+                used = true
+            }
+        }
+        if (used) {
+            if (next > 0 || inner >= 0) {
+                return false
+            }
+            inner = kn
+        } else if (!(isConstant(c) || ck is HKind.Local)) {
+            return false
+        }
+    }
+    if (next == len(ks)) {
+        return inner < 0
+    }
+    return next == 0 && inner >= 0 && operandsAt(kidAt(e, inner), ks)
+}
+
 def type Inliner {
     Types types
     [Body?] bodies
@@ -484,7 +539,7 @@ fun callSite(n: Inliner, e: HExpr, fid: int, args: [HExpr]): HExpr? {
     }
     [HExpr] reps = []
     [HStmt] pre = []
-    if (simple || directArg(b.value, args)) {
+    if (simple || directArg(b.value, args) || directArgs(b.value, args)) {
         reps = args
     } else {
         for a in args {
