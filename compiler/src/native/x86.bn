@@ -92,6 +92,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     int heldSlot = -1
     int nullSlot = -1
     int pushRewrites = 0
+    string raxIs = ""
     {int: bool} trackedTys = {}
     int pinSlot = -1
     string nullStore = ""
@@ -168,6 +169,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     }
 
     fun flushPop() {
+        raxIs = ""
         if (held != "") {
             w("    ")
             w(held)
@@ -182,6 +184,10 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
 
     fun e(line: string) {
         var s = line
+        if (raxIs != "" && startsWith(s, "mov rax, qword ptr [rbp ") && sameSlot(s)) {
+            return
+        }
+        var after = raxAfter(s)
         if (nullSlot >= 0 && startsWith(s, nullStore)) {
             nullSlot = -1
         }
@@ -209,9 +215,11 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         if (held != "") {
             if (held == "xor eax, eax" && overwritesRax(s)) {
                 held = s
+                raxIs = after
                 return
             }
             if (startsWith(held, "mov ") && endsWith(held, ", rax") && s == "mov rax, ${substring(held, 4, len(held) - 5)}") {
+                raxIs = after
                 return
             }
             if (capture > 0) {
@@ -225,6 +233,30 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             }
         }
         held = s
+        raxIs = after
+    }
+
+    /**
+     * After instruction `s`, the store of rax into a stack slot or the load of rax from one that left rax holding a
+     * copy of the slot: `s` itself when it is one, the same as before after a comparison, a test or a conditional jump,
+     * which change neither, and none after anything else.
+     */
+    fun raxAfter(s: string): string {
+        if (startsWith(s, "mov qword ptr [rbp ") && endsWith(s, "], rax") || startsWith(s, "mov rax, qword ptr [rbp ")) {
+            return s
+        }
+        if ((startsWith(s, "cmp ") || startsWith(s, "test ") || startsWith(s, "ucomis") || startsWith(s, "j") && !startsWith(s, "jmp")) && !contains(s, "\n")) {
+            return raxIs
+        }
+        return ""
+    }
+
+    /** Whether load `s`, `mov rax, <slot>`, reads the slot rax already holds a copy of (see `raxAfter`). */
+    fun sameSlot(s: string): bool {
+        if (startsWith(raxIs, "mov rax, ")) {
+            return s == raxIs
+        }
+        return len(s) == len(raxIs) && substring(s, 9, len(s)) == substring(raxIs, 4, len(raxIs) - 5)
     }
 
     /** Whether instruction `s` sets rax without reading it, so a `xor eax, eax` just before it can go. */
