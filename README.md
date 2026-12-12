@@ -113,7 +113,7 @@ The compiler (60,000 lines of Burn) builds itself into a native executable in ab
 in 0.38 seconds.
 
 Burn is faster than Go on five of the six programs, faster than Rust on `bintrees` and within a few percent of it on
-`sum` and `strlist`. It is faster than Goose, which compiles through clang, on `sum` and behind it on the other five. Each program does the same work in every language and
+`sum` and `strlist`. It is about as fast as Goose, which compiles through clang, on `sum` (ahead or behind by 10 to 20% from run to run on this machine) and behind it on the other five. Each program does the same work in every language and
 prints the same checksum (best of 5 runs on one x86-64 Linux machine, the best of three such rounds, all measured
 together, so the numbers compare within a row but not with earlier runs):
 
