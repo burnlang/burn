@@ -1,0 +1,29 @@
+/** `a[i] += k` and `a[i] -= k` on arrays of `int` and `int32`, with constants and locals, near the limits. */
+fun main() {
+    [int32] h = []
+    [int] w = []
+    for i in 0..10 {
+        h.push(0)
+        w.push(0)
+    }
+    int32 step = 7
+    for i in 0..1000 {
+        var j = (i * 7) % 10
+        h[j] += 1
+        h[(i * 3) % 10] -= 2
+        h[j] += step
+        w[j] += i
+        w[(i + 1) % 10] -= step as int
+        w[j] += 3
+    }
+    print(h)
+    print(w)
+    [int32] big = [2147483640, -2147483640]
+    var k = 0
+    big[k] += 7
+    big[k + 1] -= 8
+    print(big)
+    int32 five = 5
+    big[1] += five
+    print(big)
+}
