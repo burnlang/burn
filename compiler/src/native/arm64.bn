@@ -238,6 +238,23 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
         e("ldr ${reg}, [sp], #16")
     }
 
+    /**
+     * Whether Burn code may call exported function `f` like any Burn function, under the export's name with `__b`
+     * added: when its arguments all go in registers the same way for C and for Burn, which is when it has at most eight
+     * and none is a float. Runtime functions are called that way.
+     */
+    fun burnCallable(f: HFunc): bool {
+        if (f.params > len(ARG_REGS) || f.external != null) {
+            return false
+        }
+        for fl in cFloatParams(p.checker, f) {
+            if (fl) {
+                return false
+            }
+        }
+        return true
+    }
+
     fun call(name: string) {
         e("bl ${sym(name)}")
     }
@@ -492,6 +509,10 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
         textSection("bf_${fid}")
         out += ".p2align 2\n"
         put("${glob("bf_${fid}")}bf_${fid}:\n")
+        var exported = cExport(f)
+        if (exported != null && burnCallable(f)) {
+            put(".globl ${sym(exported)}__b\n${sym(exported)}__b:\n")
+        }
         put(debugLabel(f, fid))
         var ext = f.external
         if (ext is External.Lib) {
@@ -952,7 +973,7 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
             }
             i -= 1
         }
-        call(rtSym(name))
+        call(rtSym(name) + "__b")
     }
 
     /**
@@ -1530,7 +1551,7 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
             imm("x1", len(k.args))
             e("mov x2, sp")
             imm("x3", x.ty)
-            call(rtSym("Spawn"))
+            call(rtSym("Spawn") + "__b")
             addSp(size)
         } else if (k is HKind.NewStruct) {
             newObject(k.args, k.ty, "StructNew", -1, false)
@@ -1712,7 +1733,7 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
         }
         imm("x0", ty)
         imm("x1", n)
-        call(rtSym(rt))
+        call(rtSym(rt) + "__b")
         lbl(done)
         if (n > 0 && isArray) {
             e("ldr x2, [x0, #32]")
@@ -1828,7 +1849,7 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
 
     /** A cold path that calls a runtime function on the object in x0 and keeps x0. */
     fun coldKeep(name: string, f: string, back: string) {
-        addCold("${name}:\n    str x0, [sp, #-16]!\n    bl ${sym(rtSym(f))}\n    ldr x0, [sp], #16\n    b ${back}\n")
+        addCold("${name}:\n    str x0, [sp, #-16]!\n    bl ${sym(rtSym(f) + "__b")}\n    ldr x0, [sp], #16\n    b ${back}\n")
     }
 
     fun rcFlags(done: string, slow: string) {
@@ -1853,7 +1874,7 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
         e("b.eq ${slow}")
         e("ldr x0, [x0, #16]")
         lbl(done)
-        addCold("${slow}:\n    bl ${sym(rtSym("StrLen"))}\n    b ${done}\n")
+        addCold("${slow}:\n    bl ${sym(rtSym("StrLen") + "__b")}\n    b ${done}\n")
         return true
     }
 
@@ -1903,10 +1924,10 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
             e("ldr w9, [x1, #12]")
             e("add w9, w9, #1")
             e("str w9, [x1, #12]")
-            addCold("${mtSlow}:\n    mov x0, x1\n    bl ${sym(rtSym("Retain"))}\n    b ${done}\n")
+            addCold("${mtSlow}:\n    mov x0, x1\n    bl ${sym(rtSym("Retain") + "__b")}\n    b ${done}\n")
         }
         lbl(done)
-        addCold("${slow}:\n    bl ${sym(rtSym("ArrPush"))}\n    b ${done}\n")
+        addCold("${slow}:\n    bl ${sym(rtSym("ArrPush") + "__b")}\n    b ${done}\n")
         return true
     }
 

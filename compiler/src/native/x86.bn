@@ -256,11 +256,29 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         return "call ${sym(name)}${plt()}"
     }
 
+    /**
+     * Calls runtime function `name`, with its arguments in the argument registers. The runtime is written in Burn,
+     * so this calls the Burn code itself under `name__b` (see `burnCallable`), not the entry for C.
+     */
     fun callRtRaw(name: string) {
-        e("mov r12, rsp")
-        e("and rsp, -16")
-        e(callTarget(name))
-        e("mov rsp, r12")
+        e(callTarget(name + "__b"))
+    }
+
+    /**
+     * Whether Burn code may call exported function `f` like any Burn function, under the export's name with `__b`
+     * added: when its arguments all go in registers the same way for C and for Burn, which is when it has at most six
+     * and none is a float.
+     */
+    fun burnCallable(f: HFunc): bool {
+        if (f.params > len(ARG_REGS) || f.external != null) {
+            return false
+        }
+        for fl in cFloatParams(p.checker, f) {
+            if (fl) {
+                return false
+            }
+        }
+        return true
     }
 
     fun byteLines(b: [int]) {
@@ -463,6 +481,10 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         textSection("bf_${fid}")
         put(".p2align 4\n")
         put("${glob("bf_${fid}")}bf_${fid}:\n")
+        var exported = cExport(f)
+        if (exported != null && burnCallable(f)) {
+            put(".globl ${sym(exported)}__b\n${sym(exported)}__b:\n")
+        }
         put(debugLabel(f, fid))
         var ext = f.external
         if (ext is External.Lib) {
