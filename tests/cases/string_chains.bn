@@ -37,4 +37,15 @@ fun main() {
     print(b)
     print(a)
     print("${"in${"ne"}r"} ${tag(len("${s}${s}"))}")
+    var grow = str(0)
+    var pieces = ["a", "bc", "def", "ghij", "klmnopq", "rstuvwxy", "z0123456789abcde", "fghijklmnopqrstuv", "é", "日本語のテキスト", ""]
+    for round in 0..3 {
+        for piece in pieces {
+            grow += piece
+            grow = grow + "|" + piece + str(round)
+        }
+    }
+    print(grow)
+    print(len(grow))
+    print(len(bytes(grow)))
 }
