@@ -1351,7 +1351,10 @@ unsafe fun refillBudget(c: int, limit: int, most: int) {
 const FREE_MAX = 256
 const SLAB_SIZE = 262144
 
-/** Slabs after the first few are cut from regions of this size, which get huge pages (see `hugePages`). */
+/**
+ * Slabs after the first few are cut from regions of this size, which get huge pages (see `hugePages`). A region
+ * starts on a 2 MB boundary, so all of it is in huge pages; the part of the block before it is never touched.
+ */
 const SLAB_REGION = 16777216
 
 var slabsMade = 0
@@ -1365,7 +1368,7 @@ unsafe fun newSlab(): int {
         return zalloc(SLAB_SIZE)
     }
     if (regionNext + SLAB_SIZE > regionEnd) {
-        regionNext = zalloc(SLAB_REGION)
+        regionNext = (zalloc(SLAB_REGION + 2097152) + 2097151) & -2097152
         regionEnd = regionNext + SLAB_REGION
     }
     var p = regionNext

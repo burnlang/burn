@@ -244,6 +244,9 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             if (len(s) == 12 && s == "mov rcx, rax" && held == "mov rax, rcx") {
                 return
             }
+            if (len(s) == 14 && s == "movq xmm0, rax" && held == "movq rax, xmm0") {
+                return
+            }
             if (capture > 0) {
                 buf += "    "
                 buf += held
@@ -4206,6 +4209,15 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             return true
         }
         if (f == "F32Round") {
+            var ak = args[0].kind
+            if (ak is HKind.Conv && ak.conv == Conv.IntToFloat && rangeOf(p.checker, ak.value, 0) != null) {
+                expr(ak.value)
+                e("xorps xmm0, xmm0")
+                e("cvtsi2ss xmm0, rax")
+                e("cvtss2sd xmm0, xmm0")
+                e("movq rax, xmm0")
+                return true
+            }
             expr(args[0])
             e("movq xmm0, rax")
             e("cvtsd2ss xmm0, xmm0")
