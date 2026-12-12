@@ -329,6 +329,12 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         return !namesAx(rest)
     }
 
+    /** Aligns the top of a loop to 16 bytes, as C compilers do, so a loop's speed does not depend on where it lands. */
+    fun alignTop() {
+        flushPop()
+        w(".p2align 4\n")
+    }
+
     fun lbl(name: string) {
         dataHeld = -1
         nullSlot = -1
@@ -1172,6 +1178,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         if (c != null) {
             jumpFalse(c, end)
         }
+        alignTop()
         lbl(top)
         loops.push(LoopLabels { cont: cont, end: end })
         stmts(s.body)
@@ -1435,6 +1442,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         e("pxor xmm2, xmm2")
         e("pxor xmm3, xmm3")
         e("lea rdx, [rcx + 4]")
+        alignTop()
         lbl(top)
         e("movdqu xmm0, xmmword ptr [r10 + rcx*4]")
         if (code == I32) {
