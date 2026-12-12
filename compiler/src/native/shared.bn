@@ -735,6 +735,9 @@ fun heatL(l: [HStmt], w: int, heat: [int]): bool {
     return false
 }
 
+/** Which locals the function `hotLocals` last looked at reads or writes; empty when it could not tell. */
+pub var slotsUsed: [bool] = []
+
 /**
  * The locals of `f` worth keeping in registers, hottest first and at most `max` of them, weighted by how deep in
  * loops they are used; only locals used in loops qualify. Empty for functions with inline assembly, which reads locals from the stack.
@@ -745,10 +748,12 @@ pub fun hotLocals(types: Types, f: HFunc, max: int): [int] {
         heat.push(0)
     }
     [int] out = []
+    slotsUsed = []
     if (f.external != null || heatL(f.body, 1, heat)) {
         return out
     }
     for i in 0..len(heat) {
+        slotsUsed.push(heat[i] > 0)
         if (heat[i] < 16) {
             heat[i] = 0
         }

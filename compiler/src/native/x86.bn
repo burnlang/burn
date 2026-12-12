@@ -9,7 +9,7 @@ import "../vm/runtime.bn"
 import "shared.bn"
 
 /** The entry point of every native program, from `entry_x86_64.s` of the Rust compiler. */
-priv const ENTRY = ".intel_syntax noprefix\n.text\n.globl {P}main\n{P}main:\n    push rbp\n    mov rbp, rsp\n    push rbx\n    push r12\n    push r13\n    push r14\n    push r15\n    sub rsp, 8\n    mov r13, rdi\n    mov r14, rsi\n    lea rdi, [rip + burn_meta]\n    mov rsi, qword ptr [rip + burn_meta_len]\n    lea rdx, [rip + {P}burn_globals]\n    mov rcx, qword ptr [rip + burn_nglobals]\n    mov r8, rbp\n    lea r9, [rip + {P}burn_call_trampoline]\n    mov r12, rsp\n    and rsp, -16\n    call {P}burn_rt_init{PLT}\n    mov rsp, r12\n    mov rdi, r13\n    mov rsi, r14\n    mov r12, rsp\n    and rsp, -16\n    call {P}burn_rt_set_args{PLT}\n    mov rsp, r12\n{PRE_ENTRY}    call burn_entry\n    xor edi, edi\n    mov r12, rsp\n    and rsp, -16\n    call {P}burn_rt_exit{PLT}\n    mov rsp, r12\n    add rsp, 8\n    pop r15\n    pop r14\n    pop r13\n    pop r12\n    pop rbx\n    pop rbp\n    ret\n\n.globl {P}burn_call_trampoline\n{P}burn_call_trampoline:\n    push rbp\n    mov rbp, rsp\n    push rbx\n    push r12\n    push r13\n    push r14\n    push r15\n    sub rsp, 8\n    mov rax, rdi\n    mov r12, rdx\n.Ltramp_loop:\n    test r12, r12\n    jz .Ltramp_done\n    dec r12\n    push qword ptr [rsi + r12*8]\n    jmp .Ltramp_loop\n.Ltramp_done:\n    call rax\n    lea rsp, [rbp - 40]\n    pop r15\n    pop r14\n    pop r13\n    pop r12\n    pop rbx\n    pop rbp\n    ret\n"
+priv const ENTRY = ".intel_syntax noprefix\n.text\n.globl {P}main\n{P}main:\n    push rbp\n    mov rbp, rsp\n    push rbx\n    push r12\n    push r13\n    push r14\n    push r15\n    sub rsp, 8\n    mov r13, rdi\n    mov r14, rsi\n    lea rdi, [rip + burn_meta]\n    mov rsi, qword ptr [rip + burn_meta_len]\n    lea rdx, [rip + {P}burn_globals]\n    mov rcx, qword ptr [rip + burn_nglobals]\n    mov r8, rbp\n    lea r9, [rip + {P}burn_call_trampoline]\n    mov r12, rsp\n    and rsp, -16\n    call {P}burn_rt_init{PLT}\n    mov rsp, r12\n    mov rdi, r13\n    mov rsi, r14\n    mov r12, rsp\n    and rsp, -16\n    call {P}burn_rt_set_args{PLT}\n    mov rsp, r12\n{PRE_ENTRY}    call burn_entry\n    xor edi, edi\n    mov r12, rsp\n    and rsp, -16\n    call {P}burn_rt_exit{PLT}\n    mov rsp, r12\n    add rsp, 8\n    pop r15\n    pop r14\n    pop r13\n    pop r12\n    pop rbx\n    pop rbp\n    ret\n\n.globl {P}burn_call_trampoline\n{P}burn_call_trampoline:\n    push rbp\n    mov rbp, rsp\n    push rbx\n    push r12\n    push r13\n    push r14\n    push r15\n    sub rsp, 8\n    mov rax, rdi\n    mov r12, rdx\n    mov r13, rdx\n.Ltramp_loop:\n    test r12, r12\n    jz .Ltramp_done\n    dec r12\n    push qword ptr [rsi + r12*8]\n    jmp .Ltramp_loop\n.Ltramp_done:\n    lea r14, [rsp + r13*8 - 8]\n    cmp r13, 1\n    jb .Ltramp_call\n    mov rdi, qword ptr [r14]\n    cmp r13, 2\n    jb .Ltramp_call\n    mov rsi, qword ptr [r14 - 8]\n    cmp r13, 3\n    jb .Ltramp_call\n    mov rdx, qword ptr [r14 - 16]\n    cmp r13, 4\n    jb .Ltramp_call\n    mov rcx, qword ptr [r14 - 24]\n    cmp r13, 5\n    jb .Ltramp_call\n    mov r8, qword ptr [r14 - 32]\n    cmp r13, 6\n    jb .Ltramp_call\n    mov r9, qword ptr [r14 - 40]\n.Ltramp_call:\n    call rax\n    lea rsp, [rbp - 40]\n    pop r15\n    pop r14\n    pop r13\n    pop r12\n    pop rbx\n    pop rbp\n    ret\n"
 
 priv const ARG_REGS = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"]
 
@@ -53,6 +53,13 @@ priv fun inv(k: Cmp): Cmp {
         Cmp.Gt => Cmp.Le
         Cmp.Ge => Cmp.Lt
     }
+}
+
+priv fun reg32(r: string): string {
+    if (startsWith(r, "r") && len(r) <= 3 && r[1] >= "0" && r[1] <= "9") {
+        return r + "d"
+    }
+    return "e" + substring(r, 1, 3)
 }
 
 priv fun local(slot: int): string {
@@ -461,11 +468,22 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         if (ext is External.Lib) {
             e("push rbp")
             e("mov rbp, rsp")
+            var np = f.params
+            e("sub rsp, ${(8 * np + 15) / 16 * 16}")
+            for i in 0..np {
+                var to = "qword ptr [rsp + ${8 * (np - 1 - i)}]"
+                if (i < len(ARG_REGS)) {
+                    e("mov ${to}, ${ARG_REGS[i]}")
+                } else {
+                    e("mov rax, qword ptr [rbp + ${16 + 8 * (np - 1 - i)}]")
+                    e("mov ${to}, rax")
+                }
+            }
+            e("mov r8, rsp")
             e("lea rdi, [rip + burn_lib_${ext.lib}]")
             e("mov rsi, qword ptr [rip + burn_lib_${ext.lib}_len]")
             e("lea rdx, [rip + burn_libfn_${fid}]")
             e("mov ecx, ${f.params}")
-            e("lea r8, [rbp + 16]")
             e("and rsp, -16")
             e("call ${sym("burn_bvm_call")}${plt()}")
             e("leave")
@@ -507,7 +525,13 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             e("mov ${local(saveAt + i)}, ${saved[i]}")
         }
         for i in 0..params {
-            if (regs[i] != "") {
+            if (i < len(ARG_REGS)) {
+                if (regs[i] != "") {
+                    e("mov ${regs[i]}, ${ARG_REGS[i]}")
+                } else if (i >= len(slotsUsed) || slotsUsed[i]) {
+                    e("mov ${local(i)}, ${ARG_REGS[i]}")
+                }
+            } else if (regs[i] != "") {
                 e("mov ${regs[i]}, ${mem(i)}")
             }
         }
@@ -553,7 +577,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
      */
     fun cCallee(f: HFunc, fid: int, name: string, lib: string, pointer: bool): string {
         if (pointer) {
-            e("mov r11, qword ptr [rbp + ${16 + 8 * (f.params - 1)}]")
+            e("mov r11, ${argAt(0, f.params)}")
             return "call r11"
         }
         if (lib == "") {
@@ -571,9 +595,27 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         return "call r11"
     }
 
+    /** Pushes the arguments that came in registers, so `argAt` finds every argument in memory. */
+    fun spillArgs(np: int) {
+        for i in 0..np {
+            if (i < len(ARG_REGS)) {
+                e("push ${ARG_REGS[i]}")
+            }
+        }
+    }
+
+    /** Where argument `i` of `np` is after `spillArgs`. */
+    fun argAt(i: int, np: int): string {
+        if (i < len(ARG_REGS)) {
+            return "qword ptr [rbp - ${8 * (i + 1)}]"
+        }
+        return "qword ptr [rbp + ${16 + 8 * (np - 1 - i)}]"
+    }
+
     fun cImportWin(f: HFunc, fid: int, name: string, lib: string, pointer: bool) {
         e("push rbp")
         e("mov rbp, rsp")
+        spillArgs(f.params)
         e("and rsp, -16")
         var call = cCallee(f, fid, name, lib, pointer)
         var first = 0
@@ -589,7 +631,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         }
         e("sub rsp, ${(32 + 8 * extra + 15) / 16 * 16}")
         for i in first..np {
-            var at = "qword ptr [rbp + ${16 + 8 * (np - 1 - i)}]"
+            var at = argAt(i, np)
             var k = i - first
             if (k >= 4) {
                 e("mov rax, ${at}")
@@ -614,6 +656,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         }
         e("push rbp")
         e("mov rbp, rsp")
+        spillArgs(f.params)
         e("and rsp, -16")
         var call = cCallee(f, fid, name, lib, pointer)
         var first = 0
@@ -634,7 +677,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         var ni = 0
         var nf = 0
         for i in first..np {
-            var at = "qword ptr [rbp + ${16 + 8 * (np - 1 - i)}]"
+            var at = argAt(i, np)
             if (floats[i]) {
                 e("movq xmm${nf}, ${at}")
                 nf += 1
@@ -669,17 +712,26 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         e("push r15")
         e("sub rsp, 8")
         var floats = cFloatParams(p.checker, f)
-        var ni = 0
-        var nf = 0
+        var direct = f.params <= len(ARG_REGS)
         for k in 0..f.params {
             if (floats[k]) {
-                e("movq rax, xmm${nf}")
-                e("push rax")
-                nf += 1
-            } else {
-                e("push ${ARG_REGS[ni]}")
-                ni += 1
+                direct = false
             }
+        }
+        if (!direct) {
+            var ni = 0
+            var nf = 0
+            for k in 0..f.params {
+                if (floats[k]) {
+                    e("movq rax, xmm${nf}")
+                    e("push rax")
+                    nf += 1
+                } else {
+                    e("push ${ARG_REGS[ni]}")
+                    ni += 1
+                }
+            }
+            argRegs(f.params)
         }
         e("call bf_${i}")
         if (p.checker.types.kindOf(f.ret) is Ty.Float) {
@@ -718,7 +770,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     }
 
     fun mem(slot: int): string {
-        if (slot < params) {
+        if (slot < params && slot >= len(ARG_REGS)) {
             return "qword ptr [rbp + ${16 + 8 * (params - 1 - slot)}]"
         }
         return local(slot)
@@ -1258,18 +1310,127 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
 
     fun pushArgs(args: [HExpr]): void {
         for a in args {
-            var k = a.kind
-            if (k is HKind.Int && k.value >= I32_MIN && k.value <= I32_MAX) {
-                e("push ${k.value}")
-            } else if ((k is HKind.TypeId || k is HKind.LocId) && idOf(a) <= I32_MAX) {
-                e("push ${idOf(a)}")
-            } else if (k is HKind.Local) {
-                e("push ${loc(k.slot)}")
-            } else {
-                expr(a)
-                e("push rax")
+            pushArg(a)
+        }
+    }
+
+    fun pushArg(a: HExpr): void {
+        var k = a.kind
+        if (k is HKind.Int && k.value >= I32_MIN && k.value <= I32_MAX) {
+            e("push ${k.value}")
+        } else if ((k is HKind.TypeId || k is HKind.LocId) && idOf(a) <= I32_MAX) {
+            e("push ${idOf(a)}")
+        } else if (k is HKind.Local) {
+            e("push ${loc(k.slot)}")
+        } else {
+            expr(a)
+            e("push rax")
+        }
+    }
+
+    /**
+     * Moves the `n` arguments `pushArgs` left on the stack into the argument registers. Up to six are popped;
+     * with more, all stay on the stack for the callee to read the rest, and the count to pop after the call is
+     * returned.
+     */
+    fun argRegs(n: int): int {
+        if (n > len(ARG_REGS)) {
+            for i in 0..len(ARG_REGS) {
+                e("mov ${ARG_REGS[i]}, qword ptr [rsp + ${8 * (n - 1 - i)}]")
+            }
+            return n
+        }
+        var i = n - 1
+        while (i >= 0) {
+            e("pop ${ARG_REGS[i]}")
+            i -= 1
+        }
+        return 0
+    }
+
+    /** Whether argument `a` can be loaded after the others: a constant, or a local that no argument assigns. */
+    fun late(a: HExpr, writes: bool): bool {
+        return constArg(a) || !writes && a.kind is HKind.Local
+    }
+
+    /** Whether evaluating `x` may assign a local: it has an assignment or statements. */
+    fun setsLocal(x: HExpr): bool {
+        var k = x.kind
+        if (k is HKind.SetLocal || k is HKind.Seq && len(k.stmts) > 0) {
+            return true
+        }
+        for i in 0..kidCount(x) {
+            if (setsLocal(kidAt(x, i))) {
+                return true
             }
         }
+        return false
+    }
+
+    fun constArg(a: HExpr): bool {
+        var k = a.kind
+        return k is HKind.Int && k.value >= I32_MIN && k.value <= I32_MAX || (k is HKind.TypeId || k is HKind.LocId) && idOf(a) <= I32_MAX
+    }
+
+    /** Loads an argument that `constArg` accepts, or a local, into `reg`. */
+    fun simpleArg(reg: string, a: HExpr) {
+        var k = a.kind
+        if (k is HKind.Int) {
+            if (k.value == 0) {
+                e("xor ${reg32(reg)}, ${reg32(reg)}")
+            } else {
+                e("mov ${reg}, ${k.value}")
+            }
+        } else if (k is HKind.Local) {
+            e("mov ${reg}, ${loc(k.slot)}")
+        } else {
+            e("mov ${reg}, ${idOf(a)}")
+        }
+    }
+
+    /**
+     * Evaluates the arguments of a call in order and leaves the first six in the argument registers. Arguments
+     * after the last one that needs code are loaded straight into their registers, and that last one goes from
+     * rax into its register; the others are pushed and popped. Gives the count to pop after the call.
+     */
+    fun callArgs(args: [HExpr]): int {
+        var n = len(args)
+        if (n > len(ARG_REGS)) {
+            pushArgs(args)
+            return argRegs(n)
+        }
+        var last = -1
+        var writes = false
+        for i in 0..n {
+            if (!constArg(args[i]) && !(args[i].kind is HKind.Local)) {
+                last = i
+                if (setsLocal(args[i])) {
+                    writes = true
+                }
+            }
+        }
+        for i in 0..last {
+            if (!late(args[i], writes)) {
+                pushArg(args[i])
+            }
+        }
+        if (last >= 0) {
+            expr(args[last])
+            e("mov ${ARG_REGS[last]}, rax")
+        }
+        var i = last - 1
+        while (i >= 0) {
+            if (!late(args[i], writes)) {
+                e("pop ${ARG_REGS[i]}")
+            }
+            i -= 1
+        }
+        for j in 0..n {
+            if (j > last || late(args[j], writes)) {
+                simpleArg(ARG_REGS[j], args[j])
+            }
+        }
+        return 0
     }
 
     fun popArgs(n: int) {
@@ -2152,23 +2313,29 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
                 e("cvttsd2si rax, xmm0")
             }
         } else if (k is HKind.Call) {
-            pushArgs(k.args)
+            var left = callArgs(k.args)
             e("call bf_${k.func}")
-            popArgs(len(k.args))
+            popArgs(left)
         } else if (k is HKind.CallIndirect) {
-            pushArgs(k.args)
-            expr(k.callee)
-            e("call rax")
-            popArgs(len(k.args))
-        } else if (k is HKind.CallIface) {
-            pushArgs(k.args)
             var n = len(k.args)
-            e("mov rax, qword ptr [rsp + ${8 * (n - 1)}]")
-            e("mov eax, dword ptr [rax + 4]")
-            e("lea rcx, [rip + bi_${k.slot}]")
-            e("mov rax, qword ptr [rcx + rax*8]")
+            var left = 0
+            if (k.callee.kind is HKind.Local) {
+                left = callArgs(k.args)
+                e("mov rax, ${loc((k.callee.kind as HKind.Local).slot)}")
+            } else {
+                pushArgs(k.args)
+                expr(k.callee)
+                left = argRegs(n)
+            }
             e("call rax")
-            popArgs(n)
+            popArgs(left)
+        } else if (k is HKind.CallIface) {
+            var left = callArgs(k.args)
+            e("mov eax, dword ptr [rdi + 4]")
+            e("lea r11, [rip + bi_${k.slot}]")
+            e("mov rax, qword ptr [r11 + rax*8]")
+            e("call rax")
+            popArgs(left)
         } else if (k is HKind.Rt) {
             if (!inlineNum(k.name, k.args) && !inlineMem(k.name, k.args) && !inlineValue(k.name, k.args) && !inlinePush(k.name, k.args) && !inlineStrLen(k.name, k.args) && !inlineStrCode(k.name, k.args)) {
                 rtCall(k.name, k.args)
