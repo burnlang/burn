@@ -3583,7 +3583,10 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         addCold("${dz}:\n    mov edi, ${locArg(args[2])}\n    and rsp, -16\n    ${callTarget(rtSym("ErrDivZero"))}\n    ud2\n")
     }
 
-    /** The label of the shared stub that calls runtime function `f` with rax and rcx as its arguments on an aligned stack. */
+    /**
+     * The label of the shared stub that calls runtime function `f` with rax and rcx as its arguments: it moves them into
+     * the argument registers and jumps to the runtime's Burn code (see `callRtRaw`), which returns to the caller.
+     */
     fun stub(f: string): string {
         stubs[f] = true
         return "burn_cs_${f}"
@@ -3594,14 +3597,9 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             textSection("burn_cs_${f}")
             put(".p2align 4\n")
             put("${glob("burn_cs_${f}")}burn_cs_${f}:\n")
-            e("push rbp")
-            e("mov rbp, rsp")
-            e("and rsp, -16")
             e("mov rdi, rax")
             e("mov rsi, rcx")
-            e(callTarget(rtSym(f)))
-            e("leave")
-            e("ret")
+            e("jmp ${sym(rtSym(f) + "__b")}${plt()}")
         }
     }
 
