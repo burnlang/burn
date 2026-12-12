@@ -3154,6 +3154,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         } else if (k is HKind.Conv) {
             expr(k.value)
             if (k.conv == Conv.IntToFloat) {
+                e("xorps xmm0, xmm0")
                 e("cvtsi2sd xmm0, rax")
                 e("movq rax, xmm0")
             } else {
