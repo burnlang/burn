@@ -1,0 +1,103 @@
+def value Node {
+    int32 l
+    int32 r
+}
+
+def type Tree {
+    Tree? left
+    Tree? right
+    int v
+}
+
+[string] trace = []
+
+fun fib(n: int): int {
+    if (n < 2) {
+        return n
+    }
+    return fib(n - 1) + fib(n - 2)
+}
+
+fun make(pool: [Node], depth: int): int {
+    if (depth == 0) {
+        pool.push(Node { l: -1, r: -1 })
+        return len(pool) - 1
+    }
+    var l = make(pool, depth - 1)
+    var r = make(pool, depth - 1)
+    pool.push(Node { l: l as int32, r: r as int32 })
+    return len(pool) - 1
+}
+
+fun count(pool: [Node], n: int): int {
+    var l = pool[n].l
+    if (l < 0) {
+        return 1
+    }
+    var r = pool[n].r
+    return 1 + count(pool, l as int) + count(pool, r as int)
+}
+
+fun build(d: int, v: int): Tree {
+    if (d == 0) {
+        return new Tree(null, null, v)
+    }
+    return new Tree(build(d - 1, v * 2), build(d - 1, v * 2 + 1), v)
+}
+
+fun total(t: Tree?): int {
+    if (t == null) {
+        return 0
+    }
+    return t.v + total(t.left) + total(t.right)
+}
+
+fun walk(t: Tree?, depth: int): int {
+    if (t == null) {
+        return 0
+    }
+    trace.push("${depth}:${t.v}")
+    return 1 + walk(t.left, depth + 1) + walk(t.right, depth + 1)
+}
+
+fun isEven(n: int): bool {
+    if (n == 0) {
+        return true
+    }
+    return isOdd(n - 1)
+}
+
+fun isOdd(n: int): bool {
+    if (n == 0) {
+        return false
+    }
+    return isEven(n - 1)
+}
+
+fun gcd(a: int, b: int): int {
+    if (b == 0) {
+        return a
+    }
+    return gcd(b, a % b)
+}
+
+fun sumTo(xs: [int], i: int): int {
+    if (i >= len(xs)) {
+        return 0
+    }
+    return xs[i] + sumTo(xs, i + 1)
+}
+
+fun main() {
+    print(fib(20))
+    [Node] pool = []
+    var root = make(pool, 6)
+    print(root, len(pool), count(pool, root))
+    var t = build(4, 1)
+    print(total(t))
+    print(walk(t, 0))
+    print(join(slice(trace, 0, 8), " "))
+    print(isEven(17), isOdd(17), isEven(40))
+    print(gcd(1071, 462), gcd(17, 5))
+    print(sumTo([3, 1, 4, 1, 5, 9, 2, 6], 0))
+}
