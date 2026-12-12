@@ -1,0 +1,42 @@
+/** String keys of every length up to 12 that differ in one byte, looked up again through fresh strings. */
+fun key(n: int, at: int, c: string): string {
+    var s = ""
+    for i in 0..n {
+        if (i == at) {
+            s += c
+        } else {
+            s += "k"
+        }
+    }
+    return s
+}
+
+{string: int} m = {}
+var made = 0
+for n in 0..13 {
+    for at in -1..n {
+        m[key(n, at, "x")] = n * 100 + at
+        made += 1
+    }
+}
+var found = 0
+var wrong = 0
+var missing = 0
+for n in 0..13 {
+    for at in -1..n {
+        var v = m[key(n, at, "x")]
+        if (v == null) {
+            missing += 1
+        } else if (v != n * 100 + at) {
+            wrong += 1
+        } else {
+            found += 1
+        }
+        if (at >= 0 && m[key(n, at, "y")] != null) {
+            wrong += 1
+        }
+    }
+}
+print(made, len(m), found, wrong, missing)
+m["kkkk"] = m["kkkk"] ?? 0 + 1
+print(m[""], m["k"], m["kkkk"], m["kkkkkkk"], m["xkkkkkk"], m["kkkkkkx"], m["kkkxkkk"])

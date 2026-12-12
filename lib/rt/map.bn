@@ -360,13 +360,23 @@ unsafe fun findText(d: int, k: int): int {
                 jne 45f
                 jmp 46f
             43:
+                cmp r10, 4
+                jb 48f
+                mov r8d, dword ptr [rdx + 24]
+                cmp r8d, dword ptr [rcx]
+                jne 45f
+                mov r8d, dword ptr [rdx + r10 + 20]
+                cmp r8d, dword ptr [rcx + r10 - 4]
+                jne 45f
+                jmp 46f
+            48:
                 cmp rax, r10
                 jge 46f
                 movzx r8d, byte ptr [rdx + rax + 24]
                 cmp r8b, byte ptr [rcx + rax]
                 jne 45f
                 inc rax
-                jmp 43b
+                jmp 48b
             45:
                 mov r8, {k}
             39:
