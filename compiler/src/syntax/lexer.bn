@@ -873,7 +873,8 @@ def struct Lexer(src: string, bytes: [uint8], pos: int, stop: int) {
 
 /** Splits Burn source into tokens, the same way the compiler written in Rust does. */
 pub fun lex(src: string): Lexed {
-    var l = new Lexer(src, src.bytes(), 0, len(src.bytes()))
+    var b = src.bytes()
+    var l = new Lexer(src, b, 0, len(b))
     l.run()
     return Lexed { tokens: l.tokens, diags: l.diags }
 }
