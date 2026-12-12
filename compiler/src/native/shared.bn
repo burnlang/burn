@@ -699,79 +699,145 @@ pub fun globalsData(p: NativeProgram, name: string, prefix: string): string {
     return out
 }
 
-fun heatE(e: HExpr, w: int, heat: [int]): void {
+fun heatE(e: HExpr, w: int, h: Heat): void {
     var k = e.kind
-    if (k is HKind.Local && k.slot < len(heat)) {
-        heat[k.slot] += w
+    var slot = -1
+    if (k is HKind.Local) {
+        slot = k.slot
+    } else if (k is HKind.SetLocal) {
+        slot = k.slot
     }
-    if (k is HKind.SetLocal && k.slot < len(heat)) {
-        heat[k.slot] += w
+    if (slot >= 0 && slot < len(h.heat)) {
+        h.heat[slot] += w
+        if (h.first[slot] < 0) {
+            h.first[slot] = h.at
+        }
+        h.last[slot] = h.at
     }
     for kn in 0..kidCount(e) {
-        var x = kidAt(e, kn)
-        heatE(x, w, heat)
+        heatE(kidAt(e, kn), w, h)
     }
-    heatL(seqStmts(e), w, heat)
+    heatL(seqStmts(e), w, h)
 }
 
-fun heatL(l: [HStmt], w: int, heat: [int]): bool {
+fun heatL(l: [HStmt], w: int, h: Heat): bool {
     for s in l {
-        if (s is HStmt.Asm) {
+        if (heatS(s, w, h)) {
             return true
-        }
-        var inner = w
-        if (s is HStmt.Loop && w < 4096) {
-            inner = w * 8
-        }
-        for e in stmtExprs(s) {
-            heatE(e, inner, heat)
-        }
-        for sub in subStmts(s) {
-            if (heatL(sub, inner, heat)) {
-                return true
-            }
         }
     }
     return false
+}
+
+/** Adds the uses in statement `s` to `h`; gives true when it has inline assembly. */
+fun heatS(s: HStmt, w: int, h: Heat): bool {
+    if (s is HStmt.Eval) {
+        heatE(s.value, w, h)
+    } else if (s is HStmt.Return) {
+        var v = s.value
+        if (v != null) {
+            heatE(v, w, h)
+        }
+    } else if (s is HStmt.If) {
+        heatE(s.cond, w, h)
+        return heatL(s.then, w, h) || heatL(s.els, w, h)
+    } else if (s is HStmt.Loop) {
+        var inner = w
+        if (w < 4096) {
+            inner = w * 8
+        }
+        var c = s.cond
+        if (c != null) {
+            heatE(c, inner, h)
+        }
+        return heatL(s.body, inner, h) || heatL(s.step, inner, h)
+    } else if (s is HStmt.Asm) {
+        return true
+    }
+    return false
+}
+
+/** How much each local is used, weighted by loop depth, and the first and last top-level statement that uses it. */
+def struct Heat(heat: [int], first: [int], last: [int]) {
+    int at = 0
 }
 
 /** Which locals the function `hotLocals` last looked at reads or writes; empty when it could not tell. */
 pub var slotsUsed: [bool] = []
 
 /**
- * The locals of `f` worth keeping in registers, hottest first and at most `max` of them, weighted by how deep in
- * loops they are used; only locals used in loops qualify. Empty for functions with inline assembly, which reads locals from the stack.
+ * Which of `max` saved registers each local of `f` keeps, or -1: the hottest locals by how deep in loops they are
+ * used, and only locals used in loops. Locals whose uses lie in different top-level statements of the body, like two
+ * loops one after the other, can share a register. All -1 for functions with inline assembly, which reads locals
+ * from the stack.
  */
 pub fun hotLocals(types: Types, f: HFunc, max: int): [int] {
     [int] heat = []
+    [int] first = []
+    [int] last = []
+    [int] reg = []
     for t in f.locals {
         heat.push(0)
+        first.push(-1)
+        last.push(-1)
+        reg.push(-1)
     }
-    [int] out = []
     slotsUsed = []
-    if (f.external != null || heatL(f.body, 1, heat)) {
-        return out
+    if (f.external != null) {
+        return reg
     }
+    var h = new Heat(heat, first, last)
+    for i in 0..len(f.body) {
+        h.at = i
+        if (heatS(f.body[i], 1, h)) {
+            return reg
+        }
+    }
+    [int] hot = []
     for i in 0..len(heat) {
         slotsUsed.push(heat[i] > 0)
-        if (heat[i] < 16) {
-            heat[i] = 0
+        if (heat[i] >= 16) {
+            var j = len(hot)
+            hot.push(i)
+            while (j > 0 && heat[hot[j - 1]] < heat[i]) {
+                hot[j] = hot[j - 1]
+                j -= 1
+            }
+            hot[j] = i
         }
     }
-    while (len(out) < max) {
-        var best = -1
-        for i in 0..len(heat) {
-            if (heat[i] > 0 && (best < 0 || heat[i] > heat[best])) {
-                best = i
+    for i in 0..f.params {
+        if (i < len(first)) {
+            first[i] = -1
+        }
+    }
+    if (len(hot) <= max) {
+        for i in 0..len(hot) {
+            reg[hot[i]] = i
+        }
+        return reg
+    }
+    [[int]] taken = []
+    for r in 0..max {
+        taken.push([])
+    }
+    for best in hot {
+        for r in 0..max {
+            var free = true
+            for other in taken[r] {
+                if (first[best] <= last[other] && first[other] <= last[best]) {
+                    free = false
+                    break
+                }
+            }
+            if (free) {
+                taken[r].push(best)
+                reg[best] = r
+                break
             }
         }
-        if (best < 0) {
-            break
-        }
-        out.push(best)
-        heat[best] = 0
     }
-    return out
+    return reg
 }
 
 /** Whether x86-64 code usually does runtime function `name` without a call; code generation checks that it did. */

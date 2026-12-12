@@ -536,8 +536,12 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
         saved = []
         var hot = hotLocals(p.checker.types, f, len(SAVED_REGS))
         for i in 0..len(hot) {
-            regs[hot[i]] = SAVED_REGS[i]
-            saved.push(SAVED_REGS[i])
+            if (hot[i] >= 0) {
+                regs[i] = SAVED_REGS[hot[i]]
+                if (!contains(saved, regs[i])) {
+                    saved.push(regs[i])
+                }
+            }
         }
         saveAt = n
         frame = area(n + len(saved))
