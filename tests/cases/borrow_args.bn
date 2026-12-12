@@ -1,0 +1,33 @@
+def struct Box(name: string, items: [string]) {}
+
+fun look(s: string): int {
+    return len(s) + charCode(s)
+}
+
+fun clobber(b: Box, s: string): int {
+    b.name = "fresh" + "${len(s)}"
+    return len(s) + len(b.name)
+}
+
+fun drop(b: Box, s: string): string {
+    b.items.pop()
+    clear(b.items)
+    return s + "!"
+}
+
+fun deep(b: Box, s: string): int {
+    return clobber(b, s) + 1
+}
+
+fun main() {
+    var b = new Box("hello" + "${3}", ["a" + "1", "b" + "2", "c" + "3"])
+    var t = 0
+    for i in 0..1000 {
+        t += look(b.name) + look(b.items[i % 3])
+    }
+    print(t)
+    print(clobber(b, b.name), b.name)
+    print(drop(b, b.items[2]), len(b.items))
+    b.items.push("q" + "${1}")
+    print(deep(b, b.name), b.name)
+}
