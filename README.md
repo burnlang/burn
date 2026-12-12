@@ -100,34 +100,34 @@ build into native executables in:
 
 | Language | All six programs |
 | --- | ---: |
-| **Burn** | **0.30 s** |
-| Go (standard library cached) | 1.05 s |
-| Rust (`-O`) | 1.37 s |
-| Goose (to C, then `clang -O2`) | 2.19 s |
+| **Burn** | **0.21 s** |
+| Go (standard library cached) | 0.71 s |
+| Rust (`-O`) | 0.97 s |
+| Goose (to C, then `clang -O2`) | 1.34 s |
 
 That is the whole way from source to an optimized native executable. Burn has its own code generator and assembles in
 parallel; Go uses its own toolchain; Rust and Goose hand their code to LLVM or a C compiler. Goose's own front end is
 quick (62 ms to turn all six into C), and most of its time is spent in clang.
 
-The compiler (58,000 lines of Burn) builds itself into a native executable in about 2 seconds and type-checks itself in
-0.65 seconds.
+The compiler (59,000 lines of Burn) builds itself into a native executable in about 1.4 seconds and type-checks itself
+in 0.45 seconds.
 
-Building and dropping trees, Burn is faster than Rust and Go; splitting text it is faster than Go, and counting words
-as fast. The other programs still run slower than in those languages, which compile through LLVM, GCC or Go's
-optimizer. Each program does the same work in every language and
+Burn is faster than Go on four of the six programs, and faster than Rust on two: splitting text and building and
+dropping trees. It is still behind Goose, which compiles through clang, on all six. Each program does the same work in
+every language and
 prints the same checksum (best of 5 runs on one x86-64 Linux machine, all measured together, so the numbers compare
 within a row but not with earlier runs):
 
 | Benchmark | Rust | Go | Goose | Burn |
 | --- | ---: | ---: | ---: | ---: |
-| sum: build and scan an int array | 179 ms | 223 ms | 165 ms | 332 ms |
-| push: 16M small records | 116 ms | 138 ms | 129 ms | 392 ms |
-| strlist: split and scan 2M words | 292 ms | 520 ms | 167 ms | **450 ms** |
-| words: count words in a map | 885 ms | 1163 ms | 420 ms | 1176 ms |
-| particles: float32 vector math | 361 ms | 507 ms | 371 ms | 572 ms |
-| bintrees: build and drop binary trees | 661 ms | 1279 ms | 105 ms | **479 ms** |
+| sum: build and scan an int array | 94 ms | 131 ms | 73 ms | **126 ms** |
+| push: 16M small records | 92 ms | 106 ms | 95 ms | 115 ms |
+| strlist: split and scan 2M words | 209 ms | 324 ms | 148 ms | **203 ms** |
+| words: count words in a map | 598 ms | 820 ms | 283 ms | **712 ms** |
+| particles: float32 vector math | 291 ms | 387 ms | 289 ms | 410 ms |
+| bintrees: build and drop binary trees | 445 ms | 735 ms | 73 ms | **320 ms** |
 
-`push` and `particles` keep their records inline in arrays with [`def value`](https://burn.opengl.tech/language/types#def-value), like the Goose versions. `bench/run.sh` builds and runs all of them; the Rust and Goose versions are the suite's own, in `bench/rust` and `bench/goose`. Closing this gap is on the [TODO list](TODO.md).
+`push` and `particles` keep their records inline in arrays with [`def value`](https://burn.opengl.tech/language/types#def-value), like the Goose versions, and every version draws its random numbers with xorshift over `uint64`. `bench/run.sh` builds and runs all of them; the Rust and Goose versions are the suite's own, in `bench/rust` and `bench/goose`. Closing this gap is on the [TODO list](TODO.md).
 
 ## Documentation
 

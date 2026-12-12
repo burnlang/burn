@@ -1,22 +1,19 @@
-fun xsNext(x: int): int {
+fun xsNext(x: uint64): uint64 {
     var v = x
     v = v ^ (v << 13)
-    v = v ^ (v >>> 7)
+    v = v ^ (v >> 7)
     v = v ^ (v << 17)
     return v
 }
 
-fun xsMod(x: int, k: int): int {
-    if (x >= 0) {
-        return x % k
-    }
-    return (2 * ((x >>> 1) % k) + (x & 1)) % k
+fun xsMod(x: uint64, k: int): int {
+    return (x % (k as uint64)) as int
 }
 
 fun main() {
     var n = 2000000
     [uint8] buf = []
-    var r = 12345
+    uint64 r = 12345
     for i in 0..n {
         r = xsNext(r)
         var wl = 3 + xsMod(r, 18)
