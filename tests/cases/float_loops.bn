@@ -47,7 +47,46 @@ fun many(n: int): float {
     return a + b + c + d + e + f + g + h + i2 + j + k
 }
 
+fun note(k: int): int {
+    return k * 3
+}
+
+fun carried(rounds: int): string {
+    var acc = 0.0
+    var last = 0.0
+    var hits = 0
+    for r in 0..rounds {
+        var t = note(r) as float
+        for k in 0..50 {
+            var d = t - (k as float) * 0.5
+            var e = d * d - acc * 0.001
+            acc = acc + e * 0.01
+            last = e
+            if (e < 0.0) {
+                hits += 1
+                break
+            }
+        }
+        acc = acc * 0.5
+    }
+    return "${acc} ${last} ${hits}"
+}
+
+fun earlyOut(xs: [float]): float {
+    var best = 0.0
+    for x in xs {
+        var y = x * 2.0 - 1.0
+        best = best + y
+        if (best > 10.0) {
+            return best + y
+        }
+    }
+    return best
+}
+
 fun main() {
+    print(carried(7))
+    print(earlyOut([1.0, 2.0, 3.0, 0.5, 4.0, 2.5]), earlyOut([0.25, 0.5]))
     var total = 0
     var inside = 0
     for py in 0..60 {
