@@ -714,38 +714,39 @@ def struct Lexer(src: string, bytes: [uint8], pos: int, stop: int) {
         tokens.push(t)
     }
 
-    fun escape(cur: string, escStart: int): string {
+    /** The text that the escape sequence at `escStart` stands for, or "" after reporting a bad one. */
+    fun escape(escStart: int): string {
         pos += 1
         var e = peek(0)
         pos += 1
         if (e == 110) {
-            return cur + "\n"
+            return "\n"
         }
         if (e == 116) {
-            return cur + "\t"
+            return "\t"
         }
         if (e == 114) {
-            return cur + "\r"
+            return "\r"
         }
         if (e == ZERO) {
-            return cur + fromCharCode(0)
+            return fromCharCode(0)
         }
         if (e == BACKSLASH) {
-            return cur + "\\"
+            return "\\"
         }
         if (e == DQUOTE) {
-            return cur + "\""
+            return "\""
         }
         if (e == SQUOTE) {
-            return cur + "'"
+            return "'"
         }
         if (e == DOLLAR) {
-            return cur + "\$"
+            return "\$"
         }
         if (e == 117) {
             if (peek(0) != LBRACE) {
                 error(escStart, "expected `{` after `\\u`")
-                return cur
+                return ""
             }
             var hs = pos + 1
             var he = hs
@@ -759,15 +760,15 @@ def struct Lexer(src: string, bytes: [uint8], pos: int, stop: int) {
             }
             if (code < 0) {
                 error(escStart, "invalid unicode escape")
-                return cur
+                return ""
             }
-            return cur + fromCharCode(code)
+            return fromCharCode(code)
         }
         while (pos < stop && bytes[pos] >= 128 && bytes[pos] < 192) {
             pos += 1
         }
         error(escStart, "unknown escape sequence")
-        return cur
+        return ""
     }
 
     fun templateEnd(from: int): int {
@@ -816,7 +817,7 @@ def struct Lexer(src: string, bytes: [uint8], pos: int, stop: int) {
                 break
             }
             if (c == BACKSLASH) {
-                cur = escape(cur, pos)
+                cur += escape(pos)
                 continue
             }
             if (c == DOLLAR && peek(1) == LBRACE) {
