@@ -2970,6 +2970,32 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
      * Checks the index of `ValueGet` or `ValueSet` with `args` against the length and gives the memory operand of the
      * field, with the element's address in rdx; uses rax, rcx, rdx and r9.
      */
+    /** Whether index local `iSlot` was checked against the length of array local `aSlot` since either last changed (see `okArr`). */
+    fun boundsKnown(aSlot: int, iSlot: int): bool {
+        if (okArr != aSlot || okArrAt != loc(aSlot)) {
+            return false
+        }
+        var iAt = loc(iSlot)
+        for k in 0..len(okIdx) {
+            if (okIdx[k] == iSlot && okAt[k] == iAt) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /** Notes that index local `iSlot` was just checked against the length of array local `aSlot`. */
+    fun noteBounds(aSlot: int, iSlot: int) {
+        if (okArr != aSlot || okArrAt != loc(aSlot)) {
+            okArr = aSlot
+            okArrAt = loc(aSlot)
+            okIdx = []
+            okAt = []
+        }
+        okIdx.push(iSlot)
+        okAt.push(loc(iSlot))
+    }
+
     fun valueAddr(args: [HExpr], at: FieldPlace): string {
         return valueAddrIn(args, at, "rax")
     }
@@ -2984,14 +3010,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         var aSlot = (args[0].kind as HKind.Local).slot
         var iSlot = (args[1].kind as HKind.Local).slot
         var iAt = loc(iSlot)
-        var known = false
-        if (okArr == aSlot && okArrAt == loc(aSlot)) {
-            for k in 0..len(okIdx) {
-                if (okIdx[k] == iSlot && okAt[k] == iAt) {
-                    known = true
-                }
-            }
-        }
+        var known = boundsKnown(aSlot, iSlot)
         var pow2 = w == 8 || w == 4 || w == 2 || w == 1
         var off = -1
         for k in 0..2 {
@@ -3013,14 +3032,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             e("cmp ${i}, qword ptr [${arr} + 16]")
             e("jae ${bad}")
             indexCold(bad, arr, i, locArgOf(args[len(args) - 1]))
-            if (okArr != aSlot || okArrAt != loc(aSlot)) {
-                okArr = aSlot
-                okArrAt = loc(aSlot)
-                okIdx = []
-                okAt = []
-            }
-            okIdx.push(iSlot)
-            okAt.push(iAt)
+            noteBounds(aSlot, iSlot)
         }
         var base = "rdx"
         if (aSlot != pinSlot) {
@@ -3924,13 +3936,29 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         }
         var arr = regLocal(obj)
         var at = regLocal(idx)
-        if (arr == "" || at == "") {
+        var bothRegs = arr != "" && at != ""
+        if (!bothRegs) {
             operands(obj, idx)
             arr = "rax"
             at = "rcx"
         }
         var bad = l()
         var checked = loc < IN_BOUNDS
+        if (checked && bothRegs) {
+            var aS = (obj.kind as HKind.Local).slot
+            var iS = (idx.kind as HKind.Local).slot
+            if (boundsKnown(aS, iS)) {
+                checked = false
+            } else {
+                e("cmp ${at}, qword ptr [${arr} + 16]")
+                e("jae ${bad}")
+                indexCold(bad, arr, at, loc)
+                noteBounds(aS, iS)
+                e("mov rdx, qword ptr [${arr} + 32]")
+                elemLoad("rdx", at, packedElem(obj.ty))
+                return
+            }
+        }
         if (checked) {
             e("cmp ${at}, qword ptr [${arr} + 16]")
             e("jae ${bad}")
@@ -3985,6 +4013,32 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
 
     fun setIndex(obj: HExpr, idx: HExpr, value: HExpr, loc: int): void {
         if (addInPlace(obj, idx, value, loc) || storeDirect(obj, idx, value, loc)) {
+            return
+        }
+        var ra = regLocal(obj)
+        var ri = regLocal(idx)
+        if (ra != "" && ri != "" && loc < IN_BOUNDS && stableLocal(obj, value) && stableLocal(idx, value) && packedElem(obj.ty) != F32) {
+            expr(value)
+            var aS = (obj.kind as HKind.Local).slot
+            var iS = (idx.kind as HKind.Local).slot
+            if (!boundsKnown(aS, iS)) {
+                var rbad = l()
+                e("cmp ${ri}, qword ptr [${ra} + 16]")
+                e("jae ${rbad}")
+                indexCold(rbad, ra, ri, loc)
+                noteBounds(aS, iS)
+            }
+            e("mov r8, qword ptr [${ra} + 32]")
+            var relem = packedElem(obj.ty)
+            if (relem < 0) {
+                e("mov qword ptr [r8 + ${ri}*8], rax")
+            } else if (relem == I8 || relem == U8) {
+                e("mov byte ptr [r8 + ${ri}], al")
+            } else if (relem == I16 || relem == U16) {
+                e("mov word ptr [r8 + ${ri}*2], ax")
+            } else {
+                e("mov dword ptr [r8 + ${ri}*4], eax")
+            }
             return
         }
         if (stableLocal(obj, value) && stableLocal(idx, value)) {
@@ -4046,8 +4100,15 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             i = "rcx"
         }
         var bad = l()
-        e("cmp ${i}, qword ptr [${arr} + 16]")
-        e("jae ${bad}")
+        var cache = arr != "rdx" && i != "rcx"
+        if (!cache || !boundsKnown(ok.slot, ik.slot)) {
+            e("cmp ${i}, qword ptr [${arr} + 16]")
+            e("jae ${bad}")
+            indexCold(bad, arr, i, where)
+            if (cache) {
+                noteBounds(ok.slot, ik.slot)
+            }
+        }
         e("mov r8, qword ptr [${arr} + 32]")
         var v = (value.kind as HKind.Int).value
         if (elem < 0) {
@@ -4059,7 +4120,6 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         } else {
             e("mov dword ptr [r8 + ${i}*4], ${v}")
         }
-        indexCold(bad, arr, i, where)
         return true
     }
 
@@ -4556,6 +4616,32 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         }
         var elem = packedElem(args[0].ty)
         var counted = elem < 0 && managedTy(types, ak.elem)
+        var ra = regLocal(args[0])
+        if (ra != "" && !counted && stableLocal(args[0], args[1])) {
+            expr(args[1])
+            var rslow = l()
+            var rdone = l()
+            e("mov rdx, qword ptr [${ra} + 16]")
+            e("cmp rdx, qword ptr [${ra} + 24]")
+            e("jae ${rslow}")
+            e("mov r8, qword ptr [${ra} + 32]")
+            if (elem < 0) {
+                e("mov qword ptr [r8 + rdx*8], rax")
+            } else if (elem == I8 || elem == U8) {
+                e("mov byte ptr [r8 + rdx], al")
+            } else if (elem == I16 || elem == U16) {
+                e("mov word ptr [r8 + rdx*2], ax")
+            } else if (elem == I32 || elem == U32) {
+                e("mov dword ptr [r8 + rdx*4], eax")
+            } else {
+                e("movq xmm0, rax\n    cvtsd2ss xmm0, xmm0\n    movss dword ptr [r8 + rdx*4], xmm0")
+            }
+            e("inc rdx")
+            e("mov qword ptr [${ra} + 16], rdx")
+            lbl(rdone)
+            addCold("${rslow}:\n    mov rcx, rax\n    mov rax, ${ra}\n    call ${stub("ArrPush")}\n    jmp ${rdone}\n")
+            return true
+        }
         operands(args[0], args[1])
         var slow = l()
         var done = l()

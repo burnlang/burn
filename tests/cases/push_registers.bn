@@ -1,0 +1,40 @@
+fun fill(n: int): string {
+    [uint8] bytes = []
+    [int16] shorts = []
+    [int32] ints = []
+    [uint32] words = []
+    [float32] singles = []
+    [int] longs = []
+    [float] doubles = []
+    [bool] flags = []
+    var total = 0
+    for i in 0..n {
+        bytes.push((i % 256) as uint8)
+        shorts.push((i % 30000 - 15000) as int16)
+        ints.push((i * 7 - 1000) as int32)
+        words.push((i * 3) as uint32)
+        singles.push((i as float32) * 0.5)
+        longs.push(i * i)
+        doubles.push((i as float) / 4.0)
+        flags.push(i % 3 == 0)
+        total += len(bytes)
+    }
+    var s = 0
+    var f = 0.0
+    for i in 0..n {
+        s += (bytes[i] as int) + (shorts[i] as int) + (ints[i] as int) + (words[i] as int) + longs[i]
+        f += (singles[i] as float) + doubles[i]
+        if (flags[i]) {
+            s += 1
+        }
+    }
+    return "${len(bytes)} ${len(singles)} ${total} ${s} ${f}"
+}
+
+fun main() {
+    print(fill(0))
+    print(fill(1))
+    print(fill(17))
+    print(fill(1000))
+    print(fill(70000))
+}
