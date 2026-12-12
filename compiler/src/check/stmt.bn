@@ -803,7 +803,13 @@ fun forIn(c: Checker, binding: Ident, index: Ident?, iter: ForIter, body: Block,
         }
         var cond = binary(HBinOp.ICmp(cmp), local(ctr, T_INT), local(end, T_INT), T_BOOL)
         c.ctx().loops += 1
-        [HStmt] b = [HStmt.Eval(setLocal(v, local(ctr, T_INT), T_INT))]
+        [HStmt] b = []
+        if (has(assigned, binding.name) || has(c.ctx().cellNames, binding.name)) {
+            b.push(HStmt.Eval(setLocal(v, local(ctr, T_INT), T_INT)))
+        } else {
+            var top = c.ctx().scopes[len(c.ctx().scopes) - 1]
+            top[binding.name] = LocalSym { slot: ctr, isConst: false, span: vspan }
+        }
         for x in blockStmts(c, body.stmts) {
             b.push(x)
         }

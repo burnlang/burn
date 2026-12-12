@@ -1076,6 +1076,26 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         return ""
     }
 
+    /** For `x % 2^k == 0` and `!= 0`: tests the low bits of `x` instead of dividing, and gives whether it did. */
+    fun lowBitsTest(op: Cmp, a: HExpr, b: HExpr): bool {
+        var ak = a.kind
+        var bk = b.kind
+        if (op != Cmp.Eq && op != Cmp.Ne || !(bk is HKind.Int) || bk.value != 0 || !(ak is HKind.Binary) || !(ak.op is HBinOp.IMod)) {
+            return false
+        }
+        var dk = ak.right.kind
+        if (!(dk is HKind.Int) || dk.value > 1073741824 || log2Exact(dk.value) == 0) {
+            return false
+        }
+        var r = regLocal(ak.left)
+        if (r == "") {
+            expr(ak.left)
+            r = "rax"
+        }
+        e("test ${r}, ${dk.value - 1}")
+        return true
+    }
+
     fun jumpFalse(c: HExpr, target: string): void {
         var k = c.kind
         if (k is HKind.Bool && k.value) {
@@ -1088,7 +1108,9 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         if (k is HKind.Binary) {
             var op = k.op
             if (op is HBinOp.ICmp) {
-                compare(k.left, k.right)
+                if (!lowBitsTest(op.cmp, k.left, k.right)) {
+                    compare(k.left, k.right)
+                }
                 e("j${cc(inv(op.cmp))} ${target}")
                 return
             }
@@ -1129,7 +1151,9 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         if (k is HKind.Binary) {
             var op = k.op
             if (op is HBinOp.ICmp) {
-                compare(k.left, k.right)
+                if (!lowBitsTest(op.cmp, k.left, k.right)) {
+                    compare(k.left, k.right)
+                }
                 e("j${cc(op.cmp)} ${target}")
                 return
             }
