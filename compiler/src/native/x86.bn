@@ -759,7 +759,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         dropDeadInits(p.checker, f)
         returnTemps(p.checker, f)
         if (rxOn) {
-            var rx = rxFunction(p.checker, f, fid, t, symbols, stubs, sym(globalsName(p)), !p.library)
+            var rx = rxFunction(p.checker, f, fid, t, symbols, stubs, sym(globalsName(p)), !p.library, finals)
             if (rx != null) {
                 put(rx)
                 lines += rxLines

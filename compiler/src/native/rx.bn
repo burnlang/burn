@@ -139,6 +139,8 @@ priv const RX_ARGS = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"]
 priv const RX_CALLER = ["rsi", "rdi", "r8", "r9", "r10", "r11"]
 /** The registers that hold float values; calls change all of them. */
 priv const RX_FREGS = ["xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15"]
+/** Every general register a value can be in, for numbering them. */
+priv const RX_REGS = ["rax", "rbx", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"]
 /** The registers that calls keep. */
 priv const RX_CALLEE = ["rbx", "r12", "r13", "r14", "r15"]
 
@@ -267,6 +269,7 @@ def struct RxLower(c: Checker, f: HFunc) {
     [int] conts = []
     [int] ends = []
 
+    [bool] finals = []
     [int] sets = []
     [int] pinV = []
     [int] pinPtr = []
@@ -321,10 +324,12 @@ def struct RxLower(c: Checker, f: HFunc) {
 
     /** Counts the assignments of every local, noting the value of those set to an integer constant. */
     fun countSets(st: HStmt): void {
-        for x in stmtExprs(st) {
+        for xI in 0..nExprs(st) {
+            var x = exprAt(st, xI)
             countSetsIn(x, 0)
         }
-        for l in subStmts(st) {
+        for lI in 0..nSubs(st) {
+            var l = subAt(st, lI)
             for t in l {
                 countSets(t)
             }
@@ -1094,12 +1099,14 @@ def struct RxLower(c: Checker, f: HFunc) {
     }
 
     fun stmtSets(st: HStmt, slot: int): bool {
-        for x in stmtExprs(st) {
+        for xI in 0..nExprs(st) {
+            var x = exprAt(st, xI)
             if (setsLocals(x, slot)) {
                 return true
             }
         }
-        for l in subStmts(st) {
+        for lI in 0..nSubs(st) {
+            var l = subAt(st, lI)
             for t in l {
                 if (stmtSets(t, slot)) {
                     return true
@@ -1861,6 +1868,13 @@ def struct RxLower(c: Checker, f: HFunc) {
             }
             return uop(name, args[0], args[1], 0, 0, locArgOf(args[2]))
         }
+        if (name == "IsType") {
+            var to = simpleIs(c, finals, args)
+            if (len(to) > 0) {
+                return uop("IsType", args[0], null, to[0], 0, 0)
+            }
+            return -2
+        }
         if (name == "StrCode" && len(args) == 1) {
             return strCode(args[0])
         }
@@ -1914,7 +1928,7 @@ def struct RxLower(c: Checker, f: HFunc) {
         if (io >= 0 || !ok) {
             return io
         }
-        if (inlineRt(name) || name == "CFun" || name == "IsType" || name == "Mem") {
+        if (inlineRt(name) || name == "CFun" || name == "Mem") {
             fail("runtime function ${name}, which x86.bn does inline")
             return 0
         }
@@ -2158,12 +2172,14 @@ def struct RxLower(c: Checker, f: HFunc) {
             if (st is HStmt.Asm) {
                 return false
             }
-            for x in stmtExprs(st) {
+            for xI in 0..nExprs(st) {
+                var x = exprAt(st, xI)
                 if (!scanPins(x, cands, set)) {
                     return false
                 }
             }
-            for sub in subStmts(st) {
+            for subI in 0..nSubs(st) {
+                var sub = subAt(st, subI)
                 if (!scanPinStmts(sub, cands, set)) {
                     return false
                 }
@@ -2557,7 +2573,12 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
     [bool] saveHere = []
     int lines = 0
     string keepSave = ""
+    int keepMask = 0
+    {int: string} saveCache = {}
+    {int: string} restoreCache = {}
+    {int: string} sharedName = {}
     string keepRestore = ""
+    string mtName = ""
     string coldPrefix = ""
     [int] order = []
     [[int]] onReg = []
@@ -3373,7 +3394,10 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
                         if (si == 1) {
                             sx = succB[b]
                         }
-                        if (sx >= 0 && boundary[sx]) {
+                        if (sx >= 0 && isEarly[sx]) {
+                            isEarly[sx] = false
+                            settled = false
+                        } else if (sx >= 0 && boundary[sx]) {
                             for p in 0..nb {
                                 if (isEarly[p] && (succA[p] == sx || succB[p] == sx)) {
                                     isEarly[p] = false
@@ -3547,7 +3571,8 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
         }
         var ov = coldLabel()
         e("jo ${ov}")
-        cold += "${ov}:\n    mov edi, ${loc}\n    and rsp, -16\n    ${callRt("ErrOverflow")}\n    ud2\n"
+        var piece1 = "${ov}:\n    mov edi, ${loc}\n    and rsp, -16\n    ${callRt("ErrOverflow")}\n    ud2\n"
+        cold += piece1
     }
 
     fun one(x: RxIns) {
@@ -3613,7 +3638,8 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             if (x.w == 1) {
                 out += ".p2align 5\n"
             }
-            out += "${lname(x.d)}:\n"
+            var piece2 = "${lname(x.d)}:\n"
+            out += piece2
         } else if (op == X_CALL) {
             saveAround()
             callArgs(x)
@@ -3901,7 +3927,10 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             return
         }
         var bsrc = ""
-        if (x.c >= 0) {
+        if (x.c >= 0 && memOp == x.c) {
+            bsrc = memText
+            memOp = -1
+        } else if (x.c >= 0) {
             bsrc = loc(x.c)
         } else if (x.v < -2147483648 || x.v > 2147483647) {
             e("movabs rcx, ${x.v}")
@@ -3914,7 +3943,7 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             return
         }
         var r = "rax"
-        if (isReg(d) && d != bsrc) {
+        if (isReg(d) && d != bsrc && !(startsWith(bsrc, "qword") && contains(bsrc, d))) {
             r = d
         }
         if (w == B_MUL && x.c < 0) {
@@ -3954,7 +3983,8 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             if (x.v < 0 || x.v > 63) {
                 var bad = coldLabel()
                 e("jmp ${bad}")
-                cold += "${bad}:\n    mov rsi, ${x.v}\n    mov edi, ${x.d}\n    and rsp, -16\n    ${callRt("ErrShift")}\n    ud2\n"
+                var piece3 = "${bad}:\n    mov rsi, ${x.v}\n    mov edi, ${x.d}\n    and rsp, -16\n    ${callRt("ErrShift")}\n    ud2\n"
+                cold += piece3
                 return
             }
             var r = "rax"
@@ -3971,7 +4001,8 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             var bad = coldLabel()
             e("cmp rcx, 63")
             e("ja ${bad}")
-            cold += "${bad}:\n    mov rsi, rcx\n    mov edi, ${x.d}\n    and rsp, -16\n    ${callRt("ErrShift")}\n    ud2\n"
+            var piece4 = "${bad}:\n    mov rsi, rcx\n    mov edi, ${x.d}\n    and rsp, -16\n    ${callRt("ErrShift")}\n    ud2\n"
+            cold += piece4
         }
         e("mov rax, ${loc(x.b)}")
         e("${name} rax, cl")
@@ -4009,7 +4040,8 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
         }
         out += "${done}:\n"
         movTo(d, "rax")
-        cold += "${dz}:\n    mov edi, ${x.d}\n    and rsp, -16\n    ${callRt("ErrDivZero")}\n    ud2\n"
+        var piece5 = "${dz}:\n    mov edi, ${x.d}\n    and rsp, -16\n    ${callRt("ErrDivZero")}\n    ud2\n"
+        cold += piece5
     }
 
     /** `rax / d` or `rax % d` for a constant `d` from 2 to 2^31-1, with shifts or a multiplication instead of `idiv`. */
@@ -4059,7 +4091,8 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             var bad = coldLabel()
             e("cmp ${i}, qword ptr [${a} + 16]")
             e("jae ${bad}")
-            cold += "${bad}:\n    mov rax, qword ptr [${a} + 16]\n    mov rsi, ${i}\n    mov rdx, rax\n    mov edi, ${l}\n    and rsp, -16\n    ${callRt("ErrIndex")}\n    ud2\n"
+            var piece6 = "${bad}:\n    mov rax, qword ptr [${a} + 16]\n    mov rsi, ${i}\n    mov rdx, rax\n    mov edi, ${l}\n    and rsp, -16\n    ${callRt("ErrIndex")}\n    ud2\n"
+            cold += piece6
         }
         e("mov rdx, qword ptr [${a} + 32]")
         if (w == 1 || w == 2 || w == 4 || w == 8) {
@@ -4082,7 +4115,8 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
                 e("cmp ${i}, rax")
             }
             e("jae ${bad}")
-            cold += "${bad}:\n    mov rax, ${nl}\n    mov rsi, ${i}\n    mov rdx, rax\n    mov edi, ${l}\n    and rsp, -16\n    ${callRt("ErrIndex")}\n    ud2\n"
+            var piece7 = "${bad}:\n    mov rax, ${nl}\n    mov rsi, ${i}\n    mov rdx, rax\n    mov edi, ${l}\n    and rsp, -16\n    ${callRt("ErrIndex")}\n    ud2\n"
+            cold += piece7
         }
         var p = inReg(ptr, "rdx")
         if (w == 1 || w == 2 || w == 4 || w == 8) {
@@ -4117,6 +4151,15 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             }
             loadF(x.a, m, code)
             return
+        }
+        if (x.op == X_LOAD && x.e < 0 && at + 1 < size() && env("BURN_RX_NOFOLD") != "1") {
+            var nx = insAt(at + 1)
+            var w = nx.w
+            if (nx.c == x.a && nx.b != x.a && end[x.a] == at + 1 && (nx.op == X_BIN && (w == B_ADD || w == B_SUB || w == B_AND || w == B_OR || w == B_XOR || w == B_MUL) || nx.op == X_CBR || nx.op == X_CMPSET)) {
+                memOp = x.a
+                memText = "qword ptr ${m}"
+                return
+            }
         }
         if (x.op == X_LOAD) {
             var d = loc(x.a)
@@ -4185,7 +4228,8 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             e("cmp rcx, rax")
             e("jne ${bad}")
         }
-        cold += "${bad}:\n    mov rdi, rax\n    mov esi, ${n + 1}\n    mov edx, ${x.d}\n    and rsp, -16\n    ${callRt(x.s)}\n    ud2\n"
+        var piece8 = "${bad}:\n    mov rdi, rax\n    mov esi, ${n + 1}\n    mov edx, ${x.d}\n    and rsp, -16\n    ${callRt(x.s)}\n    ud2\n"
+        cold += piece8
         movTo(loc(x.a), "rax")
     }
 
@@ -4210,9 +4254,23 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
                 e("mul rcx")
                 e("jo ${bad}")
             }
-            cold += "${bad}:\n    mov rdx, ${bl}\n    mov rsi, rcx\n    mov rdi, rdx\n    mov edx, ${x.d}\n    and rsp, -16\n    ${callRt(f)}\n    ud2\n"
+            var piece9 = "${bad}:\n    mov rdx, ${bl}\n    mov rsi, rcx\n    mov rdi, rdx\n    mov edx, ${x.d}\n    and rsp, -16\n    ${callRt(f)}\n    ud2\n"
+            cold += piece9
         } else if (f == "UDiv" || f == "UMod") {
             udiv(x, f == "UMod")
+        } else if (f == "IsType") {
+            var no = coldLabel()
+            var done = coldLabel()
+            e("test rax, rax")
+            e("jz ${no}")
+            e("mov eax, dword ptr [rax + 4]")
+            e("cmp eax, ${x.v}")
+            e("sete al")
+            e("movzx eax, al")
+            e("jmp ${done}")
+            out += "${no}:\n"
+            e("xor eax, eax")
+            out += "${done}:\n"
         } else if (f == "StrLen") {
             var slow = coldLabel()
             var done = coldLabel()
@@ -4221,7 +4279,8 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             e("mov rax, qword ptr [rax + 16]")
             out += "${done}:\n"
             keepRegs(false)
-            cold += "${slow}:\n${keepSave}    ${stubCall("StrLen")}\n${keepRestore}    jmp ${done}\n"
+            var piece10 = "${slow}:\n${keepSave}    ${stubCall("StrLen")}\n${keepRestore}    jmp ${done}\n"
+            cold += piece10
         } else if (f == "StrCode" || f == "StrCodeAt") {
             var slow = coldLabel()
             var neg = coldLabel()
@@ -4239,7 +4298,8 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             }
             out += "${done}:\n"
             keepRegs(false)
-            cold += "${neg}:\n    mov rax, -1\n    jmp ${done}\n${slow}:\n${keepSave}    ${stubCall(f)}\n${keepRestore}    jmp ${done}\n"
+            var piece11 = "${neg}:\n    mov rax, -1\n    jmp ${done}\n${slow}:\n${keepSave}    ${stubCall(f)}\n${keepRestore}    jmp ${done}\n"
+            cold += piece11
         } else if (f == "IAbs") {
             e("mov rcx, rax")
             e("neg rcx")
@@ -4269,12 +4329,14 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
                 e("cmp rcx, rax")
                 e("jne ${bad}")
             }
-            cold += "${bad}:\n    mov rdi, rax\n    mov esi, ${x.v}\n    mov edx, ${x.d}\n    and rsp, -16\n    ${callRt("NumConv")}\n    ud2\n"
+            var piece12 = "${bad}:\n    mov rdi, rax\n    mov esi, ${x.v}\n    mov edx, ${x.d}\n    and rsp, -16\n    ${callRt("NumConv")}\n    ud2\n"
+            cold += piece12
         } else if (f == "Unwrap") {
             var none = coldLabel()
             e("test rax, rax")
             e("jz ${none}")
-            cold += "${none}:\n    xor edi, edi\n    mov esi, ${x.v}\n    mov edx, ${x.d}\n    and rsp, -16\n    ${callRt("Unwrap")}\n    ud2\n"
+            var piece13 = "${none}:\n    xor edi, edi\n    mov esi, ${x.v}\n    mov edx, ${x.d}\n    and rsp, -16\n    ${callRt("Unwrap")}\n    ud2\n"
+            cold += piece13
             if (x.e == 1) {
                 e("mov rax, qword ptr [rax + 16]")
             } else {
@@ -4287,7 +4349,8 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
                 e("inc dword ptr [rax + 12]")
                 out += "${done}:\n"
                 keepRegs(false)
-                cold += "${slow}:\n${keepSave}    push rax\n    push rax\n    ${stubCall("Retain")}\n    pop rax\n    pop rax\n${keepRestore}    jmp ${done}\n"
+                var piece14 = "${slow}:\n${keepSave}    push rax\n    push rax\n    ${stubCall("Retain")}\n    pop rax\n    pop rax\n${keepRestore}    jmp ${done}\n"
+                cold += piece14
             }
         }
         movTo(loc(x.a), "rax")
@@ -4374,7 +4437,8 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
         if (mod) {
             e("mov rax, rdx")
         }
-        cold += "${dz}:\n    mov edi, ${x.d}\n    and rsp, -16\n    ${callRt("ErrDivZero")}\n    ud2\n"
+        var piece15 = "${dz}:\n    mov edi, ${x.d}\n    and rsp, -16\n    ${callRt("ErrDivZero")}\n    ud2\n"
+        cold += piece15
     }
 
     /** Puts the arguments of call `x` in the argument registers: moves first, then the constants. */
@@ -4645,7 +4709,7 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
                 }
             }
         }
-        [string] regs = []
+        var mask = 0
         for ri in 0..len(onReg) {
             var l = onReg[ri]
             var lo = 0
@@ -4662,14 +4726,27 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             while (j >= 0 && j >= lo - 3) {
                 var v = l[j]
                 if (end[v] > at || inclusive && end[v] == at) {
-                    if (ri < len(RX_CALLER)) {
-                        regs.push(RX_CALLER[ri])
-                    } else {
-                        regs.push(RX_FREGS[ri - len(RX_CALLER)])
-                    }
+                    mask = mask | (1 << ri)
                     break
                 }
                 j -= 1
+            }
+        }
+        keepMask = mask
+        var hit = saveCache[mask]
+        if (hit != null) {
+            keepSave = hit
+            keepRestore = restoreCache[mask] ?? ""
+            return
+        }
+        [string] regs = []
+        for ri in 0..len(onReg) {
+            if ((mask & (1 << ri)) != 0) {
+                if (ri < len(RX_CALLER)) {
+                    regs.push(RX_CALLER[ri])
+                } else {
+                    regs.push(RX_FREGS[ri - len(RX_CALLER)])
+                }
             }
         }
         var save = ""
@@ -4689,47 +4766,119 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
         }
         keepSave = save
         keepRestore = restore
+        saveCache[mask] = save
+        restoreCache[mask] = restore
     }
 
     fun retain(x: RxIns) {
         var r = inReg(x.b, "rax")
         var done = coldLabel()
         var slow = coldLabel()
-        e("test ${r}, ${r}")
-        e("jz ${done}")
-        e("test byte ptr [${r} + 2], 1")
-        e("jnz ${done}")
-        e("cmp byte ptr [rip + ${sym("burn_rc_mt")}], 0")
-        e("jne ${slow}")
-        e("inc dword ptr [${r} + 12]")
-        out += "${done}:\n"
+        out += "    test "
+        out += r
+        out += ", "
+        out += r
+        out += "\n    jz "
+        out += done
+        out += "\n    test byte ptr ["
+        out += r
+        out += " + 2], 1\n    jnz "
+        out += done
+        out += "\n    cmp byte ptr [rip + "
+        var piece16 = mtSym()
+        out += piece16
+        out += "], 0\n    jne "
+        out += slow
+        out += "\n    inc dword ptr ["
+        out += r
+        out += " + 12]\n"
+        out += done
+        out += ":\n"
+        lines += 7
+        var sh = sharedSlow(r, false)
+        cold += "${slow}:\n    call ${sh}\n    jmp ${done}\n"
+    }
+
+    fun mtSym(): string {
+        if (mtName == "") {
+            mtName = sym("burn_rc_mt")
+        }
+        return mtName
+    }
+
+    /**
+     * The label of the slow path shared by every retain (`release` false) or release of the object in register `r`
+     * at points where the same registers hold live values: it saves them, calls the runtime and returns. A release
+     * finds out again why it came here: the multi-threaded flag, a count of 0, or an object that may be a cycle.
+     */
+    fun sharedSlow(r: string, release: bool): string {
         keepRegs(false)
-        cold += "${slow}:\n${keepSave}    mov rax, ${r}\n    ${stubCall("Retain")}\n${keepRestore}    jmp ${done}\n"
+        var key = keepMask * 64 + indexOf(RX_REGS, r) * 2
+        if (release) {
+            key += 1
+        }
+        var known = sharedName[key]
+        if (known != null) {
+            return known
+        }
+        var kind = "a"
+        if (release) {
+            kind = "r"
+        }
+        var name = ".Lxs${fid}_${kind}${r}_${keepMask}"
+        sharedName[key] = name
+        if (true) {
+            if (release) {
+                stubCall("Release")
+                stubCall("ReleaseZero")
+                stubCall("PossibleRoot")
+                var call = coldLabel()
+                var mt = coldLabel()
+                var zero = coldLabel()
+                var back = coldLabel()
+                var piece17 = "${name}:\n    cmp byte ptr [rip + ${mtSym()}], 0\n    jne ${mt}\n    cmp dword ptr [${r} + 12], 0\n    je ${zero}\n    test byte ptr [${r} + 2], 8\n    jnz ${back}\n    lea rdx, [rip + burn_cs_PossibleRoot]\n    jmp ${call}\n${mt}:\n    lea rdx, [rip + burn_cs_Release]\n    jmp ${call}\n${zero}:\n    lea rdx, [rip + burn_cs_ReleaseZero]\n${call}:\n${keepSave}    mov rax, ${r}\n    call rdx\n${keepRestore}${back}:\n    ret\n"
+                cold += piece17
+            } else {
+                stubCall("Retain")
+                cold += "${name}:\n${keepSave}    mov rax, ${r}\n    call burn_cs_Retain\n${keepRestore}    ret\n"
+            }
+        }
+        return name
     }
 
     fun release(x: RxIns) {
         var r = inReg(x.b, "rax")
         var done = coldLabel()
-        var mtL = coldLabel()
-        var zero = coldLabel()
-        var root = coldLabel()
-        e("test ${r}, ${r}")
-        e("jz ${done}")
-        e("test byte ptr [${r} + 2], 1")
-        e("jnz ${done}")
-        e("cmp byte ptr [rip + ${sym("burn_rc_mt")}], 0")
-        e("jne ${mtL}")
-        e("dec dword ptr [${r} + 12]")
-        e("jz ${zero}")
-        e("test byte ptr [${r} + 2], 4")
-        e("jnz ${root}")
-        out += "${done}:\n"
-        keepRegs(false)
-        var common = coldLabel()
-        stubCall("Release")
-        stubCall("ReleaseZero")
-        stubCall("PossibleRoot")
-        cold += "${mtL}:\n    lea rdx, [rip + burn_cs_Release]\n    jmp ${common}\n${zero}:\n    lea rdx, [rip + burn_cs_ReleaseZero]\n    jmp ${common}\n${root}:\n    test byte ptr [${r} + 2], 8\n    jnz ${done}\n    lea rdx, [rip + burn_cs_PossibleRoot]\n${common}:\n${keepSave}    mov rax, ${r}\n    call rdx\n${keepRestore}    jmp ${done}\n"
+        var slow = coldLabel()
+        out += "    test "
+        out += r
+        out += ", "
+        out += r
+        out += "\n    jz "
+        out += done
+        out += "\n    test byte ptr ["
+        out += r
+        out += " + 2], 1\n    jnz "
+        out += done
+        out += "\n    cmp byte ptr [rip + "
+        var piece18 = mtSym()
+        out += piece18
+        out += "], 0\n    jne "
+        out += slow
+        out += "\n    dec dword ptr ["
+        out += r
+        out += " + 12]\n    jz "
+        out += slow
+        out += "\n    test byte ptr ["
+        out += r
+        out += " + 2], 4\n    jnz "
+        out += slow
+        out += "\n"
+        out += done
+        out += ":\n"
+        lines += 10
+        var sh = sharedSlow(r, true)
+        cold += "${slow}:\n    call ${sh}\n    jmp ${done}\n"
     }
 
     fun newStruct(x: RxIns) {
@@ -4787,7 +4936,8 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
         }
         out += "${done}:\n"
         keepRegs(true)
-        cold += "${slow}:\n${keepSave}    mov edi, ${tid}\n    mov esi, ${n}\n    call ${sym("burn_" + (symbols["StructNew"] ?? "StructNew") + "__b")}${plt()}\n${keepRestore}    jmp ${done}\n"
+        var piece19 = "${slow}:\n${keepSave}    mov edi, ${tid}\n    mov esi, ${n}\n    call ${sym("burn_" + (symbols["StructNew"] ?? "StructNew") + "__b")}${plt()}\n${keepRestore}    jmp ${done}\n"
+        cold += piece19
         for i in 0..n {
             var m = "[rax + ${argAt(x, i)}]"
             var code = argCode(x, i)
@@ -4848,7 +4998,8 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             var bad = coldLabel()
             e("cmp ${i}, qword ptr [${a} + 16]")
             e("jae ${bad}")
-            cold += "${bad}:\n    mov rax, qword ptr [${a} + 16]\n    mov rsi, ${i}\n    mov rdx, rax\n    mov edi, ${x.d}\n    and rsp, -16\n    ${callRt("ErrIndex")}\n    ud2\n"
+            var piece20 = "${bad}:\n    mov rax, qword ptr [${a} + 16]\n    mov rsi, ${i}\n    mov rdx, rax\n    mov edi, ${x.d}\n    and rsp, -16\n    ${callRt("ErrIndex")}\n    ud2\n"
+            cold += piece20
         }
         e("mov rax, qword ptr [${a} + 32]")
         var d = loc(x.a)
@@ -4911,7 +5062,7 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
  * null when the function uses something it does not handle (then `x86.bn` generates it). `stubs` collects the
  * runtime entry stubs the code calls.
  */
-pub fun rxFunction(c: Checker, f: HFunc, fid: int, t: AsmTarget, symbols: {string: string}, stubs: {string: bool}, globals: string, inlineAlloc: bool): string? {
+pub fun rxFunction(c: Checker, f: HFunc, fid: int, t: AsmTarget, symbols: {string: string}, stubs: {string: bool}, globals: string, inlineAlloc: bool, finals: [bool]): string? {
     if (f.params > len(RX_ARGS) || f.external != null || f.isAsync || t.windows) {
         return null
     }
@@ -4927,6 +5078,14 @@ pub fun rxFunction(c: Checker, f: HFunc, fid: int, t: AsmTarget, symbols: {strin
             rxHi = parseInt(hi)
         }
         rxWhy = env("BURN_RX_WHY") == "1"
+        var rc = env("BURN_RX_CALLS")
+        if (rc != "") {
+            rxCalls = parseInt(rc)
+        }
+        var rr = env("BURN_RX_REC")
+        if (rr != "") {
+            rxRec = parseInt(rr)
+        }
     }
     if (rxLo >= 0 && fid < rxLo || rxHi >= 0 && fid > rxHi) {
         return null
@@ -4934,7 +5093,11 @@ pub fun rxFunction(c: Checker, f: HFunc, fid: int, t: AsmTarget, symbols: {strin
     if (!hot(f.body, fid)) {
         return null
     }
+    if (!loopy(f.body) && callsIn(f.body, 0) > rxRec) {
+        return null
+    }
     var lw = new RxLower(c, f)
+    lw.finals = finals
     lw.start()
     lw.stmts(f.body)
     if (!lw.ok) {
@@ -4970,7 +5133,14 @@ pub fun rxFunction(c: Checker, f: HFunc, fid: int, t: AsmTarget, symbols: {strin
                     vs.push("use v${u}=${x.where[u]} [${x.start[u]},${x.end[u]}]")
                 }
             }
-            eprint("${i}: op ${y.op} w ${y.w} d ${y.d} | ${join(vs, " ; ")}")
+            var ef = ""
+            if (x.wrapped && i < len(x.early) && x.early[i]) {
+                ef = " EARLY"
+            }
+            if (x.wrapped && i < len(x.saveHere) && x.saveHere[i]) {
+                ef += " SAVE"
+            }
+            eprint("${i}: op ${y.op} w ${y.w} d ${y.d}${ef} | ${join(vs, " ; ")}")
         }
     }
     x.emit(f.name)
@@ -4991,6 +5161,24 @@ priv var rxLo = -2
 pub var rxLines = 0
 priv var rxHi = -1
 priv var rxWhy = false
+priv var rxCalls = 2
+priv var rxRec = 8
+
+/** Whether `l` has a loop with few calls (see `hot`). */
+priv fun loopy(l: [HStmt]): bool {
+    for st in l {
+        if (st is HStmt.Loop && callsIn(st.body, 0) + callsIn(st.step, 0) <= rxCalls) {
+            return true
+        }
+        for subI in 0..nSubs(st) {
+            var sub = subAt(st, subI)
+            if (loopy(sub)) {
+                return true
+            }
+        }
+    }
+    return false
+}
 
 /**
  * Whether code `l` of function `fid` is worth this generator, which costs more compile time than `x86.bn`: when it has
@@ -4998,21 +5186,61 @@ priv var rxWhy = false
  */
 priv fun hot(l: [HStmt], fid: int): bool {
     for st in l {
-        if (st is HStmt.Loop) {
+        if (st is HStmt.Loop && callsIn(st.body, 0) + callsIn(st.step, 0) <= rxCalls) {
             return true
         }
-        for x in stmtExprs(st) {
+        for xI in 0..nExprs(st) {
+            var x = exprAt(st, xI)
             if (callsFunc(x, fid)) {
                 return true
             }
         }
-        for sub in subStmts(st) {
+        for subI in 0..nSubs(st) {
+            var sub = subAt(st, subI)
             if (hot(sub, fid)) {
                 return true
             }
         }
     }
     return false
+}
+
+/** How many calls (of functions, or of the runtime other than what is done inline) `l` makes, up to 100. */
+priv fun callsIn(l: [HStmt], n0: int): int {
+    var n = n0
+    for st in l {
+        for xI in 0..nExprs(st) {
+            var x = exprAt(st, xI)
+            n = callsOf(x, n)
+            if (n > 100) {
+                return n
+            }
+        }
+        for subI in 0..nSubs(st) {
+            var sub = subAt(st, subI)
+            n = callsIn(sub, n)
+            if (n > 100) {
+                return n
+            }
+        }
+    }
+    return n
+}
+
+priv fun callsOf(x: HExpr, n0: int): int {
+    var n = n0
+    var k = x.kind
+    if (k is HKind.Call || k is HKind.CallIndirect || k is HKind.CallIface) {
+        n += 1
+    } else if (k is HKind.Rt && !inlineRt(k.name) && k.name != "ArrPush" && k.name != "IsType" && k.name != "StrCode" && k.name != "StrLen") {
+        n += 1
+    } else if (k is HKind.Seq) {
+        n = callsIn(k.stmts, n)
+    }
+    for i in 0..kidCount(x) {
+        n = callsOf(kidAt(x, i), n)
+    }
+    return n
 }
 
 priv fun callsFunc(x: HExpr, fid: int): bool {
@@ -5029,6 +5257,77 @@ priv fun callsFunc(x: HExpr, fid: int): bool {
         }
     }
     return false
+}
+
+/** How many expressions statement `s` has directly (see `exprAt`); `stmtExprs` without making a list. */
+priv fun nExprs(s: HStmt): int {
+    if (s is HStmt.Eval || s is HStmt.If) {
+        return 1
+    }
+    if (s is HStmt.Return) {
+        if (s.value != null) {
+            return 1
+        }
+        return 0
+    }
+    if (s is HStmt.Loop) {
+        if (s.cond != null) {
+            return 1
+        }
+    }
+    return 0
+}
+
+priv fun exprAt(s: HStmt, i: int): HExpr {
+    if (s is HStmt.Eval) {
+        return s.value
+    }
+    if (s is HStmt.If) {
+        return s.cond
+    }
+    if (s is HStmt.Return) {
+        return s.value ?? hexpr(HKind.Null, 0)
+    }
+    if (s is HStmt.Loop) {
+        return s.cond ?? hexpr(HKind.Null, 0)
+    }
+    return hexpr(HKind.Null, 0)
+}
+
+/** How many statement lists statement `s` has directly (see `subAt`); `subStmts` without making a list. */
+priv fun nSubs(s: HStmt): int {
+    if (s is HStmt.If || s is HStmt.Loop) {
+        return 2
+    }
+    if (s is HStmt.Asm) {
+        return 3
+    }
+    return 0
+}
+
+priv fun subAt(s: HStmt, i: int): [HStmt] {
+    if (s is HStmt.If) {
+        if (i == 0) {
+            return s.then
+        }
+        return s.els
+    }
+    if (s is HStmt.Loop) {
+        if (i == 0) {
+            return s.body
+        }
+        return s.step
+    }
+    if (s is HStmt.Asm) {
+        if (i == 0) {
+            return s.pre
+        }
+        if (i == 1) {
+            return s.post
+        }
+        return s.fallback
+    }
+    return []
 }
 
 /** Whether functions go through this generator: on unless the environment sets `BURN_RX=0`. */
