@@ -1049,6 +1049,9 @@ pub unsafe fun strFromBytes(a: int): int {
 
 /** A string with the `n` bytes at `p`, where every invalid UTF-8 sequence becomes U+FFFD, like `from_utf8_lossy`. */
 pub unsafe fun lossyText(p: int, n: int): int {
+    if (bytesAscii(p, n)) {
+        return strNewAscii(p, n)
+    }
     if (validUtf8(p, n)) {
         return strNew(p, n)
     }
@@ -1152,7 +1155,7 @@ unsafe fun invalidRun(p: int, n: int, i: int): int {
 }
 
 pub unsafe fun validUtf8(p: int, n: int): bool {
-    var i = 0
+    var i = asciiRun(p, n)
     while (i + 8 <= n && (ld64(p + i) & -9187201950435737472) == 0) {
         i += 8
     }

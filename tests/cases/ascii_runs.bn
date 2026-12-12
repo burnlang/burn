@@ -1,0 +1,34 @@
+fun build(n: int, at: int, b: int): string {
+    [uint8] bs = []
+    for i in 0..n {
+        if (i == at) {
+            bs.push(b as uint8)
+        } else {
+            bs.push((97 + i % 26) as uint8)
+        }
+    }
+    return fromBytes(bs)
+}
+
+fun main() {
+    var out = ""
+    for n in [0, 1, 7, 8, 15, 16, 31, 32, 33, 63, 64, 65, 100] {
+        for at in [-1, 0, 7, 15, 16, 31, 32, 40, 63, 64, 99] {
+            if (at < n) {
+                var plain = build(n, at, 195)
+                var ok = build(n, at, 65)
+                out += "${n}/${at}: ${len(plain)} ${len(bytes(plain))} ${len(ok)} ${charCode(plain)}\n"
+            }
+        }
+    }
+    print(out)
+    [uint8] two = [104, 195, 169, 108, 108, 111]
+    var s = fromBytes(two)
+    print(s, len(s), len(bytes(s)))
+    var long = ""
+    for i in 0..40 {
+        long += "x"
+    }
+    long += "é"
+    print(len(long), len(bytes(long)), charCode(charAt(long, 40)))
+}
