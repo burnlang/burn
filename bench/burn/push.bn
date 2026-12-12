@@ -14,8 +14,8 @@ fun xsMod(x: int, k: int): int {
 }
 
 def value Item {
-    int key
-    int val
+    int32 key
+    int32 val
 }
 
 fun main() {
@@ -25,7 +25,7 @@ fun main() {
     var r = 12345
     for i in 0..n {
         r = xsNext(r)
-        items.push(Item { key: xsMod(r, 1000000), val: i % 97 })
+        items.push(Item { key: xsMod(r, 1000000) as int32, val: (i % 97) as int32 })
         if (i % 64 == 0) {
             marks.push(len(items) - 1)
         }
