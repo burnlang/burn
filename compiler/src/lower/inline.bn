@@ -554,7 +554,19 @@ fun blockSite(n: Inliner, e: HExpr, b: Body, args: [HExpr]): HExpr? {
         return hexpr(HKind.Seq(pre, hexpr(HKind.Null, e.ty)), e.ty)
     }
     var res = b.locals[len(b.locals) - 1]
-    return hexpr(HKind.Seq(pre, local(map[len(b.locals) - 1], res)), res)
+    var slot = map[len(b.locals) - 1]
+    var n0 = len(pre)
+    if (n0 > 0) {
+        var last = pre[n0 - 1]
+        if (last is HStmt.Eval) {
+            var lk = last.value.kind
+            var head = slice(pre, 0, n0 - 1)
+            if (lk is HKind.SetLocal && lk.slot == slot && !writesSlot(head, slot)) {
+                return hexpr(HKind.Seq(head, lk.value), res)
+            }
+        }
+    }
+    return hexpr(HKind.Seq(pre, local(slot, res)), res)
 }
 
 fun rewriteAll(n: Inliner, xs: [HExpr]): [HExpr] {
