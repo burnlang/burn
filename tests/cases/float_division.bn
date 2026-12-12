@@ -1,0 +1,23 @@
+/** Division by constants: powers of two become a multiplication by the exact inverse; the results must not change. */
+fun main() {
+    [float] xs = [1.0, -3.0, 0.1, 1.0e-310, 4.9e-324, 1.7976931348623157e308, -2.5e-308, 123456.789, 0.0, -0.0]
+    for x in xs {
+        print("${x / 2.0} ${x / 0.5} ${x / -4.0} ${x / 1024.0} ${x / 0.0625} ${x / 3.0} ${x / 1.0e300} ${x / 8.98846567431158e307}")
+        print("${x / 1.0} ${x / -1.0} ${x / 4.450147717014403e-308} ${x / 2.2250738585072014e-308}")
+    }
+    [float32] fs = [1.5 as float32, -7.0 as float32, 3.4028235e38 as float32, 1.0e-45 as float32, 0.3 as float32]
+    for f in fs {
+        print("${f / (16.0 as float32)} ${f / (0.25 as float32)} ${f / (3.0 as float32)} ${f / (1.7014118e38 as float32)}")
+    }
+    var big = 1.0e308
+    print(big / 0.5)
+    print(-big / 0.25)
+    var n = 0
+    for i in 0..1000 {
+        var v = (i as float) / 8.0 + (i as float) / 10.0
+        if (v * 8.0 == (i as float) * 1.8) {
+            n += 1
+        }
+    }
+    print(n)
+}

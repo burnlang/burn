@@ -1037,6 +1037,11 @@ pub fun arith(c: Checker, op: BinOp, l: HExpr, r: HExpr, span: SrcSpan): HExpr {
             fop = HBinOp.FMul
         } else if (op == BinOp.Div) {
             fop = HBinOp.FDiv
+            var inv = exactInverse(b)
+            if (inv != 0.0) {
+                fop = HBinOp.FMul
+                b = hexpr(HKind.Float(inv), T_FLOAT)
+            }
         }
         e = binary(fop, a, b, T_FLOAT)
     }
@@ -1044,6 +1049,36 @@ pub fun arith(c: Checker, op: BinOp, l: HExpr, r: HExpr, span: SrcSpan): HExpr {
         return f32Round(e)
     }
     return e
+}
+
+/**
+ * `1 / x` when `x` is a constant power of two whose inverse is a normal number, else 0. Dividing by such a constant
+ * and multiplying by its inverse round the same exact value, so they give the same result, and multiplying is faster.
+ */
+fun exactInverse(x: HExpr): float {
+    var k = x.kind
+    if (!(k is HKind.Float)) {
+        return 0.0
+    }
+    var v = k.value
+    var m = v
+    if (m < 0.0) {
+        m = -m
+    }
+    if (!(m > 0.0) || m > 1.0e300) {
+        return 0.0
+    }
+    while (m >= 2.0) {
+        m = m / 2.0
+    }
+    while (m < 1.0) {
+        m = m * 2.0
+    }
+    var r = 1.0 / v
+    if (m != 1.0 || (r < 1.0e-300 && r > -1.0e-300)) {
+        return 0.0
+    }
+    return r
 }
 
 fun bitwise(c: Checker, op: BinOp, l: HExpr, r: HExpr, span: SrcSpan): HExpr {
