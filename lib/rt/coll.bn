@@ -819,6 +819,73 @@ pub unsafe fun mapAddInt(m: int, k: int, d: int, e: int, loc: int): int {
             }
         }
     }
+    if (hit == 0 && slot < 0) {
+        unsafe {
+            asm {
+                x86_64 {
+                    mov r9, {m}
+                    mov r9, qword ptr [r9 + 16]
+                    cmp qword ptr [r9 + 48], 0
+                    jne 69f
+                    mov r8, {k}
+                    mov rax, r8
+                    mov rdx, rax
+                    shr rdx, 33
+                    xor rax, rdx
+                    movabs rdx, -49064778989728563
+                    imul rax, rdx
+                    mov rdx, rax
+                    shr rdx, 33
+                    xor rax, rdx
+                    movabs rdx, -4265267296055464877
+                    imul rax, rdx
+                    mov rdx, rax
+                    shr rdx, 33
+                    xor rax, rdx
+                    and rax, -2
+                    mov rsi, rax
+                    mov rdi, qword ptr [r9 + 40]
+                    dec rdi
+                    mov r11, rax
+                    and r11, rdi
+                    mov r10, qword ptr [r9 + 8]
+                    mov r9, qword ptr [r9 + 32]
+                67:
+                    mov rcx, r11
+                    shl rcx, 4
+                    mov rdx, qword ptr [r9 + rcx]
+                    test rdx, rdx
+                    jz 68f
+                    xor rdx, rsi
+                    shr rdx, 32
+                    jnz 66f
+                    cmp qword ptr [r9 + rcx + 8], r8
+                    jne 66f
+                    mov edx, dword ptr [r9 + rcx]
+                    dec rdx
+                    lea rcx, [r10 + rdx*8]
+                    mov rax, qword ptr [rcx]
+                    add rax, {e}
+                    jo 69f
+                    mov qword ptr [rcx], rax
+                    mov {res}, rax
+                    mov {hit}, 1
+                    jmp 69f
+                66:
+                    inc r11
+                    and r11, rdi
+                    jmp 67b
+                68:
+                    mov {slot}, r11
+                    mov {hash}, rsi
+                69:
+                }
+                else {
+                    hit = 0
+                }
+            }
+        }
+    }
     if (hit != 0) {
         return res
     }
