@@ -5,7 +5,7 @@ languages. Every version does the same work and prints the same checksums.
 
 | Folder | What it is |
 | --- | --- |
-| `burn/` | the Burn versions |
+| `burn/` | the Burn versions; like the Goose versions, `push`, `particles` and `bintrees` keep records inline with `def value`, and `bintrees` builds each tree in a pool of nodes |
 | `go/` | the Go versions |
 | `rust/` | the suite's own Rust versions (`sum.rs`, `push.rs`, `strlist_owned.rs`, `words_hashmap.rs`, `particles_scalar.rs`, `bintrees_box.rs`) and their shared `bench.rs` |
 | `goose/` | the suite's own Goose versions and their shared `rng.goose` |

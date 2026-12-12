@@ -43,11 +43,12 @@
 
 ## Next
 
-- Native code as fast as Goose on `bench/run.sh`. Burn is now faster than Go on four of the six and than Rust on two, and within about 1.5× of Goose except on `words` and `bintrees`. What is left there:
+- Native code as fast as Goose on `bench/run.sh`. Burn is now faster than Go on five of the six and than Goose on `sum`. What is left:
   - `words`: string views for `split` and `substring`, so pieces point into the text instead of being copied into new strings.
-  - `bintrees`: Goose frees a whole tree at once from an arena; Burn counts and frees every node (about 60 instructions per node in the hand-written loop).
-  - Everywhere: a register allocator that keeps more than four locals in registers and passes values between expressions in registers instead of through `rax` and the stack. Locals of functions without loops still live in memory.
-  - Simple loops over arrays (`sum`) could use SIMD instructions; Burn's overflow checks make that harder than in C.
+  - `bintrees` (about 80 instructions per node against Goose's 40): function calls keep their parameters in the stack frame, and `len(pool) - 1` after a push reloads the length.
+  - Everywhere: a register allocator that keeps more than five locals in registers and passes values between expressions in registers instead of through `rax` and the stack. Locals of functions without loops still live in memory.
+  - SIMD for more loop shapes than integer sums over `int32` and `uint32` arrays (`[int]` sums need an overflow check per lane; float loops and loops that store).
+  - Constant locals (`var n = 4000000` never set again): replacing them by their constant is correct but made compiling 2% slower for a 0.3% gain, so it is not done; doing it while lowering, where the tree is rebuilt anyway, would be cheaper.
 - The runtime's memory management is a third of the time the compiler spends compiling itself: about 13% in the cycle collector (`kidsOf`, `markGray`, `scanBlack`, `scan`) and about 20% in freeing objects. Making both cheaper speeds up every program and every build.
 - Locals in the registers that calls change (rsi, rdi, r8, r9, r11). Tried three ways:
   - per-statement liveness, saving them around statements that call: correct, but only `push` gained (5%) and building got 8% slower;
