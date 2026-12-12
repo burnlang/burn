@@ -1,0 +1,62 @@
+/** Reference locals start as null; read before, during and after their first assignment. */
+var log = ""
+
+def struct Item(name: string) {
+    fun destroy() {
+        log += "~${name} "
+    }
+}
+
+fun early(flag: bool): string {
+    Item? a = null
+    var b = new Item("b")
+    if (flag) {
+        return "early ${a == null} ${b.name}"
+    }
+    a = new Item("a")
+    return "late ${a.name} ${b.name}"
+}
+
+fun looped(n: int): string {
+    Item? last = null
+    var names = ""
+    for i in 0..n {
+        if (last != null) {
+            names += last.name
+        }
+        last = new Item("i${i}")
+    }
+    return "${names} ${last?.name}"
+}
+
+fun selfRef(): string {
+    [string] xs = []
+    xs = xs + ["one"]
+    xs = xs + ["two"]
+    return "${xs}"
+}
+
+fun captured(): string {
+    Item? held = null
+    var see = fun(): string {
+        return held?.name ?? "nothing"
+    }
+    var before = see()
+    held = new Item("held")
+    return "${before} ${held?.name}"
+}
+
+fun pair(): string {
+    var x = new Item("x")
+    var y = new Item("y")
+    var z = new Item("${x.name}${y.name}")
+    return z.name
+}
+
+print(early(true), log)
+log = ""
+print(early(false), log)
+log = ""
+print(looped(3), log)
+log = ""
+print(selfRef(), captured(), pair(), log)

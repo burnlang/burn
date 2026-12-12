@@ -505,6 +505,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         heldSlot = -1
         nullSlot = -1
         dropNullReleases(f)
+        dropDeadInits(f)
         localTys = f.locals
         regs = []
         for i in 0..n {
