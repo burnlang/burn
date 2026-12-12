@@ -640,6 +640,27 @@ pub unsafe fun mapChildren(p: int): int {
     return out
 }
 
+/** Releases the keys and values of map `p`, which is being freed, through the release work list `ws` (see `dropChild`). */
+pub unsafe fun mapDropChildren(p: int, ws: int) {
+    var d = dataOf(p)
+    if (d == 0) {
+        return
+    }
+    var n = ld64(d + D_LEN)
+    if (managed(mapKeyType(p))) {
+        var ks = ld64(d + D_KEYS)
+        for i in 0..n {
+            dropChild(ws, ld64(ks + 8 * i))
+        }
+    }
+    if (managed(mapValueType(p))) {
+        var vs = ld64(d + D_VALS)
+        for i in 0..n {
+            dropChild(ws, ld64(vs + 8 * i))
+        }
+    }
+}
+
 /** Frees the data block of map `p`; the memory manager has already released its keys and values. */
 pub unsafe fun mapFree(p: int) {
     var d = dataOf(p)

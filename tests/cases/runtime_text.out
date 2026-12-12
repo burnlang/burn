@@ -1,0 +1,7 @@
+ ab xyzxyzxyzxyzxyz 7 ééé 1000 true
+["a", "b", "", "c"] ["", "x", ""] ["abc"] ["", "", ""]
+one+two+three ExE 6 3
+STRASSE É Ü àéî
+{"a": "plain text here", "b": "esc\n\"q\" é 😀 end", "c": ["x", "", "long string with no escapes at all"]}
+[[1, 2], [], [3, 2]] {"a": [1], "b": []}
+8700
