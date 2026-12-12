@@ -813,7 +813,23 @@ unsafe fun dropChildren(o: int, ws: int) {
 
 @Extern("burn_release_zero")
 pub unsafe fun releaseZero(p: int): int {
-    if (ld8(p) == K_STRUCT && rcMt == 0 && counters != 0 && !checking()) {
+    var k = ld8(p)
+    if (rcMt == 0 && counters != 0 && checkMode == 0) {
+        if (k == K_STRUCT) {
+            freeStructs(p)
+            return 0
+        }
+        var size = ld32(p + 8)
+        if (k == K_STR && size <= FREE_MAX && (ld8(p + 2) & F_BUFFERED) == 0) {
+            st8(p + 1, BLACK)
+            st64(counters + 8, ld64(counters + 8) - size)
+            var head = freeLists + ((size >> 4) << 3)
+            st64(p, ld64(head))
+            st64(head, p)
+            return 0
+        }
+    }
+    if (k == K_STRUCT && rcMt == 0 && counters != 0 && !checking()) {
         freeStructs(p)
         return 0
     }
