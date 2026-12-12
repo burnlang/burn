@@ -594,6 +594,65 @@ pub unsafe fun mapInsertOwned(m: int, k: int, v: int) {
     releaseT(v, vt)
 }
 
+/**
+ * `repeat(a, n)`: a new array with the elements of `a` `n` times over (none when `n` is not positive). The new array
+ * starts out zero, so repeating elements that are all zero, such as `repeat([0], n)`, writes nothing.
+ */
+@Extern("burn_arr_repeat")
+pub unsafe fun arrRepeat(a: int, count: int): int {
+    var m = arrayLen(a)
+    var times = count
+    if (times < 0 || m == 0) {
+        times = 0
+    }
+    if (times > 0 && m > 1152921504606846975 / times) {
+        fatalError("out of memory: repeat(a, ${count}) of ${m} elements is too large", -1)
+    }
+    var out = arrayNew(tidOf(a), m * times)
+    if (times == 0) {
+        return out
+    }
+    var w = arrayWidth(a)
+    var src = ld64(a + ARR_DATA)
+    var dst = ld64(out + ARR_DATA)
+    var bytes = m * w
+    var zero = true
+    var i = 0
+    while (zero && i < bytes) {
+        if (i + 8 <= bytes) {
+            zero = ld64(src + i) == 0
+            i += 8
+        } else {
+            zero = ld8(src + i) == 0
+            i += 1
+        }
+    }
+    if (zero) {
+        return out
+    }
+    cMemcpy(dst, src, bytes)
+    var done = bytes
+    var all = bytes * times
+    while (done < all) {
+        var chunk = done
+        if (chunk > all - done) {
+            chunk = all - done
+        }
+        cMemcpy(dst + done, dst, chunk)
+        done += chunk
+    }
+    var et = descA(tidOf(a))
+    if (ld8(a + 3) == 0 && managed(et)) {
+        for j in 0..m {
+            var x = ld64(src + 8 * j)
+            for t in 0..times {
+                retainT(x, et)
+            }
+        }
+    }
+    return out
+}
+
 /** `m[k] = (m[k] ?? d) + e` for a map with `int` values, with one lookup. */
 @Extern("burn_map_add_int")
 pub unsafe fun mapAddInt(m: int, k: int, d: int, e: int, loc: int): int {

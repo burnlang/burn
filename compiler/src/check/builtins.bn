@@ -821,6 +821,13 @@ fun builtinWith(c: Checker, name: string, recv: HExpr?, recvSpan: SrcSpan, args:
         if (!arity(c, name, n, 2, 2, span)) {
             return errExpr()
         }
+        if (name == "repeat") {
+            var first = barg(c, xs[0], null)
+            if (c.types.kindOf(first.ty) is Ty.Array) {
+                return rt("ArrRepeat", [first, bargTo(c, xs[1], T_INT)], first.ty)
+            }
+            return rt("StrRepeat", [coerce(c, first, T_STR, xs[0].span), bargTo(c, xs[1], T_INT)], T_STR)
+        }
         var s = bargTo(c, xs[0], T_STR)
         if (name == "startsWith") {
             return rt("StrStarts", [s, bargTo(c, xs[1], T_STR)], T_BOOL)

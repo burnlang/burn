@@ -1,0 +1,26 @@
+/** `repeat(a, n)` on arrays: numbers, strings, values (copied, not shared), nested arrays (shared), zero and negative counts. */
+def value V {
+    int32 a
+    int8 b
+}
+
+fun main() {
+    [uint8] z = repeat([0 as uint8], 10)
+    print(z)
+    print(repeat([1, 2, 3], 3))
+    print(repeat(["a", "bc"], 2))
+    print(repeat([1.5], 0))
+    print(len(repeat([7], -2)))
+    var vs = repeat([V { a: 5, b: 2 }, V { a: 0, b: 0 }], 3)
+    vs[1].a = 9
+    var t = 0
+    for &v in vs {
+        t += (v.a as int) * 10 + (v.b as int)
+    }
+    print(t)
+    print(repeat("ab", 3))
+    [[int]] nested = repeat([[1, 2]], 2)
+    nested[0].push(3)
+    print(nested)
+    print(len(repeat([0], 5000000)))
+}
