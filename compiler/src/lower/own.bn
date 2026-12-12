@@ -29,6 +29,8 @@ def type Pass {
     [int] freeRaw
     int takeSlot
     bool programEnds
+    /** For each function, whether calling it may free a value that an array, map, object or global holds (`mayFreeHeld`). */
+    [bool] mayFree
     [bool] moveSlots
     [bool] unset
     int depth
@@ -945,7 +947,7 @@ fun expr(p: Pass, e: HExpr, want: Want): HExpr {
         return hexpr(HKind.ArrLen(expr(p, k.value, Want.Borrowed)), ty)
     }
     if (k is HKind.Call) {
-        var xs = args(p, k.args, true)
+        var xs = args(p, k.args, k.func >= len(p.mayFree) || p.mayFree[k.func])
         return fresh(p, hexpr(HKind.Call(k.func, xs), ty), want)
     }
     if (k is HKind.CallIface) {
@@ -1149,7 +1151,7 @@ fun lowerFunc(types: Types, f: HFunc, mayFree: [bool], programEnds: bool): HFunc
     for i in 0..len(f.locals) {
         owned.push(managed(types, f.locals[i]) && (i >= nparams || assigned[i] || f.isAsync) && !borrowed[i])
     }
-    var p = Pass { types: types, locals: slice(f.locals, 0, len(f.locals)), owned: owned, scopes: [], freeManaged: [], freeRaw: [], takeSlot: -1, programEnds: programEnds, moveSlots: [], unset: [], depth: 0 }
+    var p = Pass { types: types, locals: slice(f.locals, 0, len(f.locals)), owned: owned, scopes: [], freeManaged: [], freeRaw: [], takeSlot: -1, programEnds: programEnds, mayFree: mayFree, moveSlots: [], unset: [], depth: 0 }
     for i in 0..len(f.locals) {
         p.moveSlots.push(false)
         p.unset.push(i >= nparams && owned[i])
