@@ -2899,18 +2899,16 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
      * field, with the element's address in rdx; uses rax, rcx, rdx and r9.
      */
     fun valueAddr(args: [HExpr], at: FieldPlace): string {
+        return valueAddrIn(args, at, "rax")
+    }
+
+    /** Like `valueAddr`, loading the array into register `tmp` (rax or rdx) when it is not in a register already; rcx, r9 and r10 change too. */
+    fun valueAddrIn(args: [HExpr], at: FieldPlace, tmp: string): string {
         var ak = p.checker.types.kindOf(args[0].ty) as Ty.Array
         var w = structBytes(p.checker, ak.elem, 1) - 16
         var arr = regLocal(args[0])
-        if (arr == "") {
-            e("mov rax, ${loc((args[0].kind as HKind.Local).slot)}")
-            arr = "rax"
-        }
+        var arrLoaded = arr != ""
         var i = regLocal(args[1])
-        if (i == "") {
-            e("mov rcx, ${loc((args[1].kind as HKind.Local).slot)}")
-            i = "rcx"
-        }
         var aSlot = (args[0].kind as HKind.Local).slot
         var iSlot = (args[1].kind as HKind.Local).slot
         var iAt = loc(iSlot)
@@ -2921,6 +2919,16 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
                     known = true
                 }
             }
+        }
+        var pow2 = w == 8 || w == 4 || w == 2 || w == 1
+        if (i == "" && (!known || pow2 || r9Idx != iSlot || r9At != iAt || r9W != w)) {
+            e("mov rcx, ${iAt}")
+            i = "rcx"
+        }
+        if (!arrLoaded && (!known || aSlot == pinSlot || dataHeld != aSlot)) {
+            arr = tmp
+            e("mov ${tmp}, ${loc(aSlot)}")
+            arrLoaded = true
         }
         if (!known) {
             var bad = l()
@@ -4307,6 +4315,15 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
                 }
                 if (keepV) {
                     e("movq rax, xmm0")
+                }
+                return true
+            }
+            if (valuePlace(args) != null && at.code != F32) {
+                if (f == "ValueGet") {
+                    loadFieldAt(valueAddrIn(args, at, "rax"), at.code)
+                } else {
+                    expr(args[3])
+                    storeFieldAt(valueAddrIn(args, at, "rdx"), at.code, "rax")
                 }
                 return true
             }

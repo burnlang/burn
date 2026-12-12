@@ -3,11 +3,16 @@ false 3 1.0
 1.5 0.75
 4.5 -0.375
 1.375 9.625
+0 36 34
+324
+326
+328
+103 true 203 false
 40.0 43
 2.0
 runtime error: index 3 out of bounds (length 1)
-  --> tests/cases/value_index_cache.bn:84:5
-   |
-84 |     small[j].x = 3.0
-   |     ^
-   = help: valid indexes go from 0 to 0; check the index against `len(...)` first
+   --> tests/cases/value_index_cache.bn:126:5
+    |
+126 |     small[j].x = 3.0
+    |     ^
+    = help: valid indexes go from 0 to 0; check the index against `len(...)` first
