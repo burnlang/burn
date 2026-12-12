@@ -2026,7 +2026,7 @@ pub unsafe fun strFinish(s: int): int {
 }
 
 pub unsafe fun bytesAscii(p: int, n: int): bool {
-    var i = 0
+    var i = asciiRun(p, n)
     while (i + 8 <= n) {
         if ((ld64(p + i) & -9187201950435737472) != 0) {
             return false
@@ -2040,6 +2040,52 @@ pub unsafe fun bytesAscii(p: int, n: int): bool {
         i += 1
     }
     return true
+}
+
+/**
+ * How many of the `n` bytes at `p`, in whole blocks of 32 from the start, are known to be ASCII: SSE2 looks at 32
+ * bytes at a time on x86-64 and stops at the first block with a byte of 128 or more; elsewhere 0.
+ */
+pub unsafe fun asciiRun(p: int, n: int): int {
+    var i = 0
+    unsafe {
+        asm {
+            x86_64 {
+                mov r8, {p}
+                mov r9, {n}
+                xor eax, eax
+            70:
+                lea rcx, [rax + 32]
+                cmp rcx, r9
+                ja 71f
+                movdqu xmm0, xmmword ptr [r8 + rax]
+                movdqu xmm1, xmmword ptr [r8 + rax + 16]
+                por xmm0, xmm1
+                pmovmskb ecx, xmm0
+                test ecx, ecx
+                jnz 71f
+                add rax, 32
+                jmp 70b
+            71:
+                mov {i}, rax
+            }
+            else {
+                i = 0
+            }
+        }
+    }
+    return i
+}
+
+/** A new string of the `n` bytes at `p`, which the caller knows are all ASCII. */
+pub unsafe fun strNewAscii(p: int, n: int): int {
+    var s = allocObj(K_STR, TID_STR, HDR + 8 + n + 1)
+    st64(s + STR_LEN, n)
+    if (n > 0) {
+        cMemcpy(s + STR_BYTES, p, n)
+    }
+    setFlags(s, flagsOf(s) | F_ASCII)
+    return s
 }
 
 pub unsafe fun strLenBytes(s: int): int {
