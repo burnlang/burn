@@ -4059,7 +4059,7 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             var bad = coldLabel()
             e("cmp ${i}, qword ptr [${a} + 16]")
             e("jae ${bad}")
-            cold += "${bad}:\n    mov rsi, ${i}\n    mov rdx, qword ptr [${a} + 16]\n    mov edi, ${l}\n    and rsp, -16\n    ${callRt("ErrIndex")}\n    ud2\n"
+            cold += "${bad}:\n    mov rax, qword ptr [${a} + 16]\n    mov rsi, ${i}\n    mov rdx, rax\n    mov edi, ${l}\n    and rsp, -16\n    ${callRt("ErrIndex")}\n    ud2\n"
         }
         e("mov rdx, qword ptr [${a} + 32]")
         if (w == 1 || w == 2 || w == 4 || w == 8) {
@@ -4082,7 +4082,7 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
                 e("cmp ${i}, rax")
             }
             e("jae ${bad}")
-            cold += "${bad}:\n    mov rsi, ${i}\n    mov rdx, ${nl}\n    mov edi, ${l}\n    and rsp, -16\n    ${callRt("ErrIndex")}\n    ud2\n"
+            cold += "${bad}:\n    mov rax, ${nl}\n    mov rsi, ${i}\n    mov rdx, rax\n    mov edi, ${l}\n    and rsp, -16\n    ${callRt("ErrIndex")}\n    ud2\n"
         }
         var p = inReg(ptr, "rdx")
         if (w == 1 || w == 2 || w == 4 || w == 8) {
@@ -4210,7 +4210,7 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
                 e("mul rcx")
                 e("jo ${bad}")
             }
-            cold += "${bad}:\n    mov rdi, ${bl}\n    mov rsi, ${cl}\n    mov edx, ${x.d}\n    and rsp, -16\n    ${callRt(f)}\n    ud2\n"
+            cold += "${bad}:\n    mov rdx, ${bl}\n    mov rsi, rcx\n    mov rdi, rdx\n    mov edx, ${x.d}\n    and rsp, -16\n    ${callRt(f)}\n    ud2\n"
         } else if (f == "UDiv" || f == "UMod") {
             udiv(x, f == "UMod")
         } else if (f == "StrLen") {
@@ -4848,7 +4848,7 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             var bad = coldLabel()
             e("cmp ${i}, qword ptr [${a} + 16]")
             e("jae ${bad}")
-            cold += "${bad}:\n    mov rsi, ${i}\n    mov rdx, qword ptr [${a} + 16]\n    mov edi, ${x.d}\n    and rsp, -16\n    ${callRt("ErrIndex")}\n    ud2\n"
+            cold += "${bad}:\n    mov rax, qword ptr [${a} + 16]\n    mov rsi, ${i}\n    mov rdx, rax\n    mov edi, ${x.d}\n    and rsp, -16\n    ${callRt("ErrIndex")}\n    ud2\n"
         }
         e("mov rax, qword ptr [${a} + 32]")
         var d = loc(x.a)
