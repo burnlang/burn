@@ -706,6 +706,23 @@ fun heatE(e: HExpr, w: int, h: Heat): void {
         slot = k.slot
     } else if (k is HKind.SetLocal) {
         slot = k.slot
+        if (k.value.kind is HKind.Null && slot < len(h.heat)) {
+            if (h.first[slot] < 0) {
+                h.first[slot] = h.at
+            }
+            h.last[slot] = h.at
+            return
+        }
+    } else if (k is HKind.Release) {
+        var r = k.value.kind
+        if (r is HKind.Local && r.slot < len(h.heat)) {
+            if (h.first[r.slot] < 0) {
+                h.first[r.slot] = h.at
+            }
+            h.last[r.slot] = h.at
+            h.reads[r.slot] += 1
+            return
+        }
     }
     if (slot >= 0 && slot < len(h.heat)) {
         h.heat[slot] += w
@@ -1556,7 +1573,7 @@ const RANGE_LIMIT = 1 << 31
 
 /**
  * Bounds `[lo, hi]` that the integer value of `e` surely lies in, or null when they are not known: constants, sized
- * integer types, array lengths, remainders by a constant and sums, differences and products of those. Only ranges
+ * integer types, remainders by a constant and sums, differences and products of those. Only ranges
  * within 2^31 either side of zero are given, so that one more step on them cannot overflow.
  */
 pub fun rangeOf(c: Checker, e: HExpr, d: int): [int]? {
@@ -1578,9 +1595,6 @@ pub fun rangeOf(c: Checker, e: HExpr, d: int): [int]? {
         if (k is HKind.Local || k is HKind.GetField || k is HKind.Index || k is HKind.Call || k is HKind.Rt && (k.name == "ValueGet" || k.name == "NumFit" || k.name == "NumWrap")) {
             return [NUM_LO[t.code], NUM_HI[t.code]]
         }
-    }
-    if (k is HKind.ArrLen) {
-        return [0, RANGE_LIMIT]
     }
     if (k is HKind.Rt && len(k.args) >= 2) {
         if (k.name == "UMod") {
