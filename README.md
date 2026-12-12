@@ -100,7 +100,7 @@ build into native executables in:
 
 | Language | All six programs |
 | --- | ---: |
-| **Burn** | **0.22 s** |
+| **Burn** | **0.20 s** |
 | Go (standard library cached) | 0.74 s |
 | Rust (`-O`) | 0.94 s |
 | Goose (to C, then `clang -O2`) | 1.43 s |
@@ -109,8 +109,8 @@ That is the whole way from source to an optimized native executable. Burn has it
 parallel; Go uses its own toolchain; Rust and Goose hand their code to LLVM or a C compiler. Goose's own front end is
 quick (62 ms to turn all six into C), and most of its time is spent in clang.
 
-The compiler (59,000 lines of Burn) builds itself into a native executable in about 1.4 seconds and type-checks itself
-in 0.41 seconds.
+The compiler (60,000 lines of Burn) builds itself into a native executable in about 1.2 seconds and type-checks itself
+in 0.38 seconds.
 
 Burn is faster than Go on five of the six programs, faster than Rust on `bintrees` and within a few percent of it on
 `sum` and `strlist`. It is faster than Goose, which compiles through clang, on `sum` and behind it on the other five. Each program does the same work in every language and
