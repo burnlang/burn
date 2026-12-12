@@ -1,0 +1,39 @@
+fun lengths(parts: [string]): string {
+    [string] out = []
+    for p in parts {
+        out.push(str(len(p)))
+    }
+    return join(out, ",")
+}
+
+fun main() {
+    var text = ""
+    for i in 0..40 {
+        var w = ""
+        for j in 0..(i % 37) {
+            w += "abcdefghijklmnopqrstuvwxyz0123456789"[j % 36]
+        }
+        text += w + " "
+    }
+    var parts = split(text, " ")
+    print(len(parts))
+    print(lengths(parts))
+    print(lengths(split("  a  b ", " ")))
+    print(lengths(split("", " ")))
+    print(lengths(split("nospace", " ")))
+    print(lengths(split("0123456789abcdef,", ",")))
+    print(lengths(split("0123456789abcde,f", ",")))
+    print(lengths(split(",0123456789abcdef0123456789abcdef", ",")))
+    print(lengths(split("0123456789abcdef0123456789abcdef,", ",")))
+    var commas = ""
+    for i in 0..50 {
+        commas += ","
+    }
+    print(len(split(commas, ",")))
+    print(join(split("one,two,,three,", ","), "|"))
+    var long = ""
+    for i in 0..100 {
+        long += "x"
+    }
+    print(lengths(split(long + "|" + long + "|", "|")))
+}
