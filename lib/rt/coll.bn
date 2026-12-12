@@ -731,6 +731,7 @@ pub unsafe fun mapAddInt(m: int, k: int, d: int, e: int, loc: int): int {
                 mov rdx, rax
                 shr rdx, 33
                 xor rax, rdx
+                bts rax, 32
                 mov rsi, rax
                 mov rdi, qword ptr [r9 + 40]
                 dec rdi
@@ -841,6 +842,7 @@ pub unsafe fun mapAddInt(m: int, k: int, d: int, e: int, loc: int): int {
                     mov rdx, rax
                     shr rdx, 33
                     xor rax, rdx
+                    bts rax, 32
                     mov rsi, rax
                     mov rdi, qword ptr [r9 + 40]
                     dec rdi
@@ -989,7 +991,7 @@ pub unsafe fun mapValues(m: int, t: int): int {
 
 @Extern("burn_map_len")
 pub unsafe fun mapLenOf(m: int): int {
-    return mapLen(m)
+    return mapCount(m)
 }
 
 @Extern("burn_box")
@@ -1301,7 +1303,7 @@ pub unsafe fun anyLen(v: int, loc: int): int {
     var t = tidOf(v)
     var k = kindOf(t)
     if (k == D_MAP) {
-        return mapLen(inner)
+        return mapCount(inner)
     }
     if (k == D_ARRAY) {
         return arrayLen(inner)

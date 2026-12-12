@@ -18,7 +18,11 @@ priv const D_MODE = 48
 priv const D_LAST_KEY = 56
 priv const D_LAST_FOUND = 64
 priv const D_LAST_POS = 72
-priv const D_SIZE = 80
+/** How many entries `mapRemoveAt` emptied since the entries were last moved together (see `squeeze`). */
+priv const D_DEAD = 80
+priv const D_SIZE = 88
+/** A table slot whose entry was removed: probes pass over it, and its tag never matches a hash (see `keyHash`). */
+priv const TOMB = -9223372036854775808
 
 priv const KEY_PLAIN = 0
 priv const KEY_STRING = 1
@@ -37,6 +41,7 @@ pub unsafe fun mapNew(t: int): int {
     st64(p + HDR, d)
     st64(d + D_MODE, keyModeOf(t))
     st64(d + D_LAST_KEY, 0)
+    st64(d + D_DEAD, 0)
     return p
 }
 
@@ -44,8 +49,22 @@ unsafe fun dataOf(m: int): int {
     return ld64(m + HDR)
 }
 
+/**
+ * The number of entries of `m`, for walking them by position with `mapKeyAt` and `mapValAt`: entries removed since
+ * the last walk are first squeezed out.
+ */
 pub unsafe fun mapLen(m: int): int {
-    return ld64(dataOf(m) + D_LEN)
+    var d = dataOf(m)
+    if (ld64(d + D_DEAD) != 0) {
+        rebuild(m, ld64(d + D_SLOTS))
+    }
+    return ld64(d + D_LEN)
+}
+
+/** The number of entries of `m`, without moving them. */
+pub unsafe fun mapCount(m: int): int {
+    var d = dataOf(m)
+    return ld64(d + D_LEN) - ld64(d + D_DEAD)
 }
 
 pub unsafe fun mapKeyAt(m: int, i: int): int {
@@ -181,9 +200,9 @@ unsafe fun hashBits(v: int): int {
 unsafe fun keyHash(mode: int, k: int): int {
     if (keyIsText(mode, k)) {
         var s = keyBits(mode, k)
-        return hashBytes(s + STR_BYTES, ld64(s + STR_LEN))
+        return hashBytes(s + STR_BYTES, ld64(s + STR_LEN)) | 4294967296
     }
-    return hashBits(keyBits(mode, k))
+    return hashBits(keyBits(mode, k)) | 4294967296
 }
 
 unsafe fun keysEqual(mode: int, a: int, b: int): bool {
@@ -325,6 +344,7 @@ unsafe fun findText(d: int, k: int): int {
                 mov rdx, rax
                 shr rdx, 33
                 xor rax, rdx
+                bts rax, 32
                 mov {hv}, rax
                 mov r9, {d}
                 mov rdx, qword ptr [r9 + 40]
@@ -438,6 +458,7 @@ unsafe fun findPlain(d: int, k: int): int {
                 mov rdx, rax
                 shr rdx, 33
                 xor rax, rdx
+                bts rax, 32
                 mov r9, {d}
                 mov r10, qword ptr [r9 + 40]
                 dec r10
@@ -484,7 +505,7 @@ unsafe fun findTextBurn(d: int, k: int): int {
             return ld64(d + D_LAST_POS)
         }
     }
-    var h = hashBytes(k + STR_BYTES, n)
+    var h = hashBytes(k + STR_BYTES, n) | 4294967296
     var slots = ld64(d + D_SLOTS)
     var table = ld64(d + D_TABLE)
     var i = h & (slots - 1)
@@ -534,8 +555,42 @@ unsafe fun tableInsert(d: int, h: int, pos: int, k: int) {
     st64(table + 16 * i + 8, k)
 }
 
+/** Moves the entries that `mapRemoveAt` left in place together, keeping their order; the table is stale after. */
+unsafe fun squeeze(d: int) {
+    var n = ld64(d + D_LEN)
+    if (n == 0) {
+        st64(d + D_DEAD, 0)
+        return
+    }
+    var live = zalloc(n)
+    var table = ld64(d + D_TABLE)
+    for s in 0..ld64(d + D_SLOTS) {
+        var p = ld64(table + 16 * s) & 4294967295
+        if (p != 0) {
+            st8(live + p - 1, 1)
+        }
+    }
+    var keys = ld64(d + D_KEYS)
+    var vals = ld64(d + D_VALS)
+    var o = 0
+    for r in 0..n {
+        if (ld8(live + r) != 0) {
+            st64(keys + 8 * o, ld64(keys + 8 * r))
+            st64(vals + 8 * o, ld64(vals + 8 * r))
+            o += 1
+        }
+    }
+    cFree(live)
+    st64(d + D_LEN, o)
+    st64(d + D_DEAD, 0)
+    st64(d + D_LAST_KEY, 0)
+}
+
 unsafe fun rebuild(m: int, slots: int) {
     var d = dataOf(m)
+    if (ld64(d + D_DEAD) != 0) {
+        squeeze(d)
+    }
     dataFree(ld64(d + D_TABLE), 16 * ld64(d + D_SLOTS))
     st64(d + D_TABLE, dataAlloc(16 * slots))
     st64(d + D_SLOTS, slots)
@@ -551,6 +606,10 @@ unsafe fun rebuild(m: int, slots: int) {
 pub unsafe fun mapAppend(m: int, k: int, v: int) {
     var d = dataOf(m)
     var n = ld64(d + D_LEN)
+    if (ld64(d + D_DEAD) != 0 && 2 * (n + 1) > ld64(d + D_SLOTS)) {
+        rebuild(m, ld64(d + D_SLOTS))
+        n = ld64(d + D_LEN)
+    }
     var cap = ld64(d + D_CAP)
     if (n == cap) {
         st64(d + D_KEYS, dataGrow(ld64(d + D_KEYS), 8 * cap, 16 * cap))
@@ -593,17 +652,31 @@ pub unsafe fun mapAppendAt(m: int, k: int, v: int, h: int, slot: int) {
     st64(e + 8, k)
 }
 
-/** Removes the entry at position `i`, keeping the order of the others; gives nothing back, so release key and value first. */
+/**
+ * Removes the entry at position `i`, keeping the order of the others; gives nothing back, so release key and value
+ * first (the caller reads them before). The entry stays in place, emptied, and its table slot becomes a tombstone, so
+ * no other entry moves; `mapLen` and table growth squeeze the emptied entries out, and so does removing once half the
+ * entries are empty.
+ */
 pub unsafe fun mapRemoveAt(m: int, i: int) {
     var d = dataOf(m)
-    var n = ld64(d + D_LEN)
     var keys = ld64(d + D_KEYS)
-    var vals = ld64(d + D_VALS)
-    cMemmove(keys + 8 * i, keys + 8 * (i + 1), 8 * (n - i - 1))
-    cMemmove(vals + 8 * i, vals + 8 * (i + 1), 8 * (n - i - 1))
-    st64(d + D_LEN, n - 1)
+    var mask = ld64(d + D_SLOTS) - 1
+    var table = ld64(d + D_TABLE)
+    var j = keyHash(keyMode(m), ld64(keys + 8 * i)) & mask
+    while ((ld64(table + 16 * j) & 4294967295) != i + 1) {
+        j = (j + 1) & mask
+    }
+    st64(table + 16 * j, TOMB)
+    st64(table + 16 * j + 8, 0)
+    st64(keys + 8 * i, 0)
+    st64(ld64(d + D_VALS) + 8 * i, 0)
     st64(d + D_LAST_KEY, 0)
-    rebuild(m, ld64(d + D_SLOTS))
+    var dead = ld64(d + D_DEAD) + 1
+    st64(d + D_DEAD, dead)
+    if (2 * dead > ld64(d + D_LEN)) {
+        rebuild(m, ld64(d + D_SLOTS))
+    }
 }
 
 /** The managed keys and values of map `p`, for the memory manager: their count, then the objects. */
