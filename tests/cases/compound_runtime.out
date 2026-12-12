@@ -1,0 +1,8 @@
+501047 -500966 3329 129 500047500138
+1 2 3 4 0
+runtime error: integer overflow
+  --> tests/cases/compound_runtime.bn:30:5
+   |
+30 |     big += big + next(0)
+   |     ^
+   = help: the result does not fit in `int` (-9223372036854775808 to 9223372036854775807); use `float` for larger numbers

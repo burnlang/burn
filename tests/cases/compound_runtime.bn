@@ -1,0 +1,33 @@
+/** Compound assignments with computed right-hand sides on locals that live in registers, ending in an overflow. */
+fun next(v: int): int {
+    return v * 7 % 1013
+}
+
+fun mix(n: int): string {
+    var a = 1
+    var b = 2
+    var c = 3
+    var d = 4
+    for i in 0..n {
+        a += next(i) + 1
+        b -= next(i + 1)
+        c ^= next(i) * 3
+        d |= next(i) & 255
+        d &= next(i + 2) | 4096
+    }
+    var w = 0
+    for i in 0..n {
+        w = w.wrappingAdd(next(i) * 1000003)
+    }
+    return "${a} ${b} ${c} ${d} ${w}"
+}
+
+print(mix(1000))
+print(mix(0))
+var big = 1
+var steps = 0
+for i in 0..70 {
+    big += big + next(0)
+    steps += 1
+}
+print(big, steps)
