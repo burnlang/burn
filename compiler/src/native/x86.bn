@@ -232,7 +232,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         }
         lines += 1
         if (held != "") {
-            if (held == "xor eax, eax" && overwritesRax(s)) {
+            if ((held == "xor eax, eax" || held == "mov rax, rcx") && overwritesRax(s)) {
                 held = s
                 raxIs = after
                 return
@@ -3724,20 +3724,28 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         }
         [bool] direct = []
         var lastComputed = -1
+        var held = -1
         for i in 0..n {
             var a = vk.args[i]
             var pl = fieldPlace(p.checker, ak.elem, i)
             var d = !late && pl.code != F32 && (imm(a) != null || a.kind is HKind.Local)
             direct.push(d)
             if (!d) {
+                held = lastComputed
                 lastComputed = i
             }
+        }
+        if (held >= 0 && !plainInt(vk.args[lastComputed])) {
+            held = -1
         }
         for i in 0..n {
             if (!direct[i]) {
                 if (i == lastComputed) {
                     expr(vk.args[i])
                     e("mov rsi, rax")
+                } else if (i == held) {
+                    expr(vk.args[i])
+                    e("mov rdi, rax")
                 } else {
                     pushArg(vk.args[i])
                 }
@@ -3773,6 +3781,8 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             var c = imm(a)
             if (i == lastComputed) {
                 storeField("rdx", FieldPlace { at: pl.at - 16, code: pl.code }, "rsi")
+            } else if (i == held) {
+                storeField("rdx", FieldPlace { at: pl.at - 16, code: pl.code }, "rdi")
             } else if (!direct[i]) {
                 e("pop rcx")
                 storeField("rdx", FieldPlace { at: pl.at - 16, code: pl.code }, "rcx")
@@ -3788,7 +3798,9 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             e("mov ${loc(temp)}, 0")
             knownNull(temp)
         }
-        if (lastComputed >= 0) {
+        if (held >= 0) {
+            addCold("${slow}:\n    push rsi\n    push rdi\n${toRax}    inc rcx\n    call ${stub("ArrReserve")}\n    pop rdi\n    pop rsi\n    jmp ${retry}\n")
+        } else if (lastComputed >= 0) {
             addCold("${slow}:\n    push rsi\n${toRax}    inc rcx\n    call ${stub("ArrReserve")}\n    pop rsi\n    jmp ${retry}\n")
         } else {
             addCold("${slow}:\n${toRax}    inc rcx\n    call ${stub("ArrReserve")}\n    jmp ${retry}\n")
@@ -3949,7 +3961,32 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         }
     }
 
-    /** Stores register `v` (rax, rcx or rsi) as a field of number code `c` (or -1 for 8 bytes) at memory operand `m`. */
+    /**
+     * True when `x` is integer arithmetic on locals and constants: its code uses only rax, rcx and rdx (and cold error
+     * paths that never return), so a value held in rdi survives it.
+     */
+    fun plainInt(x: HExpr): bool {
+        var k = x.kind
+        if (k is HKind.Int || k is HKind.Bool || k is HKind.Local) {
+            return true
+        }
+        if (k is HKind.Binary) {
+            var o = k.op
+            if (o is HBinOp.FAdd || o is HBinOp.FSub || o is HBinOp.FMul || o is HBinOp.FDiv || o is HBinOp.FCmp) {
+                return false
+            }
+            return plainInt(k.left) && plainInt(k.right)
+        }
+        if (k is HKind.Unary) {
+            return !(k.op is HUnOp.FNeg) && plainInt(k.value)
+        }
+        if (k is HKind.Rt && k.name == "NumConv" && len(k.args) == 3) {
+            return plainInt(k.args[0])
+        }
+        return false
+    }
+
+    /** Stores register `v` (rax, rcx, rsi or rdi) as a field of number code `c` (or -1 for 8 bytes) at memory operand `m`. */
     fun storeFieldAt(m: string, c: int, v: string) {
         var b8 = "al"
         var b16 = "ax"
@@ -3962,6 +3999,10 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             b8 = "sil"
             b16 = "si"
             b32 = "esi"
+        } else if (v == "rdi") {
+            b8 = "dil"
+            b16 = "di"
+            b32 = "edi"
         }
         if (c < 0) {
             e("mov qword ptr ${m}, ${v}")
@@ -4444,7 +4485,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
 
 /** Whether operand text `s` mentions rax or eax. */
 priv fun namesAx(s: string): bool {
-    return len(split(s, "ax")) > 1
+    return contains(s, "ax")
 }
 
 /** The x86-64 assembly of a program, like `generate` in `x86.rs`; `meta` holds its encoded types and locations. */
