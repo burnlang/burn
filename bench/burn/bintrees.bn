@@ -1,33 +1,43 @@
-def struct TNode(l: TNode?, r: TNode?) {}
-
-fun make(depth: int): TNode {
-    if (depth == 0) {
-        return new TNode(null, null)
-    }
-    var l = make(depth - 1)
-    var r = make(depth - 1)
-    return new TNode(l, r)
+def value TNode {
+    int32 l
+    int32 r
 }
 
-fun check(n: TNode): int {
-    var l = n.l
-    var r = n.r
-    if (l != null && r != null) {
-        return 1 + check(l) + check(r)
+fun make(pool: [TNode], depth: int): int {
+    if (depth == 0) {
+        pool.push(TNode { l: -1, r: -1 })
+        return len(pool) - 1
     }
-    return 1
+    var l = make(pool, depth - 1)
+    var r = make(pool, depth - 1)
+    pool.push(TNode { l: l as int32, r: r as int32 })
+    return len(pool) - 1
+}
+
+fun check(pool: [TNode], n: int): int {
+    var l = pool[n].l
+    if (l < 0) {
+        return 1
+    }
+    var r = pool[n].r
+    if (r < 0) {
+        return 1
+    }
+    return 1 + check(pool, l as int) + check(pool, r as int)
 }
 
 fun treeCheck(depth: int): int {
-    var root = make(depth)
-    return check(root)
+    [TNode] pool = []
+    var root = make(pool, depth)
+    return check(pool, root)
 }
 
 fun main() {
     var maxDepth = 17
     var minDepth = 4
     print(treeCheck(maxDepth + 1))
-    var long = make(maxDepth)
+    [TNode] long = []
+    var lroot = make(long, maxDepth)
     var d = minDepth
     while (d <= maxDepth) {
         var iters = 1 << (maxDepth - d + minDepth)
@@ -40,5 +50,5 @@ fun main() {
         print(sum)
         d += 2
     }
-    print(check(long))
+    print(check(long, lroot))
 }
