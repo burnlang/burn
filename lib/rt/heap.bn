@@ -880,9 +880,11 @@ unsafe fun freeStructs(p: int) {
             asm {
                 x86_64 {
                     push rbx
+                    push r12
                     push r13
                     push r14
                     push r15
+                    sub rsp, 8
                     mov rbx, {mt}
                     mov r12, {fl}
                     mov r13, {cnt}
@@ -984,9 +986,11 @@ unsafe fun freeStructs(p: int) {
                 19:
                     mov {o}, r8
                     mov {sp}, r9
+                    add rsp, 8
                     pop r15
                     pop r14
                     pop r13
+                    pop r12
                     pop rbx
                 }
                 else {

@@ -18,7 +18,7 @@ priv const ARG_REGS = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"]
 priv const WIN_REGS = ["rcx", "rdx", "r8", "r9"]
 
 /** The callee-saved registers that hold a function's hottest number locals. */
-priv const SAVED_REGS = ["rbx", "r13", "r14", "r15"]
+priv const SAVED_REGS = ["rbx", "r13", "r14", "r15", "r12"]
 
 priv const I32_MIN = -2147483648
 priv const I32_MAX = 2147483647
@@ -3601,10 +3601,6 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             e("mov rsi, rcx")
             e("jmp ${sym(rtSym(f) + "__b")}${plt()}")
         }
-    }
-
-    fun coldCall(name: string): string {
-        return "    mov r12, rsp\n    and rsp, -16\n    ${callTarget(name)}\n    mov rsp, r12\n"
     }
 
     fun indexCold(name: string, arr: string, at: string, loc: int) {
