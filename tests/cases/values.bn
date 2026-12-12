@@ -90,4 +90,30 @@ fun main() {
         it.key = 1
     }
     print(snapshot.key, items[0].key)
+    heldFields()
+}
+
+def value Mixed {
+    int8 a
+    int16 b
+    int32 c
+    int d
+    uint8 e
+}
+
+fun heldFields() {
+    [Mixed] ms = []
+    var k = 7
+    for i in 0..3000 {
+        ms.push(Mixed { a: (i % 100 - 50) as int8, b: (i * 3 % 30000) as int16, c: (i * i % 100000 - k) as int32, d: i * k - 5, e: (i % 250) as uint8 })
+        ms.push(Mixed { a: 1, b: (i % 7) as int16, c: 3, d: (i ^ 5) * 2, e: 9 })
+    }
+    var t = 0
+    for &m in ms {
+        t += (m.a as int) * 3 + (m.b as int) * 5 + (m.c as int) * 7 + m.d * 11 + (m.e as int) * 13
+    }
+    print(len(ms))
+    print(t)
+    print(ms[5999].c)
+    print(ms[4001].d)
 }
