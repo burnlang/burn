@@ -1023,6 +1023,14 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             e("mov ${loc(k.slot)}, ${v.value}")
             return true
         }
+        if (v is HKind.Rt && v.name == "ValueRef" && len(v.args) == 2 && k.slot != nullSlot) {
+            var ak = p.checker.types.kindOf(v.args[0].ty)
+            var at = regLocal(v.args[1])
+            if (ak is Ty.Array && at != "") {
+                e("imul ${loc(k.slot)}, ${at}, ${structBytes(p.checker, ak.elem, 1) - 16}")
+                return true
+            }
+        }
         if (!(v is HKind.Binary)) {
             return false
         }
