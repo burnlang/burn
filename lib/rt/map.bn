@@ -602,6 +602,30 @@ unsafe fun rebuild(m: int, slots: int) {
     }
 }
 
+/**
+ * `m[k] = v` with one hash of `k`: the position of `k` when it is in the map already (its value unchanged), or -1
+ * after adding `k` and `v`, which the map takes over, at the end.
+ */
+pub unsafe fun mapPut(m: int, k: int, v: int): int {
+    var d = dataOf(m)
+    var mode = ld64(d + D_MODE)
+    var h = keyHash(mode, k)
+    var mask = ld64(d + D_SLOTS) - 1
+    var table = ld64(d + D_TABLE)
+    var i = h & mask
+    while (true) {
+        var w = ld64(table + 16 * i)
+        if (w == 0) {
+            mapAppendAt(m, k, v, h, i)
+            return -1
+        }
+        if (((w ^ h) & HIGH_HALF) == 0 && keysEqual(mode, ld64(table + 16 * i + 8), k)) {
+            return (w & 4294967295) - 1
+        }
+        i = (i + 1) & mask
+    }
+}
+
 /** Adds key `k` with value `v` at the end; both are taken over. The key must not be in the map yet. */
 pub unsafe fun mapAppend(m: int, k: int, v: int) {
     var d = dataOf(m)

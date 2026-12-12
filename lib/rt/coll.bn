@@ -567,7 +567,7 @@ pub unsafe fun mapSet(m: int, k: int, v: int): int {
     if (vm) {
         retain(v)
     }
-    var i = mapFind(m, k)
+    var i = mapPut(m, k, v)
     if (i >= 0) {
         var old = mapValAt(m, i)
         setMapValAt(m, i, v)
@@ -576,7 +576,6 @@ pub unsafe fun mapSet(m: int, k: int, v: int): int {
         }
     } else {
         retainT(k, mapKeyType(m))
-        mapAppend(m, k, v)
     }
     if (vm) {
         retain(v)
