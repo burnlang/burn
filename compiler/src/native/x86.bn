@@ -1260,9 +1260,52 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         } else if (s is HStmt.If) {
             var elseL = l()
             jumpFalse(s.cond, elseL)
+            var ck = s.cond.kind
+            var nt = len(s.then)
+            var keep = len(s.els) == 0 && nt > 0 && ck is HKind.Binary && ck.op is HBinOp.ICmp && (s.then[nt - 1] is HStmt.Return || s.then[nt - 1] is HStmt.Break || s.then[nt - 1] is HStmt.Continue)
+            keep = keep && (okArr >= 0 || offOn || dataHeld >= 0)
+            var kArr = okArr
+            var kArrAt = okArrAt
+            var kIdx = okIdx
+            var kAt = okAt
+            var kLen = len(okIdx)
+            var kOff0 = -1
+            var kOff1 = -1
+            var kOffAt0 = ""
+            var kOffAt1 = ""
+            var kOffW0 = 0
+            var kOffW1 = 0
+            if (keep && offOn) {
+                kOff0 = offIdx[0]
+                kOff1 = offIdx[1]
+                kOffAt0 = offAt[0]
+                kOffAt1 = offAt[1]
+                kOffW0 = offW[0]
+                kOffW1 = offW[1]
+            }
+            var kOn = offOn
+            var kData = dataHeld
             stmts(s.then)
             if (len(s.els) == 0) {
                 lbl(elseL)
+                if (keep) {
+                    okArr = kArr
+                    okArrAt = kArrAt
+                    okIdx = kIdx
+                    okAt = kAt
+                    while (len(okIdx) > kLen) {
+                        okIdx.pop()
+                        okAt.pop()
+                    }
+                    offIdx[0] = kOff0
+                    offIdx[1] = kOff1
+                    offAt[0] = kOffAt0
+                    offAt[1] = kOffAt1
+                    offW[0] = kOffW0
+                    offW[1] = kOffW1
+                    offOn = kOn
+                    dataHeld = kData
+                }
             } else {
                 var end = l()
                 e("jmp ${end}")

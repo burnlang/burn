@@ -138,6 +138,44 @@ fun gravity(steps: int, dt: float): string {
     return "${(e * 1000000.0) as int}"
 }
 
+fun guards(xs: [int], ys: [int]): int {
+    var t = 0
+    for i in 0..len(xs) {
+        var k = xs[i]
+        if (k < 0) {
+            continue
+        }
+        if (k >= len(ys)) {
+            return t + 1000
+        }
+        t += ys[k]
+        if (ys[k] == 7) {
+            ys.pop()
+            break
+        }
+        t += ys[k] * 2
+        if (t > 500) {
+            ys[k] = 0
+            return t
+        }
+        ys[k] = ys[k] + 1
+    }
+    return t + len(ys)
+}
+
+fun nodeGuard(pool: [Node], n: int): int {
+    var l = pool[n].l
+    if (l == 0) {
+        return pool[n].v as int
+    }
+    var r = pool[n].r
+    if (r == 0) {
+        pool.pop()
+        return -1
+    }
+    return (pool[n].v as int) + nodeGuard(pool, l as int) * 10 + nodeGuard(pool, r as int) * 100
+}
+
 fun pushes(ps: [P]) {
     var i = 0
     ps[i].x = 1.0
@@ -160,6 +198,12 @@ fun main() {
     pairs(ps)
     ints(ps)
     print(gravity(200, 0.01))
+    print(guards([0, 1, -1, 2, 1], [3, 4, 5]), guards([1, 9], [1, 2]), guards([0, 0, 1], [7, 1]), guards([2, 2, 2, 2, 2, 2], [1, 2, 60]))
+    [Node] g = [Node { v: 0, l: 0, r: 0, tag: 0, live: false }]
+    g.push(Node { v: 4, l: 0, r: 0, tag: 0, live: false })
+    g.push(Node { v: 5, l: 1, r: 1, tag: 0, live: false })
+    g.push(Node { v: 6, l: 2, r: 1, tag: 0, live: false })
+    print(nodeGuard(g, 3), len(g))
     pushes(ps)
     var tooFar = 3
     [P] small = [P { x: 1.0, y: 1.0, n: 1 }]
