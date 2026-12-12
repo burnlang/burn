@@ -1213,7 +1213,7 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
         if (op is HBinOp.IAdd) {
             expr(a)
             checked("add x0, x0, #${v}", "adds x0, x0, #${v}", op.loc)
-        } else if (op is HBinOp.ISub && a.kind is HKind.ArrLen) {
+        } else if (op is HBinOp.ISub && (a.kind is HKind.ArrLen || a.kind is HKind.Rt && (a.kind as HKind.Rt).name == "StrLen")) {
             expr(a)
             e("sub x0, x0, #${v}")
         } else if (op is HBinOp.ISub) {

@@ -2037,6 +2037,12 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         return null
     }
 
+    /** Whether `x` is the length of an array or a string, which is never negative. */
+    fun isLength(x: HExpr): bool {
+        var k = x.kind
+        return k is HKind.ArrLen || k is HKind.Rt && k.name == "StrLen"
+    }
+
     fun immBinary(op: HBinOp, a: HExpr, b: HExpr): bool {
         if (imm(b) == null && imm(a) != null && (op is HBinOp.IAdd || op is HBinOp.WAdd || op is HBinOp.IMul || op is HBinOp.BitAnd || op is HBinOp.BitOr || op is HBinOp.BitXor)) {
             return immBinary(op, b, a)
@@ -2052,7 +2058,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             loc = op.loc
         } else if (op is HBinOp.ISub) {
             ins = "sub"
-            if (!(a.kind is HKind.ArrLen) || startsWith(v, "-")) {
+            if (!isLength(a) || startsWith(v, "-")) {
                 loc = op.loc
             }
         } else if (op is HBinOp.WAdd) {
@@ -3518,6 +3524,9 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         e("jae ${neg}")
         e("movzx eax, byte ptr [rax + rcx + 24]")
         lbl(done)
+        if (temp >= 0) {
+            knownNull(temp)
+        }
         addCold("${neg}:\n    mov rax, -1\n    jmp ${done}\n${slow}:\n    call ${stub("StrCodeAt")}\n    jmp ${done}\n")
         return true
     }
