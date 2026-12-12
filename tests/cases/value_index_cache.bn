@@ -54,6 +54,47 @@ fun pairs(ps: [P]) {
     }
 }
 
+def value Node {
+    int32 v
+    int32 l
+    int32 r
+    uint8 tag
+    bool live
+}
+
+fun walk(pool: [Node], n: int, p: int): int {
+    var s = (pool[n].v as int) ^ p
+    var l = pool[n].l
+    if (l != 0) {
+        s += walk(pool, l as int, p)
+    }
+    pool[n].tag = (pool[n].tag + 1) as uint8
+    pool[n].live = !pool[n].live
+    var r = pool[n].r
+    if (r != 0) {
+        s += walk(pool, r as int, p)
+    }
+    return s + (pool[n].tag as int)
+}
+
+fun ints(ps: [P]) {
+    var i = 1
+    ps[i].n = ps[i].n + 5
+    ps[i].n = ps[i].n * ps[i].n
+    var k = i
+    i = 2
+    ps[i].n = ps[k].n - ps[i].n
+    print(ps[0].n, ps[1].n, ps[2].n)
+    [Node] pool = [Node { v: 0, l: 0, r: 0, tag: 9, live: false }]
+    pool.push(Node { v: 5, l: 0, r: 0, tag: 100, live: true })
+    pool.push(Node { v: 6, l: 0, r: 0, tag: 3, live: false })
+    pool.push(Node { v: 7, l: 1, r: 2, tag: 200, live: true })
+    for p in 0..3 {
+        print(walk(pool, 3, p))
+    }
+    print(pool[1].tag, pool[2].live, pool[3].tag, pool[3].live)
+}
+
 fun pushes(ps: [P]) {
     var i = 0
     ps[i].x = 1.0
@@ -74,6 +115,7 @@ fun main() {
     reuse(ps, qs)
     guarded(ps)
     pairs(ps)
+    ints(ps)
     pushes(ps)
     var tooFar = 3
     [P] small = [P { x: 1.0, y: 1.0, n: 1 }]
