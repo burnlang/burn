@@ -96,6 +96,8 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     {int: bool} trackedTys = {}
     int pinSlot = -1
     [string] fcKeys = []
+    [HStmt] stList = []
+    int stIdx = -1
     int fcNext = 0
     [HStmt] funcBody = []
     [int] nnCache = []
@@ -859,9 +861,15 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     }
 
     fun stmts(ss: [HStmt]): void {
-        for s in ss {
-            stmt(s)
+        var outer = stList
+        var at = stIdx
+        stList = ss
+        for i in 0..len(ss) {
+            stIdx = i
+            stmt(ss[i])
         }
+        stList = outer
+        stIdx = at
     }
 
     /** `l` with every push of a `def value` literal through a temporary written as the push of the literal (see `valuePushTemp`). */
@@ -2486,6 +2494,57 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         e("movaps xmm${6 + i}, xmm0")
     }
 
+    /**
+     * Whether a statement after the current one, in the run of statements that keep fields in registers (see
+     * `fcSafe`), reads the float32 field at `pl` of the element that `args` names, so keeping it is worth a copy.
+     */
+    fun fcWanted(args: [HExpr], pl: FieldPlace): bool {
+        if (stIdx < 0 || t.windows) {
+            return false
+        }
+        var key = fcKey(args, pl)
+        var j = stIdx + 1
+        while (j < len(stList) && fcSafe(stList[j])) {
+            var s = stList[j]
+            for x in stmtExprs(s) {
+                if (fcReads(x, key)) {
+                    return true
+                }
+            }
+            if (s is HStmt.If) {
+                for l in [s.then, s.els] {
+                    for t2 in l {
+                        for x in stmtExprs(t2) {
+                            if (fcReads(x, key)) {
+                                return true
+                            }
+                        }
+                    }
+                }
+                return false
+            }
+            j += 1
+        }
+        return false
+    }
+
+    /** Whether `x` reads the float32 field with key `key` through `RefGet`. */
+    fun fcReads(x: HExpr, key: string): bool {
+        var k = x.kind
+        if (k is HKind.Rt && k.name == "RefGet") {
+            var pl = refPlace(k.args)
+            if (pl != null && pl.code == F32 && fcKey(k.args, pl) == key) {
+                return true
+            }
+        }
+        for i in 0..kidCount(x) {
+            if (fcReads(kidAt(x, i), key)) {
+                return true
+            }
+        }
+        return false
+    }
+
     fun fcClear() {
         if (len(fcKeys) > 0) {
             fcKeys = []
@@ -3373,7 +3432,9 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
                 fx32(args[3], 0)
                 var m = refAddr(args, pl)
                 e("movss dword ptr ${m}, xmm0")
-                fcStore(fcKey(args, pl))
+                if (fcWanted(args, pl)) {
+                    fcStore(fcKey(args, pl))
+                }
                 if (keep) {
                     e("cvtss2sd xmm0, xmm0")
                     e("movq rax, xmm0")
