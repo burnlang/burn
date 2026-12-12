@@ -43,7 +43,12 @@
 
 ## Next
 
-- Native code as fast as Goose on `bench/run.sh`. Burn is now faster than Go on all six, faster than Goose on `push` and about as fast on `sum`. What is left:
+- Native code as fast as Goose on `bench/run.sh`. Burn is now faster than Go on eleven of the twelve programs, the fastest of the four on `push` and as fast as Goose on `sum`. What is left:
+  - `graph` and `tree`: `main` of `graph` has more hot locals than the five saved registers, so the breadth-first search keeps its queue head, vertex and distance on the stack; `tree` is a recursive walk whose locals all live on the stack. Both wait on the register allocator below.
+  - `intmap`: Burn maps keep insertion order, so an update reads the index slot and then the value in a separate array, two cache misses where Goose's map has one. Keeping the value next to the key in the index for maps whose values are numbers would remove one.
+  - `nbody` (343 ms against Rust's 216): the pair loop is about 65 instructions against Rust's 30; results go through xmm0 and are copied to the local's register instead of computed in place, and each access to `bs[i]` and `bs[j]` keeps its bounds check.
+  - `sieve` is bound by memory in every language; Go is a little ahead.
+  - The Goose suite's `blur` is left out: it is 18 times slower in Burn, because its 2D index arithmetic keeps every bounds check and no loop is vectorized.
   - `words` and `strlist`: string views for `split` and `substring`, so pieces point into the text instead of being copied into new strings (splitting is most of the gap; the scans after it are bound by memory, so cutting their instructions, for example one ASCII check per statement instead of per operation, did not change the time). Moving values at their last use would also let `for w in split(..) { words.push(w) }` take the pieces over instead of counting each twice.
   - `bintrees` (about 65 instructions per node against Goose's 40): `check` reaches nodes through the pool and an index with bounds checks where Goose holds a reference, and its second recursive call could become a loop (tail recursion with an accumulator), which needs care so that integer overflow is still reported exactly where it was. Giving the parameters of recursive functions registers cost more in saving them than it saved.
   - `particles` (about 12% behind): the inner loop is 18 instructions against clang's 16, which adds `x` and `y` with one `addps` and counts by byte offset instead of index.

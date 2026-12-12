@@ -1,5 +1,6 @@
 #!/bin/sh
-# Builds and times six benchmarks from the Goose suite in Burn, Go, Rust and Goose; see bench/README.md.
+# Builds and times twelve benchmarks (nine from the Goose suite, three of Burn's own) in Burn, Go, Rust and Goose;
+# see bench/README.md.
 #
 # Usage: bench/run.sh
 #   Needs burn, go, rustc, clang and goose; BURN and GOOSE pick other burn and goose executables.
@@ -11,7 +12,7 @@ BURN="${BURN:-burn}"
 GOOSE="${GOOSE:-goose}"
 rm -rf "$OUT"
 mkdir -p "$OUT"
-NAMES="sum push strlist words particles bintrees"
+NAMES="sum push strlist words particles bintrees tree interp graph sieve intmap nbody"
 
 rust_file() {
     case $1 in
@@ -19,6 +20,9 @@ rust_file() {
         words) echo words_hashmap ;;
         particles) echo particles_scalar ;;
         bintrees) echo bintrees_box ;;
+        tree) echo tree_arena ;;
+        interp) echo interp_arena ;;
+        graph) echo graph_csr ;;
         *) echo "$1" ;;
     esac
 }
@@ -26,6 +30,7 @@ rust_file() {
 goose_file() {
     case $1 in
         particles) echo particles_scalar ;;
+        graph) echo graph_csr ;;
         *) echo "$1" ;;
     esac
 }
@@ -42,7 +47,7 @@ ms() {
     echo $(( (e - s) / 1000000 ))
 }
 
-echo "Building (each language, all six programs):"
+echo "Building (each language, all twelve programs):"
 for b in $NAMES; do (cd "$OUT/go_$b" && go build -o /dev/null .); done
 tb=0; tg=0; tr=0; to=0
 for b in $NAMES; do

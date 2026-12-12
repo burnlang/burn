@@ -1,0 +1,53 @@
+fun xsNext(x: uint64): uint64 {
+    var v = x
+    v = v ^ (v << 13)
+    v = v ^ (v >> 7)
+    v = v ^ (v << 17)
+    return v
+}
+
+fun xsMod(x: uint64, k: int): int {
+    return (x % (k as uint64)) as int
+}
+
+def value TNode {
+    int32 v
+    int32 l
+    int32 r
+}
+
+fun build(pool: [TNode], depth: int, seed: uint64): int {
+    if (depth == 0) {
+        pool.push(TNode { v: xsMod(seed, 1000) as int32, l: 0, r: 0 })
+        return len(pool) - 1
+    }
+    var l = build(pool, depth - 1, xsNext(seed))
+    var r = build(pool, depth - 1, xsNext(seed + 1))
+    pool.push(TNode { v: xsMod(seed, 1000) as int32, l: l as int32, r: r as int32 })
+    return len(pool) - 1
+}
+
+fun sumTree(pool: [TNode], n: int, p: int): int {
+    var s = (pool[n].v as int) ^ p
+    var l = pool[n].l
+    if (l != 0) {
+        s += sumTree(pool, l as int, p)
+    }
+    var r = pool[n].r
+    if (r != 0) {
+        s += sumTree(pool, r as int, p)
+    }
+    return s
+}
+
+fun main() {
+    [TNode] pool = []
+    pool.push(TNode { v: 0, l: 0, r: 0 })
+    var root = build(pool, 20, 12345)
+    var total = 0
+    for p in 0..8 {
+        total += sumTree(pool, root, p)
+    }
+    print(len(pool) - 1)
+    print(total)
+}
