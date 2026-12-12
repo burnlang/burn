@@ -1,0 +1,52 @@
+/** Arrays and maps large enough for the runtime's big blocks: growing past 4 MB and 32 MB, freed and made again. */
+def value Pair {
+    int32 a
+    int32 b
+}
+
+fun build(n: int, seed: int): [int] {
+    [int] xs = []
+    for i in 0..n {
+        xs.push((i * 31 + seed) % 1000003)
+    }
+    return xs
+}
+
+fun main() {
+    var total = 0
+    for round in 0..3 {
+        var xs = build(700000 + round * 300000, round)
+        total += xs[len(xs) - 1] + xs[len(xs) / 2] + len(xs)
+        var ys = xs
+        ys.push(5)
+        total += len(xs)
+    }
+    [int] big = []
+    for i in 0..4500000 {
+        big.push(i ^ 77)
+    }
+    var s = 0
+    for x in big {
+        s += x
+    }
+    print(s)
+    [Pair] ps = []
+    for i in 0..1100000 {
+        ps.push(Pair { a: (i % 1000) as int32, b: (i % 7) as int32 })
+    }
+    var t = 0
+    for &p in ps {
+        t += (p.a as int) * (p.b as int)
+    }
+    print(t)
+    {int: int} m = {}
+    for i in 0..400000 {
+        m[i * 7] = i
+    }
+    var u = 0
+    for i in 0..400000 {
+        u += m[i * 7] ?? 0
+    }
+    print(u)
+    print(total)
+}

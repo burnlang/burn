@@ -165,22 +165,34 @@ pub unsafe fun ld32s(a: int): int {
 
 fun cMadvise(p: int, n: int, advice: int): Int32
 
+@Extern("mmap", windows: "burn_rt_unavailable")
+
+fun cMmap(addr: int, n: int, prot: int, flags: int, fd: int, offset: int): int
+
+@Extern("munmap", windows: "burn_rt_unavailable")
+
+fun cMunmap(addr: int, n: int): Int32
+
+@Extern("mremap", macos: "burn_rt_unavailable", windows: "burn_rt_unavailable")
+
+fun cMremap(old: int, oldSize: int, newSize: int, flags: int, newAddr: int): int
+
 /** Blocks of at least this many bytes are backed by huge pages on Linux (see `hugePages`). */
 pub const HUGE_MIN = 4194304
 
 /**
- * Asks Linux to back the whole 2 MB pages within the `n` bytes at `p` with huge pages, so that filling fresh memory
- * takes one page fault per 2 MB instead of one per 4 KB. Elsewhere, and for smaller blocks, it does nothing.
+ * Asks Linux to back the `n` bytes at `p` with huge pages where it can, so that filling fresh memory takes one page
+ * fault per 2 MB instead of one per 4 KB. The advice covers whole 4 KB pages around the block, so that a block of its
+ * own mapping stays one mapping, which `realloc` can still move without copying. Elsewhere, and for smaller blocks,
+ * it does nothing.
  */
 pub unsafe fun hugePages(p: int, n: int) {
     if (n < HUGE_MIN || isMacos() || isWindows()) {
         return
     }
-    var from = (p + 2097151) & -2097152
-    var to = (p + n) & -2097152
-    if (to > from) {
-        cMadvise(from, to - from, 14)
-    }
+    var from = p & -4096
+    var to = (p + n + 4095) & -4096
+    cMadvise(from, to - from, 14)
 }
 
 /** Memory for `n` bytes, all zero; stops the program when there is none. */
@@ -208,6 +220,9 @@ pub unsafe fun grow(p: int, n: int): int {
     var q = cRealloc(p, size)
     if (q == 0) {
         outOfMemory(size)
+    }
+    if (size >= HUGE_MIN) {
+        hugePages(q, size)
     }
     return q
 }
