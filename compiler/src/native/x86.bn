@@ -1673,16 +1673,20 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             return false
         }
         if (f32src(a, 0) && f32src(b, 0)) {
-            fx32(a, 0)
+            var ra = cachedF32(a)
+            if (ra == "") {
+                fx32(a, 0)
+                ra = "xmm0"
+            }
             var rb = promoted(b)
             if (rb == "") {
                 fx32(b, 1)
                 rb = "xmm1"
             }
             if (cmp == Cmp.Lt || cmp == Cmp.Le) {
-                e("ucomiss ${rb}, xmm0")
+                e("ucomiss ${rb}, ${ra}")
             } else {
-                e("ucomiss xmm0, ${rb}")
+                e("ucomiss ${ra}, ${rb}")
             }
         } else {
             if (!fpure(a, 0) || !fpure(b, 1)) {
@@ -2537,10 +2541,101 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
      * which could be the same element, forgets the fields kept before. Not on Windows, which keeps xmm6 to xmm9 for
      * the caller.
      */
-    fun fcStore(key: string) {
+    /**
+     * The register number, from 0 for xmm6, that the float32 field with key `key` would be kept in without forgetting
+     * another kept field: its own, or a free one; -1 when there is none.
+     */
+    fun fcTarget(key: string): int {
+        if (t.windows) {
+            return -1
+        }
+        for j in 0..len(fcKeys) {
+            if (fcKeys[j] == key) {
+                return j
+            }
+        }
+        if (len(fcKeys) < 4) {
+            return len(fcKeys)
+        }
+        return -1
+    }
+
+    /**
+     * Whether `fx32` computes float32 value `x` using no register but its target: a field, a constant, a float32 local
+     * kept in a register, or one operation on two of those where the right one needs no register of its own.
+     */
+    fun oneRegF32(x: HExpr): bool {
+        var k = x.kind
+        if (k is HKind.Rt && k.name == "RefGet" || k is HKind.Float) {
+            return true
+        }
+        if (k is HKind.Local) {
+            return promoted(x) != ""
+        }
+        if (k is HKind.Unary) {
+            return k.op is HUnOp.FNeg && oneRegF32(k.value)
+        }
+        if (k is HKind.Rt && k.name == "F32Round" && len(k.args) == 1) {
+            var b = k.args[0].kind
+            if (!(b is HKind.Binary)) {
+                return false
+            }
+            var lk = b.left.kind
+            var rk = b.right.kind
+            var leftOk = lk is HKind.Rt && lk.name == "RefGet" || promoted(b.left) != ""
+            var rightOk = rk is HKind.Rt && rk.name == "RefGet" || promoted(b.right) != ""
+            return leftOk && rightOk
+        }
+        return false
+    }
+
+    /** The register that keeps float32 field `x` (a `RefGet`), or "". */
+    fun cachedF32(x: HExpr): string {
+        var k = x.kind
+        if (k is HKind.Rt && k.name == "RefGet") {
+            var pl = refPlace(k.args)
+            if (pl != null && pl.code == F32) {
+                return fcFind(fcKey(k.args, pl))
+            }
+        }
+        return ""
+    }
+
+    /** Whether the right operand of float32 operation `x` is a field kept in register `r`, which computing `x` into `r` would overwrite first. */
+    fun rightIn(x: HExpr, r: string): bool {
+        var k = x.kind
+        if (!(k is HKind.Rt) || k.name != "F32Round" || len(k.args) != 1) {
+            return false
+        }
+        var b = k.args[0].kind
+        if (!(b is HKind.Binary)) {
+            return false
+        }
+        var rk = b.right.kind
+        if (rk is HKind.Rt && rk.name == "RefGet") {
+            var pl = refPlace(rk.args)
+            return pl != null && fcFind(fcKey(rk.args, pl)) == r
+        }
+        return false
+    }
+
+    /** Keeps the float32 field with key `key`, just stored from register `r`, the way `fcStore` does. */
+    fun fcStoreFrom(key: string, r: string) {
         if (t.windows) {
             return
         }
+        var j = fcStoreSlot(key)
+        if ("xmm${6 + j}" != r) {
+            e("movaps xmm${6 + j}, ${r}")
+        }
+    }
+
+    fun fcStore(key: string) {
+        fcStoreFrom(key, "xmm0")
+    }
+
+    /** Records `key` as kept and gives its register number, forgetting fields that a store through it could change. */
+    fun fcStoreSlot(key: string): int {
         var at = indexOf(key, ":")
         var prefix = substring(key, 0, at + 1 + indexOf(substring(key, at + 1, len(key)), ":") + 1)
         for k in fcKeys {
@@ -2565,7 +2660,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
                 fcNext = (fcNext + 1) % 4
             }
         }
-        e("movaps xmm${6 + i}, xmm0")
+        return i
     }
 
     /**
@@ -3505,11 +3600,22 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
                     }
                     dataHeld = a0.slot
                 }
+                var key = fcKey(args, pl)
+                var want = fcWanted(args, pl)
+                var target = fcTarget(key)
+                if (want && !keep && target >= 0 && oneRegF32(args[3]) && !rightIn(args[3], "xmm${6 + target}")) {
+                    var r = "xmm${6 + target}"
+                    fx32(args[3], 6 + target)
+                    var m = refAddr(args, pl)
+                    e("movss dword ptr ${m}, ${r}")
+                    fcStoreFrom(key, r)
+                    return true
+                }
                 fx32(args[3], 0)
                 var m = refAddr(args, pl)
                 e("movss dword ptr ${m}, xmm0")
-                if (fcWanted(args, pl)) {
-                    fcStore(fcKey(args, pl))
+                if (want) {
+                    fcStoreFrom(key, "xmm0")
                 }
                 if (keep) {
                     e("cvtss2sd xmm0, xmm0")
