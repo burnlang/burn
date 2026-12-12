@@ -32,4 +32,36 @@ fun main() {
     }
     mixed["1"] = (mixed["1"] ?? 0) + 7
     print(mixed)
+    lengths()
+}
+
+fun word(n: int, c: int): string {
+    [uint8] b = []
+    for i in 0..n {
+        b.push((97 + (i * 7 + c) % 26) as uint8)
+    }
+    return fromBytes(b)
+}
+
+fun lengths() {
+    {string: int} m = {}
+    for round in 0..3 {
+        for n in 0..21 {
+            for c in 0..40 {
+                var w = word(n, c)
+                m[w] = (m[w] ?? 0) + n + round
+                var near = word(n, c) + "z"
+                m[near] = (m[near] ?? 1000) - 1
+            }
+        }
+    }
+    var total = 0
+    for k in keys(m) {
+        total += (m[k] ?? 0) * (len(k) + 1)
+    }
+    print(len(m))
+    print(total)
+    print(m[word(9, 3)] ?? -1)
+    print(m[word(9, 3) + "z"] ?? -1)
+    print(m[""] ?? -1)
 }

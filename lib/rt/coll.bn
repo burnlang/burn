@@ -556,6 +556,166 @@ pub unsafe fun mapInsertOwned(m: int, k: int, v: int) {
 /** `m[k] = (m[k] ?? d) + e` for a map with `int` values, with one lookup. */
 @Extern("burn_map_add_int")
 pub unsafe fun mapAddInt(m: int, k: int, d: int, e: int, loc: int): int {
+    var hit = 0
+    var res = 0
+    unsafe {
+        asm {
+            x86_64 {
+                mov r9, {m}
+                mov r9, qword ptr [r9 + 16]
+                cmp qword ptr [r9 + 48], 1
+                jne 59f
+                mov r8, {k}
+                mov r10, qword ptr [r8 + 16]
+                lea rcx, [r8 + 24]
+                movabs rax, -3750763034362895579
+                xor rax, r10
+                cmp r10, 8
+                jae 32f
+                xor r11d, r11d
+                cmp r10, 4
+                jb 31f
+                mov r11d, dword ptr [rcx]
+                mov edx, dword ptr [rcx + r10 - 4]
+                shl rdx, 32
+                or r11, rdx
+                jmp 33f
+            31:
+                test r10, r10
+                jz 33f
+                movzx r11d, byte ptr [rcx]
+                mov rdx, r10
+                shr rdx, 1
+                movzx edx, byte ptr [rcx + rdx]
+                shl edx, 8
+                or r11, rdx
+                movzx edx, byte ptr [rcx + r10 - 1]
+                shl edx, 16
+                or r11, rdx
+            33:
+                xor rax, r11
+                movabs rdx, -7046029254386353131
+                imul rax, rdx
+                jmp 35f
+            32:
+                xor r11d, r11d
+            34:
+                lea rdx, [r11 + 8]
+                cmp rdx, r10
+                jge 36f
+                xor rax, qword ptr [rcx + r11]
+                movabs rdx, -7046029254386353131
+                imul rax, rdx
+                mov rdx, rax
+                shr rdx, 31
+                xor rax, rdx
+                add r11, 8
+                jmp 34b
+            36:
+                xor rax, qword ptr [rcx + r10 - 8]
+                movabs rdx, -7046029254386353131
+                imul rax, rdx
+            35:
+                mov rdx, rax
+                shr rdx, 33
+                xor rax, rdx
+                movabs rdx, -49064778989728563
+                imul rax, rdx
+                mov rdx, rax
+                shr rdx, 33
+                xor rax, rdx
+                movabs rdx, -4265267296055464877
+                imul rax, rdx
+                mov rdx, rax
+                shr rdx, 33
+                xor rax, rdx
+                or rax, 1
+                mov rsi, rax
+                mov rdi, qword ptr [r9 + 40]
+                dec rdi
+                mov r11, rax
+                and r11, rdi
+                mov r9, qword ptr [r9 + 32]
+            37:
+                mov rax, r11
+                shl rax, 4
+                mov rdx, qword ptr [r9 + rax]
+                test rdx, rdx
+                jz 59f
+                xor rdx, rsi
+                shr rdx, 32
+                jnz 39f
+                mov rdx, qword ptr [r9 + rax + 8]
+                cmp rdx, r8
+                je 46f
+                cmp qword ptr [rdx + 16], r10
+                jne 39f
+                xor eax, eax
+                cmp r10, 8
+                jb 43f
+            42:
+                lea r8, [rax + 8]
+                cmp r8, r10
+                jge 44f
+                mov r8, qword ptr [rdx + rax + 24]
+                cmp r8, qword ptr [rcx + rax]
+                jne 45f
+                add rax, 8
+                jmp 42b
+            44:
+                mov r8, qword ptr [rdx + r10 + 16]
+                cmp r8, qword ptr [rcx + r10 - 8]
+                jne 45f
+                jmp 46f
+            43:
+                cmp r10, 4
+                jb 48f
+                mov r8d, dword ptr [rdx + 24]
+                cmp r8d, dword ptr [rcx]
+                jne 45f
+                mov r8d, dword ptr [rdx + r10 + 20]
+                cmp r8d, dword ptr [rcx + r10 - 4]
+                jne 45f
+                jmp 46f
+            48:
+                cmp rax, r10
+                jge 46f
+                movzx r8d, byte ptr [rdx + rax + 24]
+                cmp r8b, byte ptr [rcx + rax]
+                jne 45f
+                inc rax
+                jmp 48b
+            45:
+                mov r8, {k}
+            39:
+                inc r11
+                and r11, rdi
+                jmp 37b
+            46:
+                mov rax, r11
+                shl rax, 4
+                mov edx, dword ptr [r9 + rax]
+                dec rdx
+                mov rcx, {m}
+                mov rcx, qword ptr [rcx + 16]
+                mov rcx, qword ptr [rcx + 8]
+                lea rcx, [rcx + rdx*8]
+                mov rax, qword ptr [rcx]
+                add rax, {e}
+                jo 59f
+                mov qword ptr [rcx], rax
+                mov {res}, rax
+                mov {hit}, 1
+            59:
+            }
+            else {
+                hit = 0
+            }
+        }
+    }
+    if (hit != 0) {
+        return res
+    }
     var at = mapValueSlot(m, k)
     var a = d
     if (at != 0) {
