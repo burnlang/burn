@@ -1271,6 +1271,21 @@ fun nullWritesE(c: NullFlow, e: HExpr): int {
     return m | nullWrites(c, seqStmts(e))
 }
 
+/** The value of `x` when it is a constant that is not negative, also as a conversion of one to `uint64`; otherwise -1. */
+pub fun constUnsigned(x: HExpr): int {
+    var k = x.kind
+    if (k is HKind.Int && k.value >= 0) {
+        return k.value
+    }
+    if (k is HKind.Rt && k.name == "NumConv" && len(k.args) >= 2) {
+        var c = k.args[1].kind
+        if (c is HKind.Int && c.value == U64 + 1) {
+            return constUnsigned(k.args[0])
+        }
+    }
+    return -1
+}
+
 /**
  * For unsigned division by `d`, which is not a power of two and below 2^62: the multiplier `m` (64 bits, as an `int`)
  * and `l` = ceil(log2(d)), such that for every unsigned 64-bit `n`, with `t` the high 64 bits of `m * n`,

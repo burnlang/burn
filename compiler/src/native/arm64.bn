@@ -2058,6 +2058,103 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
         return true
     }
 
+    /**
+     * A conversion that involves `uint64`: between `int` and `uint64`, where the value must not have its top bit set,
+     * and from `uint64` to a smaller type, which also must not. Gives false for other conversions.
+     */
+    fun unsignedConv(args: [HExpr]): bool {
+        var ck = args[1].kind
+        if (!(ck is HKind.Int)) {
+            return false
+        }
+        var c = ck.value
+        var n = c & 15
+        var from = (c & 16) != 0
+        if (!(n == 0 && from || n == U64 + 1 && !from || from && n >= 1 && n <= U32 + 1)) {
+            return false
+        }
+        var sk = args[0].kind
+        expr(args[0])
+        if (sk is HKind.Int && sk.value >= 0 && (n == 0 || n == U64 + 1)) {
+            return true
+        }
+        var bad = l()
+        e("tbnz x0, #63, ${bad}")
+        var m = n - 1
+        if (m == U8 || m == U16) {
+            var max = 255
+            if (m == U16) {
+                max = 65535
+            }
+            imm("x9", max)
+            e("cmp x0, x9")
+            e("b.hi ${bad}")
+        } else if (m == I8 || m == I16 || m == I32 || m == U32) {
+            if (m == I8) {
+                e("sxtb x9, w0")
+            } else if (m == I16) {
+                e("sxth x9, w0")
+            } else if (m == I32) {
+                e("sxtw x9, w0")
+            } else {
+                e("mov w9, w0")
+            }
+            e("cmp x9, x0")
+            e("b.ne ${bad}")
+        }
+        coldTrap(bad, immText("x1", c) + immText("x2", locArgOf(args[2])), "NumConv")
+        return true
+    }
+
+    /**
+     * `uint64` division or remainder. By a constant: a shift or mask for a power of two, otherwise a multiplication by a
+     * precomputed number and shifts (see `unsignedMagic`). Otherwise `udiv`, after a check for zero.
+     */
+    fun unsignedDiv(mod: bool, args: [HExpr]) {
+        var d = constUnsigned(args[1])
+        if (d > 0 && d < 4611686018427387904) {
+            expr(args[0])
+            if (d == 1) {
+                if (mod) {
+                    e("mov x0, #0")
+                }
+                return
+            }
+            var k = log2Exact(d)
+            if (k > 0) {
+                if (mod) {
+                    e("and x0, x0, #${d - 1}")
+                } else {
+                    e("lsr x0, x0, #${k}")
+                }
+                return
+            }
+            var mg = unsignedMagic(d)
+            imm("x9", mg[0])
+            e("umulh x10, x0, x9")
+            e("sub x11, x0, x10")
+            e("add x10, x10, x11, lsr #1")
+            e("lsr x10, x10, #${mg[1] - 1}")
+            if (mod) {
+                imm("x9", d)
+                e("msub x0, x10, x9, x0")
+            } else {
+                e("mov x0, x10")
+            }
+            return
+        }
+        operands(args[0], args[1])
+        var dz = l()
+        e("cbz x1, ${dz}")
+        e("udiv x9, x0, x1")
+        if (mod) {
+            e("msub x0, x9, x1, x0")
+        } else {
+            e("mov x0, x9")
+        }
+        coldTrap(dz, immText("x0", locArgOf(args[2])), "ErrDivZero")
+    }
+
     fun inlineNum(f: string, args: [HExpr]): bool {
         if (f == "NumWrap") {
             var n = numCodeArg(args[1])
@@ -2078,6 +2175,13 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
             } else if (n == U32) {
                 e("mov w0, w0")
             }
+            return true
+        }
+        if (f == "NumConv" && unsignedConv(args)) {
+            return true
+        }
+        if (f == "UDiv" || f == "UMod") {
+            unsignedDiv(f == "UMod", args)
             return true
         }
         if (f == "NumFit" || f == "NumConv") {
