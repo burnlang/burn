@@ -238,6 +238,12 @@ priv fun operandSlot(c: Checker, name: string, span: Span, slots: {string: int},
     var ident = Expr { kind: ExprKind.Ident(name), span: span }
     var h = exprOf(c, ident, null)
     var t = h.ty
+    var hk = h.kind
+    var locals = c.ctx().locals
+    if (hk is HKind.Local && hk.slot < len(locals) && locals[hk.slot] == t && (t == T_INT || t == T_U64 || t == T_FLOAT) && !operandIsConst(c, name) && !has(c.ctx().cellNames, name)) {
+        slots[name] = hk.slot
+        return hk.slot
+    }
     var slot = c.newLocal(t)
     slots[name] = slot
     if (t == T_ERROR) {
@@ -278,7 +284,10 @@ priv fun checkBvm(c: Checker, code: string, base: int, whole: Span) {
     }
 }
 
-/** Checks an `asm` statement: its operands become locals that are copied in before the code and back after it. */
+/**
+ * Checks an `asm` statement: an operand that is a local of type `int`, `uint64` or `float`, and not one that lambdas
+ * share, is used in place; any other operand becomes a local that is copied in before the code and back after it.
+ */
 pub fun asmStmt(c: Checker, sections: [AsmSection], fallback: Block?, span: SrcSpan): [HStmt] {
     var head = SrcSpan { file: span.file, start: span.start, end: span.start + 3 }
     c.requireUnsafe(head, "inline assembly needs an `unsafe` block")
