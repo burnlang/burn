@@ -1094,6 +1094,15 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             if (ins == "" || writes(v.right, k.slot)) {
                 return false
             }
+            var rk = v.right.kind
+            if (rk is HKind.Local && x.ty != T_FLOAT) {
+                var src = loc(rk.slot)
+                if (!startsWith(src, "qword") || !startsWith(r, "qword")) {
+                    e("${ins} ${r}, ${src}")
+                    overflow(at)
+                    return true
+                }
+            }
             expr(v.right)
             e("${ins} ${r}, rax")
             overflow(at)
@@ -3687,7 +3696,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     }
 
     fun setIndex(obj: HExpr, idx: HExpr, value: HExpr, loc: int): void {
-        if (addInPlace(obj, idx, value, loc)) {
+        if (addInPlace(obj, idx, value, loc) || storeDirect(obj, idx, value, loc)) {
             return
         }
         if (stableLocal(obj, value) && stableLocal(idx, value)) {
@@ -3720,6 +3729,50 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             e("movq xmm0, rax\n    cvtsd2ss xmm0, xmm0\n    movss dword ptr [r8 + rcx*4], xmm0")
         }
         indexCold(bad, "rdx", "rcx", loc)
+    }
+
+    /**
+     * `a[i] = v` on an array of numbers with `a` and `i` locals and `v` a small constant: the constant stored straight
+     * into the element, with no registers copied.
+     */
+    fun storeDirect(obj: HExpr, idx: HExpr, value: HExpr, where: int): bool {
+        var ok = obj.kind
+        var ik = idx.kind
+        var n = imm(value)
+        if (!(ok is HKind.Local) || !(ik is HKind.Local) || n == null) {
+            return false
+        }
+        var ak = p.checker.types.kindOf(obj.ty)
+        var elem = packedElem(obj.ty)
+        if (!(ak is Ty.Array) || elem == F32 || elem < 0 && ak.elem != T_INT) {
+            return false
+        }
+        var arr = regLocal(obj)
+        if (arr == "") {
+            e("mov rdx, ${loc(ok.slot)}")
+            arr = "rdx"
+        }
+        var i = regLocal(idx)
+        if (i == "") {
+            e("mov rcx, ${loc(ik.slot)}")
+            i = "rcx"
+        }
+        var bad = l()
+        e("cmp ${i}, qword ptr [${arr} + 16]")
+        e("jae ${bad}")
+        e("mov r8, qword ptr [${arr} + 32]")
+        var v = (value.kind as HKind.Int).value
+        if (elem < 0) {
+            e("mov qword ptr [r8 + ${i}*8], ${v}")
+        } else if (elem == I8 || elem == U8) {
+            e("mov byte ptr [r8 + ${i}], ${v & 255}")
+        } else if (elem == I16 || elem == U16) {
+            e("mov word ptr [r8 + ${i}*2], ${v & 65535}")
+        } else {
+            e("mov dword ptr [r8 + ${i}*4], ${v}")
+        }
+        indexCold(bad, arr, i, where)
+        return true
     }
 
     /**

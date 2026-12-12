@@ -140,3 +140,4 @@ value_ref          2
 ref_get            3
 ref_set            4
 map_add_int        5
+arr_repeat         2
