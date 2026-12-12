@@ -13,8 +13,16 @@ pub const BUILTIN_NAMES = ["print", "println", "eprint", "write", "input", "read
 
 pub const NO_STD_HELP = "this program is built without the standard library (`std = false` in burn.toml, or `--no-std`); only the built-in core is available, so remove that setting to use it"
 
+/** `BUILTIN_NAMES` as a set, filled the first time `isBuiltin` asks. */
+{string: bool} builtinSet = {}
+
 pub fun isBuiltin(name: string): bool {
-    return contains(BUILTIN_NAMES, name)
+    if (len(builtinSet) == 0) {
+        for n in BUILTIN_NAMES {
+            builtinSet[n] = true
+        }
+    }
+    return builtinSet[name] ?? false
 }
 
 pub fun homeModule(name: string): string? {
