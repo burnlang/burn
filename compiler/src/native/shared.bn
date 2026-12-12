@@ -1490,6 +1490,62 @@ fun nonNegSets(e: HExpr, slot: int): bool {
     return true
 }
 
+/**
+ * The value that local `slot` is set to when one top-level statement of `body` sets it and nothing else does, so the
+ * local holds that value from there on; otherwise null. Null too when `body` has inline assembly.
+ */
+pub fun soleSet(body: [HStmt], slot: int): HExpr? {
+    var c = new SetCount([0], false)
+    for s in body {
+        setCountS(c, s, slot)
+    }
+    if (c.asm || c.n[0] != 1) {
+        return null
+    }
+    for s in body {
+        if (s is HStmt.Eval) {
+            var k = s.value.kind
+            if (k is HKind.SetLocal && k.slot == slot) {
+                return k.value
+            }
+        }
+    }
+    return null
+}
+
+def type SetCount {
+    [int] n
+    bool asm
+}
+
+fun setCountS(c: SetCount, s: HStmt, slot: int): void {
+    if (s is HStmt.Asm) {
+        c.asm = true
+        return
+    }
+    for xn in 0..stmtExprCount(s) {
+        setCountE(c, stmtExprAt(s, xn), slot)
+    }
+    for ln in 0..subCount(s) {
+        for t in subAt(s, ln) {
+            setCountS(c, t, slot)
+        }
+    }
+}
+
+fun setCountE(c: SetCount, e: HExpr, slot: int): void {
+    var k = e.kind
+    if (k is HKind.SetLocal && k.slot == slot) {
+        c.n[0] += 1
+    }
+    for kn in 0..kidCount(e) {
+        setCountE(c, kidAt(e, kn), slot)
+    }
+    for t in seqStmts(e) {
+        setCountS(c, t, slot)
+    }
+}
+
 /** The smallest and largest value of each sized integer type by its code, from int8 to uint32. */
 const NUM_LO = [-128, 0, -32768, 0, -2147483648, 0]
 
