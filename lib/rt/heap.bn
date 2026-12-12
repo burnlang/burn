@@ -1380,11 +1380,46 @@ unsafe fun kidsOf(p: int, tracked: bool): int {
         var data = ld64(p + ARR_DATA)
         kidRoom(n)
         var c = 0
-        for i in 0..n {
-            var w = ld64(data + 8 * i)
-            if (w != 0 && kidWanted(w, tracked)) {
-                st64(kidBuf + 8 + 8 * c, w)
-                c += 1
+        var buf = kidBuf + 8
+        var want = 0
+        if (tracked) {
+            want = F_TRACK
+        }
+        unsafe {
+            asm {
+                x86_64 {
+                    mov r8, {data}
+                    mov r9, {buf}
+                    mov r10, {want}
+                    mov rsi, {n}
+                    xor ecx, ecx
+                    xor edi, edi
+                1:
+                    cmp rdi, rsi
+                    jge 2f
+                    mov r11, qword ptr [r8 + rdi*8]
+                    inc rdi
+                    test r11, r11
+                    jz 1b
+                    movzx edx, byte ptr [r11 + 2]
+                    and edx, 4
+                    cmp rdx, r10
+                    jne 1b
+                    mov qword ptr [r9 + rcx*8], r11
+                    inc rcx
+                    jmp 1b
+                2:
+                    mov {c}, rcx
+                }
+                else {
+                    for i in 0..n {
+                        var w = ld64(data + 8 * i)
+                        if (w != 0 && kidWanted(w, tracked)) {
+                            st64(buf + 8 * c, w)
+                            c += 1
+                        }
+                    }
+                }
             }
         }
         st64(kidBuf, c)
@@ -1403,16 +1438,50 @@ unsafe fun kidsOf(p: int, tracked: bool): int {
             kidRoom(n)
             var c = 0
             var at = p + HDR
-            while (mask != 0) {
-                if ((mask & 1) != 0) {
-                    var w = ld64(at)
-                    if (w != 0 && kidWanted(w, tracked)) {
-                        st64(kidBuf + 8 + 8 * c, w)
-                        c += 1
+            var buf = kidBuf + 8
+            var want = 0
+            if (tracked) {
+                want = F_TRACK
+            }
+            unsafe {
+                asm {
+                    x86_64 {
+                        mov r8, {at}
+                        mov rax, {mask}
+                        mov r9, {buf}
+                        mov r10, {want}
+                        xor ecx, ecx
+                    1:
+                        bsf rdx, rax
+                        jz 2f
+                        btr rax, rdx
+                        mov r11, qword ptr [r8 + rdx*8]
+                        test r11, r11
+                        jz 1b
+                        movzx edx, byte ptr [r11 + 2]
+                        and edx, 4
+                        cmp rdx, r10
+                        jne 1b
+                        mov qword ptr [r9 + rcx*8], r11
+                        inc rcx
+                        jmp 1b
+                    2:
+                        mov {c}, rcx
+                    }
+                    else {
+                        while (mask != 0) {
+                            if ((mask & 1) != 0) {
+                                var w = ld64(at)
+                                if (w != 0 && kidWanted(w, tracked)) {
+                                    st64(buf + 8 * c, w)
+                                    c += 1
+                                }
+                            }
+                            mask = mask >> 1
+                            at += 8
+                        }
                     }
                 }
-                mask = mask >> 1
-                at += 8
             }
             st64(kidBuf, c)
             return kidBuf
