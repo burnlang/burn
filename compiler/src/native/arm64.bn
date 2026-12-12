@@ -554,7 +554,7 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
         funcBody = f.body
         nnCache = []
         dropNullReleases(f)
-        dropDeadInits(f)
+        dropDeadInits(p.checker, f)
         returnTemps(p.checker, f)
         regs = []
         for i in 0..n {

@@ -195,6 +195,9 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         if (raxIs != "" && startsWith(s, "mov rax, qword ptr [rbp ") && sameSlot(s)) {
             return
         }
+        if (raxIs != "" && startsWith(s, "cmp qword ptr [rbp ")) {
+            s = cmpOnRax(s)
+        }
         var after = raxAfter(s)
         if (nullSlot >= 0 && startsWith(s, nullStore)) {
             nullSlot = -1
@@ -257,6 +260,25 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             return raxIs
         }
         return ""
+    }
+
+    /** Comparison `s` of a stack slot with a constant, made on rax instead when rax holds a copy of the slot. */
+    fun cmpOnRax(s: string): string {
+        var slot = ""
+        if (startsWith(raxIs, "mov rax, ")) {
+            slot = substring(raxIs, 9, len(raxIs))
+        } else {
+            slot = substring(raxIs, 4, len(raxIs) - 5)
+        }
+        var head = "cmp ${slot}, "
+        if (!startsWith(s, head)) {
+            return s
+        }
+        var v = substring(s, len(head), len(s))
+        if (v == "0") {
+            return "test rax, rax"
+        }
+        return "cmp rax, ${v}"
     }
 
     /** Whether load `s`, `mov rax, <slot>`, reads the slot rax already holds a copy of (see `raxAfter`). */
@@ -572,7 +594,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         nullSlot = -1
         f.body = directValuePushes(f.body)
         dropNullReleases(f)
-        dropDeadInits(f)
+        dropDeadInits(p.checker, f)
         returnTemps(p.checker, f)
         funcBody = f.body
         funcReads = []

@@ -1006,7 +1006,7 @@ def struct NullFlow(index: [int], done: [bool]) {
  * again before anything reads it, like the null that every reference local starts as before its first assignment.
  * Runs after `dropNullReleases`, so releases it dropped do not count as reads.
  */
-pub fun dropDeadInits(f: HFunc) {
+pub fun dropDeadInits(c: Checker, f: HFunc) {
     [HStmt] body = []
     var dropped = false
     [int] uses = []
@@ -1014,11 +1014,15 @@ pub fun dropDeadInits(f: HFunc) {
         var s = f.body[i]
         var x = nullInit(s)
         if (x >= 0 && !deadInit(f.body, i, x)) {
-            if (len(uses) == 0) {
-                uses = slotCounts(f)
-            }
-            if (uses[x] != 1) {
+            if (!isValueRecord(c, f.locals[x])) {
                 x = -1
+            } else {
+                if (len(uses) == 0) {
+                    uses = slotCounts(f)
+                }
+                if (uses[x] != 1) {
+                    x = -1
+                }
             }
         }
         if (x >= 0) {
@@ -1093,12 +1097,11 @@ fun countExpr(c: SlotCount, e: HExpr): void {
 }
 
 /**
- * Turns `t = e` followed by `return t` into `return e` when `t` is a number or bool local used nowhere else, so the
- * value never goes through the stack frame.
+ * Turns `t = e` followed by `return t` into `return e` when `t` is a number or bool local, so the value never goes
+ * through the stack frame.
  */
 pub fun returnTemps(c: Checker, f: HFunc) {
-    [int] uses = []
-    var r = new ReturnTemps(c, f, uses, false)
+    var r = new ReturnTemps(c, f, false)
     var body = returnList(r, f.body)
     if (r.changed) {
         f.body = body
@@ -1108,7 +1111,6 @@ pub fun returnTemps(c: Checker, f: HFunc) {
 def type ReturnTemps {
     Checker c
     HFunc f
-    [int] uses
     bool changed
 }
 
@@ -1157,19 +1159,16 @@ fun returnList(r: ReturnTemps, l: [HStmt]): [HStmt] {
     return out
 }
 
-/** Whether local `x` is a number or bool that only its setting and the return read. */
+/**
+ * Whether local `x` is a number or bool, which nothing reads once the function has returned, so setting it right
+ * before returning it can be left out.
+ */
 fun plainTemp(r: ReturnTemps, x: int): bool {
     if (x < r.f.params) {
         return false
     }
     var k = r.c.types.kindOf(r.f.locals[x])
-    if (!(k is Ty.Int || k is Ty.Bool || k is Ty.Float || k is Ty.Num)) {
-        return false
-    }
-    if (len(r.uses) == 0) {
-        r.uses = slotCounts(r.f)
-    }
-    return r.uses[x] == 2
+    return k is Ty.Int || k is Ty.Bool || k is Ty.Float || k is Ty.Num
 }
 
 /** The local that statement `s` sets to null, or -1. */
