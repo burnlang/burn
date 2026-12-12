@@ -20,4 +20,22 @@ fun main() {
         }
     }
     print(n)
+    smallToF32()
+}
+
+/** Integers with known bounds converted to `float32`, including ones that float32 cannot hold exactly. */
+fun smallToF32() {
+    [int32] xs = [0, 1, -1, 16777215, 16777216, 16777217, -16777217, 2147483647, -2147483648, 123456789]
+    var t = 0.0
+    for x in xs {
+        var f = x as float32
+        print(f)
+        t += f as float
+    }
+    for i in 0..2000 {
+        var a = (i * 7919 % 1000 - 500) as float32
+        var b = (i * 104729 % 33554432) as float32
+        t += (a as float) + (b as float)
+    }
+    print(t)
 }
