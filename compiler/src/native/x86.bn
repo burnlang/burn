@@ -3723,13 +3723,24 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             late = late || setsLocal(a)
         }
         [bool] direct = []
+        var lastComputed = -1
         for i in 0..n {
             var a = vk.args[i]
             var pl = fieldPlace(p.checker, ak.elem, i)
             var d = !late && pl.code != F32 && (imm(a) != null || a.kind is HKind.Local)
             direct.push(d)
             if (!d) {
-                pushArg(a)
+                lastComputed = i
+            }
+        }
+        for i in 0..n {
+            if (!direct[i]) {
+                if (i == lastComputed) {
+                    expr(vk.args[i])
+                    e("mov rsi, rax")
+                } else {
+                    pushArg(vk.args[i])
+                }
             }
         }
         var retry = l()
@@ -3747,7 +3758,9 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             var pl = fieldPlace(p.checker, ak.elem, i)
             var a = vk.args[i]
             var c = imm(a)
-            if (!direct[i]) {
+            if (i == lastComputed) {
+                storeField("rdx", FieldPlace { at: pl.at - 16, code: pl.code }, "rsi")
+            } else if (!direct[i]) {
                 e("pop rcx")
                 storeField("rdx", FieldPlace { at: pl.at - 16, code: pl.code }, "rcx")
             } else if (c != null) {
@@ -3762,8 +3775,11 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             e("mov ${loc(temp)}, 0")
             knownNull(temp)
         }
-        e("xor eax, eax")
-        addCold("${slow}:\n    inc rcx\n    call ${stub("ArrReserve")}\n    jmp ${retry}\n")
+        if (lastComputed >= 0) {
+            addCold("${slow}:\n    push rsi\n    inc rcx\n    call ${stub("ArrReserve")}\n    pop rsi\n    jmp ${retry}\n")
+        } else {
+            addCold("${slow}:\n    inc rcx\n    call ${stub("ArrReserve")}\n    jmp ${retry}\n")
+        }
         return true
     }
 
@@ -3920,20 +3936,28 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         }
     }
 
-    /** Stores register `v` (rax or rcx) as a field of number code `c` (or -1 for 8 bytes) at memory operand `m`. */
+    /** Stores register `v` (rax, rcx or rsi) as a field of number code `c` (or -1 for 8 bytes) at memory operand `m`. */
     fun storeFieldAt(m: string, c: int, v: string) {
-        var low = "a"
+        var b8 = "al"
+        var b16 = "ax"
+        var b32 = "eax"
         if (v == "rcx") {
-            low = "c"
+            b8 = "cl"
+            b16 = "cx"
+            b32 = "ecx"
+        } else if (v == "rsi") {
+            b8 = "sil"
+            b16 = "si"
+            b32 = "esi"
         }
         if (c < 0) {
             e("mov qword ptr ${m}, ${v}")
         } else if (c == I8 || c == U8) {
-            e("mov byte ptr ${m}, ${low}l")
+            e("mov byte ptr ${m}, ${b8}")
         } else if (c == I16 || c == U16) {
-            e("mov word ptr ${m}, ${low}x")
+            e("mov word ptr ${m}, ${b16}")
         } else if (c == I32 || c == U32) {
-            e("mov dword ptr ${m}, e${low}x")
+            e("mov dword ptr ${m}, ${b32}")
         } else {
             e("movq xmm1, ${v}")
             e("cvtsd2ss xmm1, xmm1")
