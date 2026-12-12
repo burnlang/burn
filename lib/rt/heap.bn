@@ -1440,6 +1440,80 @@ var kidCap = 0
  * memory: valid until the next call. Only the collector, which runs on the main thread, uses it.
  */
 unsafe fun kidsOf(p: int, tracked: bool): int {
+    if (kidCap < 64) {
+        kidRoom(62)
+    }
+    var fast = 0
+    var res = 0
+    var mt = maskTable()
+    var mc = maskTableCount()
+    var buf = kidBuf
+    var want = 0
+    if (tracked) {
+        want = F_TRACK
+    }
+    unsafe {
+        asm {
+            x86_64 {
+                mov r8, {p}
+                cmp byte ptr [r8], 3
+                jne 9f
+                mov eax, dword ptr [r8 + 4]
+                cmp rax, {mc}
+                jae 9f
+                mov rcx, {mt}
+                mov rax, qword ptr [rcx + rax*8]
+                sar rax, 1
+                jnc 9f
+                js 9f
+                test rax, rax
+                jz 8f
+                mov r11d, dword ptr [r8 + 8]
+                bsr rcx, rax
+                lea rcx, [rcx*8 + 24]
+                cmp rcx, r11
+                ja 9f
+                add r8, 16
+                mov r9, {buf}
+                add r9, 8
+                mov r10, {want}
+                xor ecx, ecx
+            1:
+                bsf rdx, rax
+                jz 2f
+                btr rax, rdx
+                mov r11, qword ptr [r8 + rdx*8]
+                test r11, r11
+                jz 1b
+                movzx edx, byte ptr [r11 + 2]
+                and edx, 4
+                cmp rdx, r10
+                jne 1b
+                mov qword ptr [r9 + rcx*8], r11
+                inc rcx
+                jmp 1b
+            2:
+                mov r9, {buf}
+                mov qword ptr [r9], rcx
+                mov {res}, r9
+                mov {fast}, 1
+                jmp 7f
+            8:
+                mov {res}, 0
+                mov {fast}, 1
+                jmp 7f
+            9:
+                mov {fast}, 0
+            7:
+            }
+            else {
+                fast = 0
+            }
+        }
+    }
+    if (fast != 0) {
+        return res
+    }
     var k = ld8(p)
     if (k == K_STR) {
         return 0
