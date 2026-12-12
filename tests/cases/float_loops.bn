@@ -1,0 +1,87 @@
+/** Loops that keep float locals and constants in xmm registers: reads, writes, early exits, comparisons and conversions. */
+fun escape(cr: float, ci: float): int {
+    var zr = 0.0
+    var zi = 0.0
+    for k in 0..200 {
+        var t = zr * zr - zi * zi + cr
+        zi = 2.0 * zr * zi + ci
+        zr = t
+        if (zr * zr + zi * zi > 4.0) {
+            return k
+        }
+    }
+    return -1
+}
+
+fun many(n: int): float {
+    var a = 1.5
+    var b = -2.25
+    var c = 0.125
+    var d = 3.0
+    var e = 0.5
+    var f = 7.75
+    var g = -1.0
+    var h = 0.0625
+    var i2 = 2.5
+    var j = 9.0
+    var k = 0.0
+    for i in 0..n {
+        a = a * 0.5 + b * 0.25
+        b = b + c - d * 0.001
+        c = c * 1.0001 + e
+        d = d - f * 0.0001
+        e = e * 0.5 + g * 0.01
+        f = f + h
+        g = (g + i2) * 0.5 - 1.0
+        h = h * 0.99
+        i2 = i2 + j * 0.01
+        j = j * 0.999
+        k = ((((a + b) * (c - d)) + ((e * f) - (g / (h + 1.0)))) * 0.001 + (i2 - j)) / 3.0 + k * 0.5
+        if (k == j) {
+            k = 0.0
+        }
+        if (a != a) {
+            break
+        }
+    }
+    return a + b + c + d + e + f + g + h + i2 + j + k
+}
+
+fun main() {
+    var total = 0
+    var inside = 0
+    for py in 0..60 {
+        var ci = (py as float) * 2.0 / 60.0 - 1.0
+        for px in 0..80 {
+            var cr = (px as float) * 2.5 / 80.0 - 2.0
+            var r = escape(cr, ci)
+            if (r < 0) {
+                inside += 1
+            } else {
+                total += r
+            }
+        }
+    }
+    print(inside)
+    print(total)
+    print(many(1000))
+    var x = 0.0
+    var steps = 0
+    while (x < 100.0) {
+        x = x * 1.5 + 0.75
+        steps += 1
+        if ((x as int) % 7 == 3) {
+            x = x + 0.25
+        }
+    }
+    print("${x} ${steps}")
+    var s = 0.0
+    var y = 0.1
+    for i in 0..1000 {
+        s += y
+        if (s == 50.0) {
+            break
+        }
+    }
+    print(s)
+}

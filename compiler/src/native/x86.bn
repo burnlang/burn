@@ -95,6 +95,11 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     int dataHeld = -1
     bool discard = false
     [string] fpromo = []
+    /** The xmm register that also holds each `float` local in the loop being generated, or "" (see `promotedLoop`). */
+    [string] fpromo64 = []
+    /** Float constants kept in xmm registers for the loop being generated: their bits, and the registers. */
+    [int] fconstBits = []
+    [string] fconstRegs = []
     int heldSlot = -1
     int nullSlot = -1
     int pushRewrites = 0
@@ -1122,6 +1127,9 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         }
         if (s is HStmt.Eval) {
             var sv = s.value.kind
+            if (sv is HKind.SetLocal && s.value.ty == T_FLOAT && setFloat(sv, false)) {
+                return
+            }
             if (sv is HKind.Rt && sv.name == "RefSet") {
                 discard = true
                 expr(s.value)
@@ -1216,7 +1224,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
      * nothing qualifies.
      */
     fun promotedLoop(s: HStmt.Loop): bool {
-        if (!contains(localTys, T_F32) || stmtMayCall(s)) {
+        if (!contains(localTys, T_F32) && !contains(localTys, T_FLOAT) || stmtMayCall(s)) {
             return false
         }
         [int] reads = []
@@ -1226,18 +1234,45 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             writes.push(false)
         }
         slotUses([s], reads, writes)
+        [int] cbits = []
+        [int] ccount = []
+        floatConsts([s], cbits, ccount, 1)
+        [int] deep = []
+        for i in 0..len(localTys) {
+            deep.push(0)
+        }
+        floatReads([s], deep, 1)
+        [int] cand = []
+        [int] weight = []
+        for i in 0..len(localTys) {
+            if (reads[i] > 0 && localTys[i] == T_F32 && !writes[i]) {
+                cand.push(i)
+                weight.push(deep[i])
+            } else if (localTys[i] == T_FLOAT && reads[i] > 0) {
+                cand.push(i)
+                weight.push(deep[i])
+            }
+        }
+        var room = 6
+        if (!touchesF32([s])) {
+            room = 9
+        }
+        for j in 0..len(cbits) {
+            cand.push(-1 - j)
+            weight.push(ccount[j])
+        }
         [int] picked = []
-        while (len(picked) < 6) {
+        while (len(picked) < room) {
             var best = -1
-            for i in 0..len(localTys) {
-                if (localTys[i] == T_F32 && reads[i] > 0 && !writes[i] && !contains(picked, i) && (best < 0 || reads[i] > reads[best])) {
-                    best = i
+            for j in 0..len(cand) {
+                if (!contains(picked, cand[j]) && (best < 0 || weight[j] > weight[best])) {
+                    best = j
                 }
             }
             if (best < 0) {
                 break
             }
-            picked.push(best)
+            picked.push(cand[best])
         }
         if (len(picked) == 0) {
             return false
@@ -1248,24 +1283,41 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         buf = ""
         coldBuf = ""
         fpromo = []
+        fpromo64 = []
         for i in 0..len(localTys) {
             fpromo.push("")
+            fpromo64.push("")
         }
         for i in 0..len(picked) {
             var r = "xmm${15 - i}"
+            if (picked[i] < 0) {
+                var bits = cbits[-1 - picked[i]]
+                e("movabs rax, ${bits}")
+                e("movq ${r}, rax")
+                fconstBits.push(bits)
+                fconstRegs.push(r)
+                continue
+            }
             var at = loc(picked[i])
             if (startsWith(at, "qword")) {
                 e("movsd ${r}, ${at}")
             } else {
                 e("movq ${r}, ${at}")
             }
-            e("cvtsd2ss ${r}, ${r}")
-            fpromo[picked[i]] = r
+            if (localTys[picked[i]] == T_F32) {
+                e("cvtsd2ss ${r}, ${r}")
+                fpromo[picked[i]] = r
+            } else {
+                fpromo64[picked[i]] = r
+            }
         }
         plainLoop(s)
         flushPop()
         capture = 0
         fpromo = []
+        fpromo64 = []
+        fconstBits = []
+        fconstRegs = []
         var ok = !contains(buf, "call")
         if (ok) {
             for block in split(coldBuf, "\n.") {
@@ -1593,6 +1645,165 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         return ok
     }
 
+    /** The non-zero float constants in statements `l`, as bits, with how often each appears. */
+    /** The non-zero float constants in statements `l`, as bits, with how often each appears, 8 times more often per loop they are in. */
+    fun floatConsts(l: [HStmt], bits: [int], counts: [int], w: int): void {
+        for st in l {
+            var inner = w
+            if (st is HStmt.Loop && w < 512) {
+                inner = 8 * w
+            }
+            for xn in 0..stmtExprCount(st) {
+                floatConstsE(stmtExprAt(st, xn), bits, counts, inner)
+            }
+            for ln in 0..subCount(st) {
+                floatConsts(subAt(st, ln), bits, counts, inner)
+            }
+        }
+    }
+
+    fun floatConstsE(x: HExpr, bits: [int], counts: [int], w: int): void {
+        var k = x.kind
+        if (k is HKind.Float && x.ty == T_FLOAT) {
+            var b = floatToBits(k.value)
+            if (b != 0) {
+                var found = false
+                for j in 0..len(bits) {
+                    if (bits[j] == b) {
+                        counts[j] += w
+                        found = true
+                    }
+                }
+                if (!found) {
+                    bits.push(b)
+                    counts.push(w)
+                }
+            }
+        }
+        for kn in 0..kidCount(x) {
+            floatConstsE(kidAt(x, kn), bits, counts, w)
+        }
+        floatConsts(seqStmts(x), bits, counts, w)
+    }
+
+    /** Adds to `deep` how often statements `l` read and write each local, 8 times more per loop they are in. */
+    fun floatReads(l: [HStmt], deep: [int], w: int): void {
+        for st in l {
+            var inner = w
+            if (st is HStmt.Loop && w < 512) {
+                inner = 8 * w
+            }
+            for xn in 0..stmtExprCount(st) {
+                floatReadsE(stmtExprAt(st, xn), deep, inner)
+            }
+            for ln in 0..subCount(st) {
+                floatReads(subAt(st, ln), deep, inner)
+            }
+        }
+    }
+
+    fun floatReadsE(x: HExpr, deep: [int], w: int): void {
+        var k = x.kind
+        if (k is HKind.Local && k.slot < len(deep)) {
+            deep[k.slot] += w
+        } else if (k is HKind.SetLocal && k.slot < len(deep)) {
+            deep[k.slot] += w
+        }
+        for kn in 0..kidCount(x) {
+            floatReadsE(kidAt(x, kn), deep, w)
+        }
+        floatReads(seqStmts(x), deep, w)
+    }
+
+    /** Whether statements `l` read or write a float32 field, whose values `fcTarget` caches in xmm6 to xmm9. */
+    fun touchesF32(l: [HStmt]): bool {
+        for st in l {
+            for xn in 0..stmtExprCount(st) {
+                if (touchesF32E(stmtExprAt(st, xn))) {
+                    return true
+                }
+            }
+            for ln in 0..subCount(st) {
+                if (touchesF32(subAt(st, ln))) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    fun touchesF32E(x: HExpr): bool {
+        var k = x.kind
+        if (k is HKind.Rt && (k.name == "RefGet" || k.name == "RefSet" || k.name == "ValueGet" || k.name == "ValueSet") || k is HKind.GetField || k is HKind.SetField) {
+            return true
+        }
+        for kn in 0..kidCount(x) {
+            if (touchesF32E(kidAt(x, kn))) {
+                return true
+            }
+        }
+        return touchesF32(seqStmts(x))
+    }
+
+    /** The xmm register that holds `float` local or constant `x` for the loop being generated, or "". */
+    fun promoted64(x: HExpr): string {
+        var k = x.kind
+        if (k is HKind.Local && k.slot < len(fpromo64)) {
+            return fpromo64[k.slot]
+        }
+        if (k is HKind.Float && len(fconstBits) > 0) {
+            var b = floatToBits(k.value)
+            for j in 0..len(fconstBits) {
+                if (fconstBits[j] == b) {
+                    return fconstRegs[j]
+                }
+            }
+        }
+        return ""
+    }
+
+    /**
+     * A float local set to a float operation (or, in a loop that keeps floats in xmm registers, to such a local or
+     * constant), computed in SSE registers and stored, with the value left in rax when `wantRax`. False otherwise.
+     */
+    fun setFloat(k: HKind.SetLocal, wantRax: bool): bool {
+        if (!fpure(k.value, 0)) {
+            return false
+        }
+        var v = k.value.kind
+        var pw = promotedSlot64(k.slot)
+        if (!(v is HKind.Binary || v is HKind.Rt || v is HKind.Unary) && !(promoted64(k.value) != "" || pw != "" && (v is HKind.Local || v is HKind.Float))) {
+            return false
+        }
+        var src = "xmm0"
+        var from = promoted64(k.value)
+        if (pw != "" && from != "") {
+            src = from
+        } else {
+            fx(k.value, 0)
+        }
+        var dst = loc(k.slot)
+        if (startsWith(dst, "qword")) {
+            e("movsd ${dst}, ${src}")
+        } else {
+            e("movq ${dst}, ${src}")
+        }
+        if (pw != "") {
+            e("movapd ${pw}, ${src}")
+        }
+        if (wantRax) {
+            e("movq rax, ${src}")
+        }
+        return true
+    }
+
+    fun promotedSlot64(slot: int): string {
+        if (slot < len(fpromo64)) {
+            return fpromo64[slot]
+        }
+        return ""
+    }
+
     /** The register a float32 local lives in for the loop being generated, or "". */
     fun promoted(x: HExpr): string {
         var k = x.kind
@@ -1737,12 +1948,20 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             if (!fpure(a, 0) || !fpure(b, 1)) {
                 return false
             }
-            fx(a, 0)
-            fx(b, 1)
+            var fa = promoted64(a)
+            if (fa == "") {
+                fx(a, 0)
+                fa = "xmm0"
+            }
+            var fb = promoted64(b)
+            if (fb == "") {
+                fx(b, 1)
+                fb = "xmm1"
+            }
             if (cmp == Cmp.Lt || cmp == Cmp.Le) {
-                e("ucomisd xmm1, xmm0")
+                e("ucomisd ${fb}, ${fa}")
             } else {
-                e("ucomisd xmm0, xmm1")
+                e("ucomisd ${fa}, ${fb}")
             }
         }
         var strict = cmp == Cmp.Lt || cmp == Cmp.Gt
@@ -2843,6 +3062,10 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
 
     /** The memory or register operand that holds float `x` when it is a local or a field of one, or "" otherwise; may load the object into rax. */
     fun foperand(x: HExpr): string {
+        var pr = promoted64(x)
+        if (pr != "") {
+            return pr
+        }
         var k = x.kind
         if (k is HKind.Local) {
             var at = loc(k.slot)
@@ -3001,6 +3224,11 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     /** Computes float expression `x` (for which `fpure` holds) into xmm`d`. */
     fun fx(x: HExpr, d: int): void {
         var r = "xmm${d}"
+        var pr = promoted64(x)
+        if (pr != "") {
+            e("movapd ${r}, ${pr}")
+            return
+        }
         var k = x.kind
         if (k is HKind.Float) {
             var b = floatToBits(k.value)
@@ -3136,22 +3364,15 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
                 e("xor eax, eax")
                 return
             }
-            if (x.ty == T_FLOAT && fpure(k.value, 0)) {
-                var v = k.value.kind
-                if (v is HKind.Binary || v is HKind.Rt || v is HKind.Unary) {
-                    fx(k.value, 0)
-                    var dst = loc(k.slot)
-                    if (startsWith(dst, "qword")) {
-                        e("movsd ${dst}, xmm0")
-                    } else {
-                        e("movq ${dst}, xmm0")
-                    }
-                    e("movq rax, xmm0")
-                    return
-                }
+            if (x.ty == T_FLOAT && setFloat(k, true)) {
+                return
             }
             expr(k.value)
             e("mov ${loc(k.slot)}, rax")
+            var pw2 = promotedSlot64(k.slot)
+            if (pw2 != "") {
+                e("movq ${pw2}, rax")
+            }
         } else if (k is HKind.SetGlobal) {
             expr(k.value)
             e("mov ${global(k.id)}, rax")
