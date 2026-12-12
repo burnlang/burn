@@ -30,6 +30,8 @@ pub const HDR = 16
 pub const ARR_LEN = 16
 pub const ARR_CAP = 24
 pub const ARR_DATA = 32
+/** Where `arrayWidth` keeps the element size of an array of values: an array takes 40 bytes in a block of 48. */
+const ARR_WIDTH = 40
 pub const STR_LEN = 16
 pub const STR_BYTES = 24
 pub const BOX_VAL = 16
@@ -2160,10 +2162,19 @@ unsafe fun findElemCode(t: int): int {
 }
 
 /** The bytes an element of array `p` takes. */
+/**
+ * The bytes one element of array `p` takes. For an array of `def value` elements it comes from the type table, so
+ * it is kept in the otherwise unused last 8 bytes of the array's 48-byte block after the first time.
+ */
 pub unsafe fun arrayWidth(p: int): int {
     var code = ld8(p + 3)
     if (code == CODE_VALUE) {
-        return valueBytes(descA(ld32(p + 4)))
+        var w = ld32(p + ARR_WIDTH)
+        if (w == 0) {
+            w = valueBytes(descA(ld32(p + 4)))
+            st32(p + ARR_WIDTH, w)
+        }
+        return w
     }
     return elemWidth(code)
 }

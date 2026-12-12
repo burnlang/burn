@@ -3697,8 +3697,13 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
                 operands(args[0], args[1])
                 e("cmp rcx, qword ptr [rax + 16]")
                 e("jae ${bad}")
-                valueSlot(w)
-                loadField("rdx", at)
+                if (w == 8 || w == 4 || w == 2 || w == 1) {
+                    e("mov rdx, qword ptr [rax + 32]")
+                    loadFieldAt("[rdx + rcx*${w} + ${at.at}]", at.code)
+                } else {
+                    valueSlot(w)
+                    loadField("rdx", at)
+                }
             } else {
                 expr(args[3])
                 e("push rax")
