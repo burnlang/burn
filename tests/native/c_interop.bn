@@ -90,3 +90,18 @@ unsafe {
 unsafe {
     print(twiceViaBurn(1.25), callsBurn(4), callsBurn(4), counted)
 }
+
+@Extern("burn_six")
+fun six(a: int, b: int, c: int, d: int, e: int, f: int): int {
+    return a * 100000 + b * 10000 + c * 1000 + d * 100 + e * 10 + f
+}
+
+@Extern("c_six_via_burn")
+fun sixViaBurn(): int
+
+@Extern("c_eight")
+fun cEight(a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int): int
+
+unsafe {
+    print(sixViaBurn(), cEight(1, 2, 3, 4, 5, 6, 7, 8), cEight(8, 7, 6, 5, 4, 3, 2, 1))
+}

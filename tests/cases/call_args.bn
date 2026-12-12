@@ -1,0 +1,106 @@
+var trace = ""
+
+fun note(tag: string, v: int): int {
+    trace += tag
+    return v
+}
+
+fun eight(a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int): int {
+    return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h
+}
+
+fun six(a: int, b: string, c: float, d: bool, e: [int], f: int): string {
+    return "${a} ${b} ${c} ${d} ${e} ${f}"
+}
+
+fun unused(a: int, b: int, c: int): int {
+    return c
+}
+
+fun mixed(a: float, b: int, c: float, d: int, e: float, f: int, g: float): float {
+    return a + toFloat(b) * 2.0 + c * 3.0 + toFloat(d) * 4.0 + e * 5.0 + toFloat(f) * 6.0 + g * 7.0
+}
+
+fun fib(n: int): int {
+    if (n < 2) {
+        return n
+    }
+    return fib(n - 1) + fib(n - 2)
+}
+
+fun ack(m: int, n: int): int {
+    if (m == 0) {
+        return n + 1
+    }
+    if (n == 0) {
+        return ack(m - 1, 1)
+    }
+    return ack(m - 1, ack(m, n - 1))
+}
+
+def interface Weigher {
+    fun weigh(a: int, b: int, c: int, d: int, e: int, f: int, g: int): int
+}
+
+def struct Scale(k: int) :: Weigher {
+    fun weigh(a: int, b: int, c: int, d: int, e: int, f: int, g: int): int {
+        return k * (a + b + c + d + e + f + g)
+    }
+
+    fun shifted(a: int, b: int, c: int, d: int, e: int, f: int, g: int): int {
+        return k + eight(a, b, c, d, e, f, g, k)
+    }
+}
+
+async fun later(a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int): int {
+    return eight(h, g, f, e, d, c, b, a)
+}
+
+async fun later2(a: string, b: int): string {
+    return "${a}${b}"
+}
+
+print(eight(1, 2, 3, 4, 5, 6, 7, 8))
+print(eight(note("a", 1), note("b", 2), note("c", 3), note("d", 4), note("e", 5), note("f", 6), note("g", 7), note("h", 8)), trace)
+trace = ""
+var x = 10
+print(eight(x, note("p", x + 1), x, note("q", 3), 0, x, -5, 2147483647), trace)
+trace = ""
+var y = 1
+print(unused(y, note("r", 2), y), eight(y, y + 1, y * 2, 0, 0, 0, 0, 0))
+print(six(7, "s", 2.5, true, [1, 2], -1))
+print(mixed(0.5, 1, 1.5, 2, 2.5, 3, 3.5))
+print(fib(20), ack(2, 3))
+var add7 = fun(a: int, b: int, c: int, d: int, e: int, f: int, g: int): int {
+    return a - b + c - d + e - f + g + x
+}
+print(add7(1, 2, 3, 4, 5, 6, 7), add7(note("i", 1), 0, 0, 0, 0, 0, note("j", 2)), trace)
+var fs = [add7]
+print(fs[0](7, 6, 5, 4, 3, 2, 1))
+var s = new Scale(3)
+Weigher w = s
+print(w.weigh(1, 2, 3, 4, 5, 6, 7), s.shifted(1, 1, 1, 1, 1, 1, 1))
+var t = later(1, 2, 3, 4, 5, 6, 7, 8)
+var u = later2("n", 5)
+print(await t, await u)
+var count = 0
+fun bump(n: int): int {
+    count += n
+    return count
+}
+print(eight(bump(1), bump(2), bump(3), bump(4), bump(5), bump(6), bump(7), bump(8)), count)
+var z = 4
+fun sign(v: int): int {
+    if (v > 0) {
+        return 1
+    }
+    return -1
+}
+
+fun grow(v: int): int {
+    v = v * 2
+    return v
+}
+print(eight(z, sign(z - 5), z, grow(z), z, sign(z), grow(grow(z)), z), z)
+var names = ["a", "b"]
+print(six(len(names), names[1], 1.0, z == 4, [z, z], z))
