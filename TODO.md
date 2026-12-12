@@ -43,7 +43,7 @@
 
 ## Next
 
-- Native code as fast as Goose on `bench/run.sh`. Burn is now faster than Go on five of the six and than Goose on `sum`. What is left:
+- Native code as fast as Goose on `bench/run.sh`. Burn is now faster than Go on five of the six and about as fast as Goose on `sum`. What is left:
   - `words`: string views for `split` and `substring`, so pieces point into the text instead of being copied into new strings.
   - `bintrees` (about 80 instructions per node against Goose's 40): function calls keep their parameters in the stack frame, and `len(pool) - 1` after a push reloads the length.
   - Everywhere: a register allocator that keeps more than five locals in registers and passes values between expressions in registers instead of through `rax` and the stack. Locals of functions without loops still live in memory.
