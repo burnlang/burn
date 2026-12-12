@@ -220,7 +220,28 @@ pub unsafe fun arrCopy(a: int): int {
 
 @Extern("burn_arr_index_of")
 pub unsafe fun arrIndexOf(a: int, v: int, et: int): int {
-    for i in 0..arrayLen(a) {
+    var n = arrayLen(a)
+    if (ld8(a + 3) == 0 && (et == TID_INT || et == TID_BOOL)) {
+        var d = ld64(a + ARR_DATA)
+        for i in 0..n {
+            if (ld64(d + 8 * i) == v) {
+                return i
+            }
+        }
+        return -1
+    }
+    if (ld8(a + 3) == 0 && et == TID_STR && v != 0) {
+        var d = ld64(a + ARR_DATA)
+        var vl = ld64(v + STR_LEN)
+        for i in 0..n {
+            var x = ld64(d + 8 * i)
+            if (x == v || x != 0 && ld64(x + STR_LEN) == vl && sameBytes(x + STR_BYTES, v + STR_BYTES, vl)) {
+                return i
+            }
+        }
+        return -1
+    }
+    for i in 0..n {
         var x = elemTemp(a, i)
         var same = valuesEqual(x, v, et)
         elemDone(a, x)

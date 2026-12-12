@@ -1,0 +1,32 @@
+fun main() {
+    [int] xs = [5, -3, 0, 7, -3, 9000000000]
+    print(indexOf(xs, -3))
+    print(indexOf(xs, 9000000000))
+    print(indexOf(xs, 1))
+    print(contains(xs, 0))
+    print(contains(xs, 6))
+    [bool] bs = [false, false, true]
+    print(indexOf(bs, true))
+    print(contains(bs, true))
+    [bool] none = [false]
+    print(contains(none, true))
+    [string] ss = ["", "a", "ab", "é", "日本", "ab", "abc"]
+    print(indexOf(ss, "ab"))
+    print(indexOf(ss, ""))
+    print(indexOf(ss, "日本"))
+    print(indexOf(ss, "é"))
+    print(indexOf(ss, "abcd"))
+    print(contains(ss, "a" + "b" + "c"))
+    print(contains(ss, "x"))
+    [string] empty = []
+    print(contains(empty, ""))
+    [float] fs = [1.5, -0.0, 2.25]
+    print(indexOf(fs, 0.0))
+    print(contains(fs, 2.25))
+    [string?] maybe = [null, "q"]
+    print(indexOf(maybe, "q"))
+    [int8] small = [1, 2, -3]
+    print(indexOf(small, -3 as int8))
+    [[int]] nested = [[1], [2, 3]]
+    print(indexOf(nested, [2, 3]))
+}

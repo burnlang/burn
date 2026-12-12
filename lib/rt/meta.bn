@@ -27,6 +27,7 @@ pub const D_ENUM = 15
 pub const D_NUM = 16
 
 pub const TID_INT = 3
+pub const TID_BOOL = 5
 pub const TID_STR = 6
 pub const TID_ANY = 7
 pub const TID_ARR_ANY = 8
