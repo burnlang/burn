@@ -357,6 +357,12 @@ unsafe fun joinStrings(a: int, sep: int): int {
                 mov byte ptr [r10], sil
                 inc r10
             91:
+                lea rax, [r11 + 8]
+                cmp rax, r9
+                jae 93f
+                mov rax, qword ptr [r8 + rax*8]
+                prefetcht0 byte ptr [rax]
+            93:
                 mov rcx, qword ptr [r8 + r11*8]
                 mov rdx, qword ptr [rcx + 16]
                 add rcx, 24
