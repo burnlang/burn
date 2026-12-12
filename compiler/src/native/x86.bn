@@ -828,11 +828,39 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         }
         var l = v.left.kind
         var n = imm(v.right)
-        if (!(l is HKind.Local) || l.slot != k.slot || n == null) {
+        if (!(l is HKind.Local) || l.slot != k.slot) {
             return false
         }
         var op = v.op
         var r = loc(k.slot)
+        if (n == null) {
+            var ins = ""
+            var at = NONE
+            if (op is HBinOp.IAdd) {
+                ins = "add"
+                at = op.loc
+            } else if (op is HBinOp.ISub) {
+                ins = "sub"
+                at = op.loc
+            } else if (op is HBinOp.WAdd) {
+                ins = "add"
+            } else if (op is HBinOp.WSub) {
+                ins = "sub"
+            } else if (op is HBinOp.BitXor) {
+                ins = "xor"
+            } else if (op is HBinOp.BitAnd) {
+                ins = "and"
+            } else if (op is HBinOp.BitOr) {
+                ins = "or"
+            }
+            if (ins == "" || writes(v.right, k.slot)) {
+                return false
+            }
+            expr(v.right)
+            e("${ins} ${r}, rax")
+            overflow(at)
+            return true
+        }
         if (op is HBinOp.IAdd) {
             e("add ${r}, ${n}")
             overflow(op.loc)
