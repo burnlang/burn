@@ -29,6 +29,9 @@ pub def type Token {
     [Part] parts
 }
 
+/** The parts of every token that is not a string template, shared so that lexing does not allocate a list per token; never changed. */
+[Part] noParts = []
+
 /** A piece of a string template: literal text, or the tokens of an embedded `${...}` expression. */
 pub def enum Part {
     Lit(text: string),
@@ -222,7 +225,7 @@ def struct Lexer(src: string, bytes: [uint8], pos: int, stop: int) {
     }
 
     fun token(kind: Kind, start: int): Token {
-        var t = Token { kind: kind, start: start, end: pos, nl: nl, text: "", value: 0, number: 0.0, parts: [] }
+        var t = Token { kind: kind, start: start, end: pos, nl: nl, text: "", value: 0, number: 0.0, parts: noParts }
         nl = false
         return t
     }

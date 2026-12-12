@@ -47,7 +47,7 @@ pub fun subStmts(s: HStmt): [[HStmt]] {
     if (s is HStmt.Asm) {
         return [s.pre, s.post, s.fallback]
     }
-    return []
+    return noLists
 }
 
 pub fun stmtExprs(s: HStmt): [HExpr] {
@@ -59,7 +59,7 @@ pub fun stmtExprs(s: HStmt): [HExpr] {
         if (v != null) {
             return [v]
         }
-        return []
+        return noKids
     }
     if (s is HStmt.If) {
         return [s.cond]
@@ -70,12 +70,13 @@ pub fun stmtExprs(s: HStmt): [HExpr] {
             return [c]
         }
     }
-    return []
+    return noKids
 }
 
-/** The empty lists that `kids` and `seqStmts` give, shared so that walking a tree does not allocate for every leaf; never changed. */
+/** The empty lists that `kids`, `seqStmts`, `stmtExprs` and `subStmts` give, shared so that walking a tree does not allocate for every leaf; never changed. */
 [HExpr] noKids = []
 [HStmt] noStmts = []
+[[HStmt]] noLists = []
 
 pub fun kids(e: HExpr): [HExpr] {
     var k = e.kind
