@@ -81,6 +81,7 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
     int fid = 0
     int frame = 0
     [string] regs = []
+    [string] byteText = []
     [HStmt] funcBody = []
     [int] nnCache = []
     [string] saved = []
@@ -304,6 +305,11 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
     }
 
     fun byteLines(b: [int]) {
+        if (len(byteText) == 0) {
+            for v in 0..256 {
+                byteText.push(toString(v))
+            }
+        }
         var i = 0
         while (i < len(b)) {
             var end = i + 32
@@ -312,7 +318,12 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
             }
             [string] parts = []
             for k in i..end {
-                parts.push(toString(b[k]))
+                var v = b[k]
+                if (v >= 0 && v < 256) {
+                    parts.push(byteText[v])
+                } else {
+                    parts.push(toString(v))
+                }
             }
             put("    .byte ${join(parts, ",")}\n")
             i = end
