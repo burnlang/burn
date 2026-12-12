@@ -3238,6 +3238,13 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             }
             return true
         }
+        if (f == "NumConv" && unsignedConv(args)) {
+            return true
+        }
+        if (f == "UDiv" || f == "UMod") {
+            unsignedDiv(f == "UMod", args)
+            return true
+        }
         if (f == "NumFit" || f == "NumConv") {
             var n = codeArg(args[1])
             if (n < 0 || n == U64 || n == F32) {
@@ -3306,6 +3313,129 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             return true
         }
         return false
+    }
+
+    /**
+     * A conversion that involves `uint64`: between `int` and `uint64`, where the value must not have its top bit set,
+     * and from `uint64` to a smaller type, which also must not. Gives false for other conversions.
+     */
+    fun unsignedConv(args: [HExpr]): bool {
+        var ck = args[1].kind
+        if (!(ck is HKind.Int)) {
+            return false
+        }
+        var c = ck.value
+        var n = c & 15
+        var from = (c & 16) != 0
+        if (!(n == 0 && from || n == U64 + 1 && !from || from && n >= 1 && n <= U32 + 1)) {
+            return false
+        }
+        var sk = args[0].kind
+        expr(args[0])
+        if (sk is HKind.Int && sk.value >= 0 && (n == 0 || n == U64 + 1)) {
+            return true
+        }
+        var bad = l()
+        e("test rax, rax")
+        e("js ${bad}")
+        var m = n - 1
+        if (m == U8 || m == U16) {
+            var max = 255
+            if (m == U16) {
+                max = 65535
+            }
+            e("cmp rax, ${max}")
+            e("ja ${bad}")
+        } else if (m == I8 || m == I16 || m == I32 || m == U32) {
+            if (m == I8) {
+                e("movsx rcx, al")
+            } else if (m == I16) {
+                e("movsx rcx, ax")
+            } else if (m == I32) {
+                e("movsxd rcx, eax")
+            } else {
+                e("mov ecx, eax")
+            }
+            e("cmp rcx, rax")
+            e("jne ${bad}")
+        }
+        rtCold(bad, "    mov rdi, rax\n    mov esi, ${c}\n    mov edx, ${locArg(args[2])}\n", "NumConv")
+        return true
+    }
+
+    /**
+     * `uint64` division or remainder. By a constant: a shift or mask for a power of two, otherwise a multiplication by a
+     * precomputed number and shifts (see `unsignedMagic`), so no divide instruction. Otherwise `div`, after a check
+     * for zero.
+     */
+    fun unsignedDiv(mod: bool, args: [HExpr]) {
+        var d = constUnsigned(args[1])
+        if (d > 0 && d < 4611686018427387904) {
+            expr(args[0])
+            if (d == 1) {
+                if (mod) {
+                    e("xor eax, eax")
+                }
+                return
+            }
+            var k = log2Exact(d)
+            if (k > 0) {
+                if (!mod) {
+                    e("shr rax, ${k}")
+                } else if (d - 1 <= I32_MAX) {
+                    e("and rax, ${d - 1}")
+                } else {
+                    e("movabs rcx, ${d - 1}")
+                    e("and rax, rcx")
+                }
+                return
+            }
+            var mg = unsignedMagic(d)
+            e("mov rcx, rax")
+            e("movabs rdx, ${mg[0]}")
+            e("mul rdx")
+            e("mov rax, rcx")
+            e("sub rax, rdx")
+            e("shr rax, 1")
+            e("add rax, rdx")
+            e("shr rax, ${mg[1] - 1}")
+            if (mod) {
+                if (d <= I32_MAX) {
+                    e("imul rax, rax, ${d}")
+                } else {
+                    e("movabs rdx, ${d}")
+                    e("imul rax, rdx")
+                }
+                e("sub rcx, rax")
+                e("mov rax, rcx")
+            }
+            return
+        }
+        operands(args[0], args[1])
+        var dz = l()
+        e("test rcx, rcx")
+        e("jz ${dz}")
+        e("xor edx, edx")
+        e("div rcx")
+        if (mod) {
+            e("mov rax, rdx")
+        }
+        addCold("${dz}:\n    mov edi, ${locArg(args[2])}\n    and rsp, -16\n    ${callTarget(rtSym("ErrDivZero"))}\n    ud2\n")
+    }
+
+    /** The value of `x` when it is a constant that is not negative, also as a conversion of one to `uint64`; otherwise -1. */
+    fun constUnsigned(x: HExpr): int {
+        var k = x.kind
+        if (k is HKind.Int && k.value >= 0) {
+            return k.value
+        }
+        if (k is HKind.Rt && k.name == "NumConv" && len(k.args) >= 2) {
+            var c = k.args[1].kind
+            if (c is HKind.Int && c.value == U64 + 1) {
+                return constUnsigned(k.args[0])
+            }
+        }
+        return -1
     }
 
     /** The label of the shared stub that calls runtime function `f` with rax and rcx as its arguments on an aligned stack. */

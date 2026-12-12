@@ -279,6 +279,25 @@ pub fun uint64UsesAll64BitsOnBvmAndNatively() {
     Files.remove(dir)
 }
 
+/**
+ * `uint64` division and remainder by constants (shifts, masks and multiplications by precomputed numbers natively)
+ * and by variables, and conversions to and from `uint64`, give the same results and errors on bvm and natively.
+ */
+pub fun uint64DivisionMatchesOnBvmAndNatively() {
+    var src = "tests/native/uint64_division.bn"
+    var want = readFile("tests/native/uint64_division.out")
+    same(both(burn(".", [src])), want, "${src} (bvm)")
+    if (!nativeSupported()) {
+        return
+    }
+    var dir = tempDir("uint64-division")
+    var exe = "${dir}/division"
+    var b = burn(".", ["build", src, "-o", exe])
+    check(b.code == 0, both(b))
+    same(both(run(".", exe, [])), want, "${src} (native)")
+    Files.remove(dir)
+}
+
 /** Ember, the example language built on bvm, runs its demo and writes it as bvm assembly and bytecode. */
 pub fun emberRunsItsDemo() {
     if (!nativeSupported()) {
