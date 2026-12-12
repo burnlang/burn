@@ -1,0 +1,85 @@
+def value P {
+    float x
+    float y
+    int n
+}
+
+fun shrink(ps: [P]) {
+    ps.pop()
+}
+
+fun bump(i: int): int {
+    return i + 1
+}
+
+fun reuse(ps: [P], qs: [P]) {
+    var i = 0
+    ps[i].x = ps[i].x + 1.5
+    i = 1
+    ps[i].x = ps[i].x + 2.5
+    i = bump(i)
+    ps[i].y = ps[i].y * 2.0
+    var arr = ps
+    arr[i].x = arr[i].x - 1.0
+    arr = qs
+    arr[i].x = arr[i].x + 100.0
+    print(ps[0].x, ps[1].x, ps[2].x, ps[2].y, qs[2].x)
+}
+
+fun guarded(ps: [P]) {
+    var i = len(ps) - 1
+    ps[i].x = 7.0
+    shrink(ps)
+    var ok = true
+    if (i < len(ps)) {
+        ps[i].x = ps[i].x + 1.0
+    } else {
+        ok = false
+    }
+    print(ok, len(ps), ps[i - 1].x)
+}
+
+fun pairs(ps: [P]) {
+    var n = len(ps)
+    for i in 0..n {
+        for j in i + 1..n {
+            var d = ps[i].x - ps[j].x
+            ps[i].y = ps[i].y - d * 0.5
+            ps[j].y = ps[j].y + d * 0.5
+            ps[j].x = ps[j].x + ps[i].y
+        }
+    }
+    for p in ps {
+        print(p.x, p.y)
+    }
+}
+
+fun pushes(ps: [P]) {
+    var i = 0
+    ps[i].x = 1.0
+    for k in 0..40 {
+        ps.push(P { x: k * 1.0, y: 0.0, n: k })
+    }
+    ps[i].x = ps[i].x + ps[len(ps) - 1].x
+    print(ps[0].x, len(ps))
+}
+
+fun main() {
+    [P] ps = []
+    [P] qs = []
+    for k in 0..4 {
+        ps.push(P { x: k * 1.0, y: k * 2.0, n: k })
+        qs.push(P { x: k * 10.0, y: 0.0, n: k })
+    }
+    reuse(ps, qs)
+    guarded(ps)
+    pairs(ps)
+    pushes(ps)
+    var tooFar = 3
+    [P] small = [P { x: 1.0, y: 1.0, n: 1 }]
+    var j = 0
+    small[j].x = 2.0
+    j = tooFar
+    print(small[0].x)
+    small[j].x = 3.0
+}

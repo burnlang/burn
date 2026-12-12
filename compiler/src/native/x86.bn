@@ -93,6 +93,15 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     string held = ""
     [int] localTys = []
     int dataHeld = -1
+    /** The array local whose bounds checks `okIdx` remembers, or -1: each index local in `okIdx`, at the place in `okAt`, was checked against it and neither has changed since. */
+    int okArr = -1
+    [int] okIdx = []
+    [string] okAt = []
+    string okArrAt = ""
+    /** The index local whose offset in its array (times `r9W`) r9 holds, at the place `r9At`, or -1. */
+    int r9Idx = -1
+    string r9At = ""
+    int r9W = 0
     bool discard = false
     [string] fpromo = []
     /** The xmm register that also holds each `float` local in the loop being generated, or "" (see `promotedLoop`). */
@@ -214,6 +223,12 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         var after = raxAfter(s)
         if (nullSlot >= 0 && startsWith(s, nullStore)) {
             nullSlot = -1
+        }
+        if (okArr >= 0 && okDrops(s)) {
+            okArr = -1
+        }
+        if (r9Idx >= 0 && r9Drops(s)) {
+            r9Idx = -1
         }
         if (dataHeld >= 0) {
             if (heldSlot != dataHeld) {
@@ -356,8 +371,78 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         e("mov ${r}, rax")
     }
 
+    /** Whether the line `s` may change the length of the array `okArr` names or one of the locals behind `okIdx`. */
+    fun okDrops(s: string): bool {
+        if (startsWith(s, "call") || startsWith(s, "jmp")) {
+            return true
+        }
+        var sp = indexOf(s, " ")
+        if (sp < 0) {
+            return false
+        }
+        var op = substring(s, 0, sp)
+        if (op == "cmp" || op == "test" || op == "push" || startsWith(op, "j") || startsWith(op, "ucomi") || startsWith(op, "comi")) {
+            return false
+        }
+        var rest = substring(s, sp + 1, len(s))
+        if (destIs(rest, okArrAt)) {
+            return true
+        }
+        for at in okAt {
+            if (destIs(rest, at)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /** Whether the line `s` may change r9 or the index local behind `r9Idx`. */
+    fun r9Drops(s: string): bool {
+        if (startsWith(s, "call") || startsWith(s, "jmp")) {
+            return true
+        }
+        var sp = indexOf(s, " ")
+        if (sp < 0) {
+            return false
+        }
+        var op = substring(s, 0, sp)
+        if (op == "cmp" || op == "test" || op == "push" || startsWith(op, "j") || startsWith(op, "ucomi") || startsWith(op, "comi")) {
+            return false
+        }
+        var rest = substring(s, sp + 1, len(s))
+        return destIs(rest, "r9") || destIs(rest, r9At)
+    }
+
+    /** Whether the operands `rest` of an instruction name `at` (a register or a stack place) as their destination. */
+    fun destIs(rest: string, at: string): bool {
+        if (startsWith(at, "qword")) {
+            return startsWith(rest, at)
+        }
+        if (len(rest) < 2 || rest[0] != at[0] || rest[1] != at[1]) {
+            return false
+        }
+        for name in regNames(at) {
+            if (startsWith(rest, name + ",") || rest == name) {
+                return true
+            }
+        }
+        return false
+    }
+
+    fun regNames(r: string): [string] {
+        if (r == "rbx") {
+            return ["rbx", "ebx", "bx", "bl"]
+        }
+        if (startsWith(r, "r") && len(r) <= 3) {
+            return [r, r + "d", r + "w", r + "b"]
+        }
+        return [r]
+    }
+
     fun lbl(name: string) {
         dataHeld = -1
+        okArr = -1
+        r9Idx = -1
         nullSlot = -1
         fcClear()
         flushPop()
@@ -651,6 +736,8 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         }
         params = f.params
         dataHeld = -1
+        okArr = -1
+        r9Idx = -1
         heldSlot = -1
         nullSlot = -1
         f.body = directValuePushes(f.body)
@@ -1139,7 +1226,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             if (sv is HKind.SetLocal && s.value.ty == T_FLOAT && setFloat(sv, false)) {
                 return
             }
-            if (sv is HKind.Rt && sv.name == "RefSet") {
+            if (sv is HKind.Rt && (sv.name == "RefSet" || (sv.name == "ValueSet" && len(sv.args) == 5))) {
                 discard = true
                 expr(s.value)
                 discard = false
@@ -1182,6 +1269,8 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             e("jmp ${loops[len(loops) - 1].cont}")
         } else if (s is HStmt.Asm) {
             dataHeld = -1
+            okArr = -1
+            r9Idx = -1
             nullSlot = -1
             var code = asmFor(s.code, "x86_64")
             if (code != null) {
@@ -1288,6 +1377,8 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         }
         flushPop()
         var held0 = dataHeld
+        okArr = -1
+        r9Idx = -1
         capture = 1
         buf = ""
         coldBuf = ""
@@ -1602,6 +1693,8 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         }
         flushPop()
         var held0 = dataHeld
+        okArr = -1
+        r9Idx = -1
         var outer = capture > 0
         var hotFrom = len(buf)
         var coldFrom = len(coldBuf)
@@ -2780,7 +2873,89 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             var pl = refPlace(k.args)
             return pl != null && (pl.code == F32 || pl.code < 0)
         }
+        if (k is HKind.Rt && k.name == "ValueGet") {
+            var vp = valuePlace(k.args)
+            return vp != null && (vp.code == F32 || vp.code < 0)
+        }
         return false
+    }
+
+    /**
+     * The place of the field that `ValueGet` or `ValueSet` with `args` reaches, relative to the start of the element,
+     * when the array and the index are locals.
+     */
+    fun valuePlace(args: [HExpr]): FieldPlace? {
+        var ak = p.checker.types.kindOf(args[0].ty)
+        var kk = args[2].kind
+        if (!(ak is Ty.Array) || !(kk is HKind.Int) || !(args[0].kind is HKind.Local) || !(args[1].kind is HKind.Local)) {
+            return null
+        }
+        var pl = fieldPlace(p.checker, ak.elem, kk.value)
+        return FieldPlace { at: pl.at - 16, code: pl.code }
+    }
+
+    /**
+     * Checks the index of `ValueGet` or `ValueSet` with `args` against the length and gives the memory operand of the
+     * field, with the element's address in rdx; uses rax, rcx, rdx and r9.
+     */
+    fun valueAddr(args: [HExpr], at: FieldPlace): string {
+        var ak = p.checker.types.kindOf(args[0].ty) as Ty.Array
+        var w = structBytes(p.checker, ak.elem, 1) - 16
+        var arr = regLocal(args[0])
+        if (arr == "") {
+            e("mov rax, ${loc((args[0].kind as HKind.Local).slot)}")
+            arr = "rax"
+        }
+        var i = regLocal(args[1])
+        if (i == "") {
+            e("mov rcx, ${loc((args[1].kind as HKind.Local).slot)}")
+            i = "rcx"
+        }
+        var aSlot = (args[0].kind as HKind.Local).slot
+        var iSlot = (args[1].kind as HKind.Local).slot
+        var iAt = loc(iSlot)
+        var known = false
+        if (okArr == aSlot && okArrAt == loc(aSlot)) {
+            for k in 0..len(okIdx) {
+                if (okIdx[k] == iSlot && okAt[k] == iAt) {
+                    known = true
+                }
+            }
+        }
+        if (!known) {
+            var bad = l()
+            e("cmp ${i}, qword ptr [${arr} + 16]")
+            e("jae ${bad}")
+            indexCold(bad, arr, i, locArgOf(args[len(args) - 1]))
+            if (okArr != aSlot || okArrAt != loc(aSlot)) {
+                okArr = aSlot
+                okArrAt = loc(aSlot)
+                okIdx = []
+                okAt = []
+            }
+            okIdx.push(iSlot)
+            okAt.push(iAt)
+        }
+        var base = "rdx"
+        if (aSlot != pinSlot) {
+            if (dataHeld != aSlot) {
+                e("mov r10, qword ptr [${arr} + 32]")
+                dataHeld = aSlot
+            }
+            base = "r10"
+        } else {
+            e("mov rdx, qword ptr [${arr} + 32]")
+        }
+        if (w == 8 || w == 4 || w == 2 || w == 1) {
+            return "[${base} + ${i}*${w} + ${at.at}]"
+        }
+        if (r9Idx != iSlot || r9At != iAt || r9W != w) {
+            e("imul r9, ${i}, ${w}")
+            r9Idx = iSlot
+            r9At = iAt
+            r9W = w
+        }
+        return "[${base} + r9 + ${at.at}]"
     }
 
     /** The place of the field that `RefGet` or `RefSet` with `args` reaches, relative to the start of the element, when its array and place are locals. */
@@ -3076,6 +3251,13 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             return pr
         }
         var k = x.kind
+        if (k is HKind.Rt && k.name == "ValueGet") {
+            var vp = valuePlace(k.args)
+            if (vp != null && vp.code < 0) {
+                return "qword ptr ${valueAddr(k.args, vp)}"
+            }
+            return ""
+        }
         if (k is HKind.Local) {
             var at = loc(k.slot)
             if (startsWith(at, "qword")) {
@@ -3285,6 +3467,19 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
                     e("cvtss2sd ${r}, ${r}")
                 } else {
                     e("movsd ${r}, qword ptr ${m}")
+                }
+            }
+            return
+        }
+        if (k is HKind.Rt && k.name == "ValueGet") {
+            var vp = valuePlace(k.args)
+            if (vp != null) {
+                var vm = valueAddr(k.args, vp)
+                if (vp.code == F32) {
+                    e("movss ${r}, dword ptr ${vm}")
+                    e("cvtss2sd ${r}, ${r}")
+                } else {
+                    e("movsd ${r}, qword ptr ${vm}")
                 }
             }
             return
@@ -4089,6 +4284,8 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             return true
         }
         if ((f == "ValueGet" && len(args) == 4) || (f == "ValueSet" && len(args) == 5)) {
+            var keepV = !discard
+            discard = false
             var ak = p.checker.types.kindOf(args[0].ty)
             var kk = args[2].kind
             if (!(ak is Ty.Array) || !(kk is HKind.Int)) {
@@ -4099,6 +4296,20 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             var w = structBytes(p.checker, ak.elem, 1) - 16
             var loc = locArgOf(args[len(args) - 1])
             var bad = l()
+            if (f == "ValueSet" && args[3].ty == T_FLOAT && (at.code < 0 || at.code == F32) && fpure(args[3], 0) && valuePlace(args) != null) {
+                fx(args[3], 0)
+                var fm = valueAddr(args, at)
+                if (at.code == F32) {
+                    e("cvtsd2ss xmm1, xmm0")
+                    e("movss dword ptr ${fm}, xmm1")
+                } else {
+                    e("movsd qword ptr ${fm}, xmm0")
+                }
+                if (keepV) {
+                    e("movq rax, xmm0")
+                }
+                return true
+            }
             if (f == "ValueGet") {
                 operands(args[0], args[1])
                 e("cmp rcx, qword ptr [rax + 16]")
