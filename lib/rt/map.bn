@@ -220,6 +220,12 @@ pub unsafe fun mapFind(m: int, k: int): int {
     if (mode == KEY_STRING) {
         return findText(d, k)
     }
+    if (mode == KEY_PLAIN) {
+        var found = findPlain(d, k)
+        if (found != -2) {
+            return found
+        }
+    }
     var h = keyHash(mode, k)
     var slots = ld64(d + D_SLOTS)
     var table = ld64(d + D_TABLE)
@@ -409,6 +415,68 @@ unsafe fun findText(d: int, k: int): int {
     return res
 }
 
+/**
+ * `mapFind` for a map whose keys are compared as 64 bits (numbers and bools), in hand-written assembly on x86-64:
+ * hashes the key like `keyHash`, probes the table and compares the keys. -2 on other targets.
+ */
+unsafe fun findPlain(d: int, k: int): int {
+    var res = -2
+    unsafe {
+        asm {
+            x86_64 {
+                mov r8, {k}
+                mov rax, r8
+                mov rdx, rax
+                shr rdx, 33
+                xor rax, rdx
+                movabs rdx, -49064778989728563
+                imul rax, rdx
+                mov rdx, rax
+                shr rdx, 33
+                xor rax, rdx
+                movabs rdx, -4265267296055464877
+                imul rax, rdx
+                mov rdx, rax
+                shr rdx, 33
+                xor rax, rdx
+                and rax, -2
+                mov r9, {d}
+                mov r10, qword ptr [r9 + 40]
+                dec r10
+                mov r11, rax
+                and r11, r10
+                mov r9, qword ptr [r9 + 32]
+            37:
+                mov rcx, r11
+                shl rcx, 4
+                mov rdx, qword ptr [r9 + rcx]
+                test rdx, rdx
+                jz 38f
+                xor rdx, rax
+                shr rdx, 32
+                jnz 39f
+                cmp qword ptr [r9 + rcx + 8], r8
+                jne 39f
+                mov edx, dword ptr [r9 + rcx]
+                dec rdx
+                mov {res}, rdx
+                jmp 47f
+            39:
+                inc r11
+                and r11, r10
+                jmp 37b
+            38:
+                mov {res}, -1
+            47:
+            }
+            else {
+                res = -2
+            }
+        }
+    }
+    return res
+}
+
 /** `findText` in Burn, for targets without its assembly. */
 unsafe fun findTextBurn(d: int, k: int): int {
     var n = ld64(k + STR_LEN)
@@ -503,7 +571,7 @@ pub unsafe fun mapAppend(m: int, k: int, v: int) {
 }
 
 /**
- * `mapAppend` for a string key `k` that is not in the map, whose hash `h` (as `keyHash` gives it) and first free slot
+ * `mapAppend` for a string or plain key `k` that is not in the map, whose hash `h` (as `keyHash` gives it) and first free slot
  * of the table `slot` the caller found while looking for it.
  */
 pub unsafe fun mapAppendAt(m: int, k: int, v: int, h: int, slot: int) {

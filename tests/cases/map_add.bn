@@ -64,4 +64,32 @@ fun lengths() {
     print(m[word(9, 3)] ?? -1)
     print(m[word(9, 3) + "z"] ?? -1)
     print(m[""] ?? -1)
+    intKeys()
+}
+
+fun intKeys() {
+    {int: int} m = {}
+    for i in 0..5000 {
+        var k = (i * 7919) % 1237 - 600
+        m[k] = (m[k] ?? 100) + i
+        m[k * 1000003] = (m[k * 1000003] ?? 0) - 1
+    }
+    var s = 0
+    for k in keys(m) {
+        s += (m[k] ?? 0) * (k % 97)
+    }
+    print(len(m))
+    print(s)
+    print(m[-600] ?? -1)
+    print(m[123456789] ?? -1)
+    print(has(m, 5))
+    remove(m, 5)
+    print(has(m, 5))
+    m[5] = (m[5] ?? 0) + 1
+    print(m[5] ?? -1)
+    {bool: int} b = {}
+    for i in 0..9 {
+        b[i % 3 == 0] = (b[i % 3 == 0] ?? 0) + 1
+    }
+    print(b)
 }
