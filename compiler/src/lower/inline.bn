@@ -33,7 +33,7 @@ fun blockExpr(e: HExpr, budget: [int]): bool {
     if (k is HKind.Int || k is HKind.Float || k is HKind.Bool || k is HKind.Null || k is HKind.TypeId || k is HKind.LocId || k is HKind.Global || k is HKind.Local) {
         return true
     }
-    if (k is HKind.SetLocal || k is HKind.Unary || k is HKind.Binary || k is HKind.Conv || k is HKind.And || k is HKind.Or || k is HKind.Rt || k is HKind.Call) {
+    if (k is HKind.SetLocal || k is HKind.Unary || k is HKind.Binary || k is HKind.Conv || k is HKind.And || k is HKind.Or || k is HKind.Rt || k is HKind.Call || k is HKind.NewStruct || k is HKind.ArrLen || k is HKind.GetField || k is HKind.Index) {
         for kn in 0..kidCount(e) {
             var x = kidAt(e, kn)
             if (!blockExpr(x, budget)) {
@@ -147,8 +147,8 @@ fun blockOf(types: Types, f: HFunc): Body? {
     if (len(f.body) == 0 || len(f.body) > 12) {
         return null
     }
-    for t in f.locals {
-        if (managedTy(types, t)) {
+    for i in 0..len(f.locals) {
+        if (managedTy(types, f.locals[i]) && (i >= f.params || writesSlot(f.body, i))) {
             return null
         }
     }
@@ -234,6 +234,18 @@ fun renamed(e: HExpr, map: [int], reps: [HExpr]): HExpr {
     }
     if (k is HKind.Call) {
         return hexpr(HKind.Call(k.func, renamedAll(k.args, map, reps)), t)
+    }
+    if (k is HKind.NewStruct) {
+        return hexpr(HKind.NewStruct(k.ty, renamedAll(k.args, map, reps)), t)
+    }
+    if (k is HKind.ArrLen) {
+        return hexpr(HKind.ArrLen(renamed(k.value, map, reps)), t)
+    }
+    if (k is HKind.GetField) {
+        return hexpr(HKind.GetField(renamed(k.obj, map, reps), k.index), t)
+    }
+    if (k is HKind.Index) {
+        return hexpr(HKind.Index(renamed(k.obj, map, reps), renamed(k.index, map, reps), k.loc), t)
     }
     return e
 }
@@ -518,10 +530,11 @@ def type Inliner {
     [Body?] bodies
     [int] locals
     int self
+    bool selfOk
 }
 
 fun callSite(n: Inliner, e: HExpr, fid: int, args: [HExpr]): HExpr? {
-    if (fid == n.self || fid >= len(n.bodies)) {
+    if (fid == n.self && !n.selfOk || fid >= len(n.bodies)) {
         return null
     }
     var b = n.bodies[fid]
@@ -591,6 +604,8 @@ fun blockSite(n: Inliner, e: HExpr, b: Body, args: [HExpr]): HExpr? {
         if (plain && !writesSlot(b.stmts, i)) {
             map[i] = -1
             reps[i] = a
+        } else if (managedTy(n.types, b.locals[i])) {
+            return null
         } else {
             var slot = len(n.locals)
             n.locals.push(b.locals[i])
@@ -742,7 +757,7 @@ fun rewriteStmt(n: Inliner, s: HStmt): HStmt {
     return s
 }
 
-fun inlineOnce(types: Types, funcs: [HFunc]): [HFunc] {
+fun inlineOnce(types: Types, funcs: [HFunc], selfOk: bool): [HFunc] {
     [Body?] bodies = []
     for f in funcs {
         bodies.push(bodyOf(types, f))
@@ -754,14 +769,18 @@ fun inlineOnce(types: Types, funcs: [HFunc]): [HFunc] {
             out.push(f)
             continue
         }
-        var n = Inliner { types: types, bodies: bodies, locals: slice(f.locals, 0, len(f.locals)), self: i }
+        var n = Inliner { types: types, bodies: bodies, locals: slice(f.locals, 0, len(f.locals)), self: i, selfOk: selfOk }
         var body = rewriteStmts(n, f.body)
         out.push(HFunc { name: f.name, params: f.params, locals: n.locals, ret: f.ret, body: body, isAsync: f.isAsync, span: f.span, endLoc: f.endLoc, annotations: f.annotations, external: f.external })
     }
     return out
 }
 
-/** Inlines calls to small functions, twice, so that small functions calling small functions are inlined too. */
+/**
+ * Inlines calls to small functions, twice, so that small functions calling small functions are inlined too. In the
+ * first round a small recursive function is also inlined into itself once, so it calls itself half as often or less;
+ * the calls in the copy stay calls, and the second round does not inline a function into itself.
+ */
 pub fun inlineSmall(types: Types, funcs: [HFunc]): [HFunc] {
-    return inlineOnce(types, inlineOnce(types, funcs))
+    return inlineOnce(types, inlineOnce(types, funcs, true), false)
 }
