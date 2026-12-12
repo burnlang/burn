@@ -482,43 +482,42 @@ pub unsafe fun strSplit(s: int, sep: int): int {
 
 /**
  * `split` of ASCII string `s` at byte `c`: counts the pieces first, then fills an array of the right size. On x86-64
- * both loops are hand-written assembly that look at eight bytes at a time, and the pieces are allocated the way
+ * both loops are hand-written assembly that compare 16 bytes at a time with SSE2, and the pieces are allocated the way
  * compiled `new` allocates (see `fastBudget`); a piece of one byte or one the fast path cannot take goes through
  * `asciiPiece`.
  */
 unsafe fun splitAscii(s: int, c: int): int {
     var n = ld64(s + STR_LEN)
     var p = s + STR_BYTES
-    var ones = 72340172838076673
-    var hi = -9187201950435737472
-    var lo = 9187201950435737471
-    var rep = wrappingMul(c, ones)
     var count = -1
     unsafe {
         asm {
             x86_64 {
                 mov r8, {p}
                 mov r9, {n}
-                mov r10, {rep}
+                mov rdx, {c}
+                movd xmm2, edx
+                punpcklbw xmm2, xmm2
+                pshuflw xmm2, xmm2, 0
+                punpcklqdq xmm2, xmm2
                 xor eax, eax
                 xor r11d, r11d
             50:
-                lea rdx, [r11 + 8]
+                lea rdx, [r11 + 16]
                 cmp rdx, r9
                 jg 52f
-                mov rcx, qword ptr [r8 + r11]
-                xor rcx, r10
-                mov rdx, rcx
-                and rdx, {lo}
-                add rdx, {lo}
-                or rdx, rcx
-                not rdx
-                and rdx, {hi}
-                shr rdx, 7
-                imul rdx, {ones}
-                shr rdx, 56
-                add rax, rdx
-                add r11, 8
+                movdqu xmm0, xmmword ptr [r8 + r11]
+                pcmpeqb xmm0, xmm2
+                pmovmskb edx, xmm0
+                test edx, edx
+                jz 55f
+            56:
+                lea ecx, [rdx - 1]
+                inc rax
+                and edx, ecx
+                jnz 56b
+            55:
+                add r11, 16
                 jmp 50b
             52:
                 cmp r11, r9
@@ -560,6 +559,11 @@ unsafe fun splitAscii(s: int, c: int): int {
                     mov {status}, 0
                     mov r8, {p}
                     mov r9, {n}
+                    mov rdx, {c}
+                    movd xmm2, edx
+                    punpcklbw xmm2, xmm2
+                    pshuflw xmm2, xmm2, 0
+                    punpcklqdq xmm2, xmm2
                     mov r11, {at}
                 60:
                     mov rax, {k}
@@ -573,22 +577,18 @@ unsafe fun splitAscii(s: int, c: int): int {
                 61:
                     mov r10, r11
                 62:
-                    lea rdx, [r10 + 8]
+                    lea rdx, [r10 + 16]
                     cmp rdx, r9
                     jg 64f
-                    mov rcx, qword ptr [r8 + r10]
-                    xor rcx, {rep}
-                    mov rdx, rcx
-                    sub rdx, {ones}
-                    not rcx
-                    and rdx, rcx
-                    and rdx, {hi}
+                    movdqu xmm0, xmmword ptr [r8 + r10]
+                    pcmpeqb xmm0, xmm2
+                    pmovmskb edx, xmm0
+                    test edx, edx
                     jnz 65f
-                    add r10, 8
+                    add r10, 16
                     jmp 62b
                 65:
-                    bsf rdx, rdx
-                    shr rdx, 3
+                    bsf edx, edx
                     add r10, rdx
                     jmp 63f
                 64:
