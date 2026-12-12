@@ -2097,6 +2097,22 @@ def struct RxLower(c: Checker, f: HFunc) {
         put(x)
     }
 
+    /** Whether one of `body` is `acc += e`, the reduction `x86.bn` vectorizes. */
+    fun sums(body: [HStmt]): bool {
+        for st in body {
+            if (st is HStmt.Eval) {
+                var k = st.value.kind
+                if (k is HKind.SetLocal) {
+                    var vk = k.value.kind
+                    if (vk is HKind.Binary && (vk.op is HBinOp.IAdd || vk.op is HBinOp.WAdd) && vk.left.kind is HKind.Local && (vk.left.kind as HKind.Local).slot == k.slot) {
+                        return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+
     /**
      * Before a loop that cannot change where the elements of an array local are or how many there are (it calls no
      * function and pushes nothing), loads both once: element accesses in the loop then use them (see `put`).
@@ -2234,7 +2250,7 @@ def struct RxLower(c: Checker, f: HFunc) {
                 var ck = lc.kind
                 if (ck is HKind.Binary && ck.right.kind is HKind.ArrLen) {
                     var code = packedElemOf(c, (ck.right.kind as HKind.ArrLen).value.ty)
-                    if ((code == I32 || code == U32) && (len(s.body) == 2 && len(s.step) == 1 || len(s.body) == 3 && len(s.step) == 0)) {
+                    if ((code == I32 || code == U32) && (len(s.body) == 2 && len(s.step) == 1 || len(s.body) == 3 && len(s.step) == 0) && sums(s.body)) {
                         fail("loop over an int32 array, which x86.bn may vectorize")
                         return
                     }
@@ -2523,6 +2539,10 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
     [int] weight = []
     int at = 0
     string globals = ""
+    [int] insW = []
+    [int] crossW = []
+    [string] around = []
+    {string: [int]} acrossAt = {}
     bool loops = false
     int stackUses = 2
     int memOp = -1
@@ -2594,6 +2614,8 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             end.push(-1)
             crosses.push(false)
             weight.push(0)
+            crossW.push(0)
+            around.push("")
         }
         var n = len(code)
         [int] labelAt = []
@@ -2752,6 +2774,7 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             for k in 0..dd {
                 w *= 8
             }
+            insW.push(w)
             for k in 0..nUses(x) {
                 var v = useAt(x, k)
                 if (v >= 0) {
@@ -2787,16 +2810,21 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
                         live[dv >> 6] = live[dv >> 6] & ~(1 << (dv & 63))
                     }
                     if (x.op == X_CALL || x.op == X_RT) {
+                        [int] across = []
                         for w in 0..words {
                             var bits = live[w]
                             if (bits != 0) {
                                 for k in 0..64 {
-                                    if ((bits & (1 << k)) != 0 && w * 64 + k < nv) {
-                                        crosses[w * 64 + k] = true
+                                    var lv = w * 64 + k
+                                    if ((bits & (1 << k)) != 0 && lv < nv) {
+                                        crosses[lv] = true
+                                        crossW[lv] += insW[i]
+                                        across.push(lv)
                                     }
                                 }
                             }
                         }
+                        acrossAt["${i}"] = across
                     }
                     for k in 0..nUses(x) {
                         var v = useAt(x, k)
@@ -2911,6 +2939,11 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             } else if (len(freeCallee) > 0) {
                 r = freeCallee[len(freeCallee) - 1]
                 pop(freeCallee)
+            }
+            if (r == "" && crosses[v] && len(freeCaller) > 0 && 2 * crossW[v] < weight[v]) {
+                r = freeCaller[len(freeCaller) - 1]
+                pop(freeCaller)
+                around[v] = spillSlot()
             }
             if (r == "") {
                 var victim = -1
@@ -3582,9 +3615,11 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             }
             out += "${lname(x.d)}:\n"
         } else if (op == X_CALL) {
+            saveAround()
             callArgs(x)
             e("call bf_${x.d}")
             movTo(loc(x.a), "rax")
+            restoreAround()
         } else if (op == X_RET) {
             if (!retInRax) {
                 movTo("rax", loc(x.b))
@@ -3656,9 +3691,11 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             var base = inReg(x.b, "rdx")
             storeVal("[${base} + ${x.v}]", x.e, x.a, "rax")
         } else if (op == X_RT) {
+            saveAround()
             callArgs(x)
             e("call ${sym("burn_" + (symbols[x.s] ?? x.s) + "__b")}${plt()}")
             movTo(loc(x.a), "rax")
+            restoreAround()
         } else if (op == X_RETAIN) {
             retain(x)
         } else if (op == X_RELEASE) {
@@ -4516,6 +4553,29 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             e("${ins} ${rb}, ${ra}")
         } else {
             e("${ins} ${ra}, ${rb}")
+        }
+    }
+
+    /** Stores the values that live across the call at `at` in registers calls change (see `around`) in their homes. */
+    fun saveAround() {
+        var l = acrossAt["${at}"]
+        if (l != null) {
+            for v in l {
+                if (around[v] != "" && isReg(where[v])) {
+                    e("mov ${around[v]}, ${where[v]}")
+                }
+            }
+        }
+    }
+
+    fun restoreAround() {
+        var l = acrossAt["${at}"]
+        if (l != null) {
+            for v in l {
+                if (around[v] != "" && isReg(where[v])) {
+                    e("mov ${where[v]}, ${around[v]}")
+                }
+            }
         }
     }
 
