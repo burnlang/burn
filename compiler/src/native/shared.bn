@@ -963,7 +963,7 @@ pub fun hotLocalsOf(types: Types, f: HFunc, max: int, skipFloat: bool): [int] {
 
 /** Whether x86-64 code usually does runtime function `name` without a call; code generation checks that it did. */
 fun inlineRt(name: string): bool {
-    return name == "RefGet" || name == "RefSet" || name == "ValueGet" || name == "ValueSet" || name == "ValueRef" || name == "F32Round" || name == "StrLen" || name == "StrCode" || name == "Mem" || name == "NumFit" || name == "NumWrap" || name == "ShiftCheck" || name == "NumConv" || name == "UDiv" || name == "UMod" || name == "UAdd" || name == "USub" || name == "UMul"
+    return name == "IAbs" || name == "Unwrap" || name == "RefGet" || name == "RefSet" || name == "ValueGet" || name == "ValueSet" || name == "ValueRef" || name == "F32Round" || name == "StrLen" || name == "StrCode" || name == "Mem" || name == "NumFit" || name == "NumWrap" || name == "ShiftCheck" || name == "NumConv" || name == "UDiv" || name == "UMod" || name == "UAdd" || name == "USub" || name == "UMul"
 }
 
 /** Whether evaluating `e` may call a function or the runtime. */
