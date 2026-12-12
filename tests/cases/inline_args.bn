@@ -1,0 +1,45 @@
+/** Small functions inlined with arguments that print, so the order the arguments run in shows. */
+var trace = ""
+
+fun note(tag: string, v: int): int {
+    trace += tag
+    return v
+}
+
+fun minus(a: int, b: int): int {
+    return a - b
+}
+
+fun backwards(a: int, b: int): int {
+    return b - a
+}
+
+fun scaled(a: int, b: int): int {
+    return a * 10 + b
+}
+
+fun both(a: bool, b: bool): bool {
+    return a && b
+}
+
+fun three(a: int, b: int, c: int): int {
+    return (a - b) * c
+}
+
+fun yes(tag: string, v: bool): bool {
+    trace += tag
+    return v
+}
+
+print(minus(note("a", 9), note("b", 4)), trace)
+trace = ""
+print(backwards(note("a", 9), note("b", 4)), trace)
+trace = ""
+print(scaled(note("a", 2), note("b", 3)), trace)
+trace = ""
+print(both(yes("a", false), yes("b", true)), trace)
+trace = ""
+print(three(note("a", 7), note("b", 2), note("c", 3)), trace)
+trace = ""
+var x = 5
+print(minus(note("a", x), x + 1), minus(x * 2, note("b", 1)), trace)
