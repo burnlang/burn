@@ -1491,6 +1491,9 @@ def struct RxLower(c: Checker, f: HFunc) {
             return t
         }
         var op = uncheckedOp(c, o, l, r)
+        if (op is HBinOp.ISub && nonNeg(l) && isConst(r) && constOf(r) >= 0 && constOf(r) <= 2147483647) {
+            op = HBinOp.WSub
+        }
         if (op is HBinOp.ICmp || op is HBinOp.UCmp) {
             var cc = 0
             var unsigned = 0
@@ -1528,7 +1531,7 @@ def struct RxLower(c: Checker, f: HFunc) {
             if (b == B_MOD) {
                 un = "UMod"
             }
-            return uop(un, l, null, constOf(r), 0, 0)
+            return uop(un, l, null, constOf(r), 63, 0)
         }
         var a = stable(l, r)
         var t = newV()
@@ -1560,6 +1563,10 @@ def struct RxLower(c: Checker, f: HFunc) {
 
     /** `RefGet` (`dest` set) or `RefSet` of a field of the element at byte offset `args[1]` in array `args[0]`. */
     fun refAccess(args: [HExpr], pl: FieldPlace, kind: int): int {
+        var ew = structBytes(c, (c.types.kindOf(args[0].ty) as Ty.Array).elem, 1) - 16
+        if (ew != 1 && ew != 2 && ew != 4 && ew != 8) {
+            ew = 1
+        }
         var a = stableAt(args[0], args, 1)
         var r = stableAt(args[1], args, 2)
         if (len(args) == 4) {
@@ -1576,7 +1583,7 @@ def struct RxLower(c: Checker, f: HFunc) {
             x.d = IN_BOUNDS
             x.e = pl.code
             x.v = pl.at
-            x.w = 1
+            x.w = ew
             dropFwd(a, r, pl.at)
             refStore = true
             put(x)
@@ -1606,7 +1613,7 @@ def struct RxLower(c: Checker, f: HFunc) {
         x.d = IN_BOUNDS
         x.e = pl.code
         x.v = pl.at
-        x.w = 1
+        x.w = ew
         put(x)
         noteFwd(a, r, pl.at, t)
         return t
@@ -1617,6 +1624,9 @@ def struct RxLower(c: Checker, f: HFunc) {
             var ak = c.types.kindOf(args[0].ty)
             if (ak is Ty.Array) {
                 var w = structBytes(c, ak.elem, 1) - 16
+                if (w == 1 || w == 2 || w == 4 || w == 8) {
+                    return expr(args[1])
+                }
                 var iv = expr(args[1])
                 var t = newV()
                 var x = ins(X_BIN)
@@ -1952,6 +1962,7 @@ def struct RxLower(c: Checker, f: HFunc) {
             put(px)
             return movi(0)
         }
+        var tmp = -1
         if (vk is HKind.SetLocal) {
             fail("value push through a temporary")
             return 0
@@ -1977,6 +1988,14 @@ def struct RxLower(c: Checker, f: HFunc) {
         x.b = expr(args[0])
         x.w = structBytes(c, ak.elem, n) - 16
         put(x)
+        if (tmp >= 0) {
+            var z = ins(X_MOVI)
+            z.a = localV[tmp]
+            z.v = 0
+            put(z)
+            isNull[tmp] = true
+            nullSlots.push(tmp)
+        }
         return movi(0)
     }
 
@@ -2504,6 +2523,8 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
     [int] weight = []
     int at = 0
     string globals = ""
+    bool loops = false
+    int stackUses = 2
     int memOp = -1
     string memText = ""
     [bool] isF = []
@@ -2708,6 +2729,7 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
         for i in 0..n {
             var x = code[i]
             if ((x.op == X_JMP || x.op == X_CBR || x.op == X_BRZ || x.op == X_FCBR) && x.d < len(labelAt) && labelAt[x.d] >= 0 && labelAt[x.d] < i) {
+                loops = true
                 depthDiff[labelAt[x.d]] += 1
                 depthDiff[i + 1] -= 1
             }
@@ -2872,6 +2894,10 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
                 }
                 where[v] = fr
                 active.push(v)
+                continue
+            }
+            if (crosses[v] && !loops && weight[v] <= stackUses) {
+                where[v] = spillSlot()
                 continue
             }
             var r = donor(v, active)
@@ -3241,62 +3267,150 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
                 }
             }
         }
-        if (!earlyRet) {
+        var shrunk = true
+        while (shrunk) {
+            shrunk = false
+            [bool] reached = []
+            for b in 0..nb {
+                reached.push(false)
+            }
+            [int] stack = []
+            for b in 0..nb {
+                if (!isEarly[b]) {
+                    stack.push(b)
+                }
+            }
+            while (len(stack) > 0) {
+                var b = stack[len(stack) - 1]
+                pop(stack)
+                for si in 0..2 {
+                    var sx = succA[b]
+                    if (si == 1) {
+                        sx = succB[b]
+                    }
+                    if (sx >= 0 && !reached[sx]) {
+                        reached[sx] = true
+                        stack.push(sx)
+                    }
+                }
+            }
+            for b in 0..nb {
+                if (isEarly[b] && reached[b]) {
+                    isEarly[b] = false
+                    shrunk = true
+                }
+            }
+        }
+        earlyRet = false
+        for b in 0..nb {
+            if (isEarly[b] && rets[b]) {
+                earlyRet = true
+            }
+        }
+        if (!earlyRet || !isEarly[0]) {
             return
         }
         [bool] boundary = []
         for b in 0..nb {
             boundary.push(false)
         }
-        var any = false
-        for b in 0..nb {
-            if (isEarly[b]) {
-                for si in 0..2 {
-                    var sx = succA[b]
-                    if (si == 1) {
-                        sx = succB[b]
+        var settled = false
+        while (!settled) {
+            settled = true
+            for b in 0..nb {
+                boundary[b] = false
+            }
+            for b in 0..nb {
+                if (isEarly[b]) {
+                    for si in 0..2 {
+                        var sx = succA[b]
+                        if (si == 1) {
+                            sx = succB[b]
+                        }
+                        if (sx >= 0 && !isEarly[sx]) {
+                            boundary[sx] = true
+                        }
                     }
-                    if (sx >= 0 && !isEarly[sx]) {
-                        boundary[sx] = true
-                        any = true
+                }
+            }
+            for b in 0..nb {
+                if (!isEarly[b]) {
+                    for si in 0..2 {
+                        var sx = succA[b]
+                        if (si == 1) {
+                            sx = succB[b]
+                        }
+                        if (sx >= 0 && boundary[sx]) {
+                            for p in 0..nb {
+                                if (isEarly[p] && (succA[p] == sx || succB[p] == sx)) {
+                                    isEarly[p] = false
+                                    settled = false
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
-        if (!any) {
+        var any = false
+        earlyRet = false
+        for b in 0..nb {
+            if (boundary[b]) {
+                any = true
+            }
+            if (isEarly[b] && rets[b]) {
+                earlyRet = true
+            }
+        }
+        if (!any || !earlyRet || !isEarly[0]) {
             return
         }
-        for b in 0..nb {
-            if (!isEarly[b] && !boundary[b]) {
-                for si in 0..2 {
-                    var sx = succA[b]
-                    if (si == 1) {
-                        sx = succB[b]
+        while (len(isF) < nv) {
+            isF.push(false)
+            isS.push(false)
+        }
+        [bool] inEarly = []
+        for v in 0..nv {
+            inEarly.push(v < params)
+        }
+        for i in 0..n {
+            if (isEarly[blockOf[i]]) {
+                var x = code[i]
+                for k in 0..nUses(x) {
+                    var v = useAt(x, k)
+                    if (v >= 0) {
+                        inEarly[v] = true
                     }
-                    if (sx >= 0 && boundary[sx]) {
-                        return
-                    }
+                }
+                var dv = defOf(x)
+                if (dv >= 0) {
+                    inEarly[dv] = true
                 }
             }
         }
         [int] late = []
-        for v in 0..params {
+        for v in 0..nv {
             late.push(-1)
         }
+        var nv0 = nv
         for i in 0..n {
             if (!isEarly[blockOf[i]]) {
                 var x = code[i]
                 for k in 0..nUses(x) {
                     var v = useAt(x, k)
-                    if (v >= 0 && v < params && late[v] < 0) {
+                    if (v >= 0 && v < nv0 && inEarly[v] && late[v] < 0) {
                         late[v] = nv
                         nv += 1
+                        isF.push(fl(v))
+                        isS.push(sg(v))
                     }
                 }
                 var dv = defOf(x)
-                if (dv >= 0 && dv < params && late[dv] < 0) {
+                if (dv >= 0 && dv < nv0 && inEarly[dv] && late[dv] < 0) {
                     late[dv] = nv
                     nv += 1
+                    isF.push(fl(dv))
+                    isS.push(sg(dv))
                 }
             }
         }
@@ -3320,9 +3434,12 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
                     pop(saveHere)
                 }
                 var first = true
-                for v in 0..params {
+                for v in 0..nv0 {
                     if (late[v] >= 0) {
                         var m = ins(X_MOV)
+                        if (fl(v)) {
+                            m = ins(X_FMOV)
+                        }
                         m.a = late[v]
                         m.b = v
                         out.push(m)
@@ -3340,6 +3457,8 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
                     var nop = ins(X_MOVI)
                     nop.a = nv
                     nv += 1
+                    isF.push(false)
+                    isS.push(false)
                     out.push(nop)
                     early.push(false)
                     saveHere.push(true)
@@ -4158,7 +4277,11 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
                 }
                 return
             }
-            var sm = shortMagic(d, 64)
+            var bits = 64
+            if (x.e == 63) {
+                bits = 63
+            }
+            var sm = shortMagic(d, bits)
             if (len(sm) == 3) {
                 if (mod) {
                     e("mov rcx, rax")
@@ -4764,6 +4887,10 @@ pub fun rxFunction(c: Checker, f: HFunc, fid: int, t: AsmTarget, symbols: {strin
     var x = new RxEmit(cse.code, cse.nv, f.params, fid, t, symbols)
     x.isF = lw.isF
     x.isS = lw.isS
+    var su = env("BURN_RX_STACK")
+    if (su != "") {
+        x.stackUses = parseInt(su)
+    }
     x.globals = globals
     x.inlineAlloc = inlineAlloc
     x.shrink()
