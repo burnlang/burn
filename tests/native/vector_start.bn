@@ -1,0 +1,22 @@
+fun from(a: [int32], start: int): int {
+    var t = 0
+    var i = start
+    while (i < len(a)) {
+        var x = a[i]
+        t += x as int
+        i += 1
+    }
+    return t + i
+}
+
+fun main() {
+    [int32] a = []
+    for i in 0..50 {
+        a.push((i * 7 - 100) as int32)
+    }
+    print(from(a, 0))
+    print(from(a, 13))
+    print(from(a, 47))
+    print(from(a, 50))
+    print(from(a, -3))
+}

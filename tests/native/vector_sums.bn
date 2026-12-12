@@ -1,0 +1,79 @@
+fun plain(a: [int32]): int {
+    var t = 0
+    for x in a {
+        t += x
+    }
+    return t
+}
+
+fun mixed(a: [int32], p: int): int {
+    var t = 0
+    for x in a {
+        t += (x as int) ^ p
+    }
+    return t
+}
+
+fun masked(a: [uint32]): int {
+    var t = 0
+    for x in a {
+        t += (x as int) & 65535
+    }
+    return t
+}
+
+fun ored(a: [uint32], p: int): int {
+    var t = 7
+    for x in a {
+        t += p | (x as int)
+    }
+    return t
+}
+
+fun from(a: [int32], start: int): int {
+    var t = 0
+    var i = start
+    while (i < len(a)) {
+        var x = a[i]
+        t += x as int
+        i += 1
+    }
+    return t + i
+}
+
+fun near(a: [int32], start: int): int {
+    var t = start
+    for x in a {
+        t += x
+    }
+    return t
+}
+
+fun main() {
+    [int32] a = []
+    [uint32] u = []
+    var v = 17
+    for n in 0..41 {
+        v = (v * 1103515245 + 12345) % 2147483648
+        var s = v - 1073741824
+        a.push(s as int32)
+        u.push((v * 2) as uint32)
+        print("${n}: ${plain(a)} ${mixed(a, n * 37 - 500)} ${masked(u)} ${ored(u, n)} ${from(a, n / 3)}")
+    }
+    [int32] big = []
+    for i in 0..100 {
+        big.push(2147483647)
+        big.push(-2147483648)
+    }
+    print(plain(big))
+    print(mixed(big, 4611686018427387904))
+    print(mixed(big, -1))
+    print(near(big, 4611686018427387904))
+    print(near(big, -4611686018427387904))
+    [int32] ups = []
+    for i in 0..20 {
+        ups.push(2147483647)
+    }
+    print(near(ups, 9223372036854775807 - 42949672940))
+    print(near(ups, 9223372036854775807 - 42949672939))
+}
