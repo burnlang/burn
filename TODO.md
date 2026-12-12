@@ -57,7 +57,6 @@
   - Constant locals (`var n = 4000000` never set again): replacing them by their constant is correct but made compiling 2% slower for a 0.3% gain, so it is not done; doing it while lowering, where the tree is rebuilt anyway, would be cheaper.
 - Found by an audit of the runtime and the middle end, not fixed yet:
   - JavaScript keeps `int` and `uint64` values as JavaScript numbers, so values above 2^53 lose their low bits, also between bit operations (a 64-bit xorshift generator gives different numbers than native code). Exact 64-bit values need BigInt for `uint64` and for `int` operations that leave the safe range.
-  - `len`, `charAt` and `substring` on text with non-ASCII characters count from the start every time, so a loop over the characters of such a string is quadratic. Keeping the character count in the string and the last position looked up would fix the common cases.
   - `m[k] = v` for a new key hashes the key twice (once to look, once to insert); `counts[k] = (counts[k] ?? 0) + 1` already does it once.
   - `for c in s` builds an array of one-character strings first, and `for k, v in m` looks every value up by key.
   - Constant folding stops at literal operands: `x + 0`, `x * 1` and an `if` on a constant left over after inlining are kept.

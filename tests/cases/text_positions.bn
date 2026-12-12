@@ -1,0 +1,39 @@
+fun scan(s: string): int {
+    var t = 0
+    var i = 0
+    while (i < len(s)) {
+        t += charCode(charAt(s, i)) % 97
+        i += 1
+    }
+    return t
+}
+
+fun pieces(s: string): string {
+    var out = ""
+    var n = len(s)
+    var i = n - 1
+    while (i >= 0) {
+        out += substring(s, i, i + 1)
+        i -= 7
+    }
+    return out
+}
+
+fun main() {
+    var unit = "größe café ñandú — 日本語 text "
+    var text = repeat(unit, 3000)
+    print(len(text), scan(text), len(pieces(text)))
+    print(pieces(repeat(unit, 3)), charAt(text, 0), charAt(text, len(text) - 1), substring(text, 5, 12))
+    var short = "héllo"
+    print(len(short), charAt(short, 1), scan(short))
+    var grow = "é"
+    for k in 0..200 {
+        grow += "ü"
+        if (len(grow) % 50 == 0) {
+            print(len(grow), charAt(grow, len(grow) - 1))
+        }
+    }
+    var a = repeat("ab€", 40)
+    var b = repeat("€ab", 40)
+    print(charAt(a, 70), charAt(b, 70), charAt(a, 3), len(a) + len(b))
+}
