@@ -1,0 +1,40 @@
+var log = "start"
+
+fun note(x: string): string {
+    log = log + "|" + x
+    return x
+}
+
+fun tag(n: int): string {
+    return "<${n}>"
+}
+
+fun main() {
+    var s = "ab"
+    var r = s + s + s
+    print(r)
+    print(s)
+    var t = "x ${s} y ${len(r)} z ${3.5} ${true}"
+    print(t)
+    print("" + "" + "" + s + "")
+    print("é" + s + "ü" + tag(7) + "日本")
+    print(len("é" + s + "ü" + tag(7) + "日本"))
+    print(log + note("one") + note("two") + log)
+    print(log)
+    [string] parts = []
+    for i in 0..5 {
+        parts.push("[" + tag(i) + "-" + str(i * i) + "]")
+    }
+    print(join(parts, ","))
+    var acc = ""
+    for i in 0..4 {
+        acc = acc + "(" + str(i) + ")" + acc
+    }
+    print(acc)
+    var a = "left"
+    var b = a + "-" + a + "-" + a
+    a = "changed"
+    print(b)
+    print(a)
+    print("${"in${"ne"}r"} ${tag(len("${s}${s}"))}")
+}

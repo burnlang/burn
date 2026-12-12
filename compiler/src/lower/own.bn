@@ -338,6 +338,25 @@ fun concatRefs(e: HExpr, out: [HExpr]): void {
     }
 }
 
+/**
+ * A chain of three or more strings joined with `+` (or a template): the first two joined into a new string that the
+ * rest are appended to in place, instead of a new string for every `+` that copies everything before it.
+ */
+fun concatChain(p: Pass, e: HExpr, want: Want): HExpr {
+    var base = concatBase(e) ?? e
+    [HExpr] parts = []
+    concatParts(e, parts)
+    var t = raw(p, T_STR)
+    [HStmt] out = []
+    var first = args(p, [base, parts[0]], false)
+    out.push(HStmt.Eval(setL(t, rt("StrConcat", first, T_STR))))
+    for i in 1..len(parts) {
+        var b = expr(p, parts[i], Want.Borrowed)
+        out.push(HStmt.Eval(setL(t, append(local(t, T_STR), b))))
+    }
+    return fresh(p, seqOf(out, local(t, T_STR)), want)
+}
+
 fun append(a: HExpr, b: HExpr): HExpr {
     return rt("StrAppend", [a, b], T_STR)
 }
@@ -937,6 +956,9 @@ fun expr(p: Pass, e: HExpr, want: Want): HExpr {
         var xs = args(p, k.args, true)
         var c2 = expr(p, k.callee, Want.Borrowed)
         return fresh(p, hexpr(HKind.CallIndirect(c2, xs), ty), want)
+    }
+    if (k is HKind.Rt && k.name == "StrConcat" && len(k.args) == 2 && isConcat(k.args[0])) {
+        return concatChain(p, e, want)
     }
     if (k is HKind.Rt) {
         var xs = args(p, k.args, false)
