@@ -2386,7 +2386,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         var bk = b.kind
         if ((op is HBinOp.IDiv || op is HBinOp.IMod) && bk is HKind.Int && bk.value >= 2 && bk.value <= I32_MAX) {
             if (nonNeg(a)) {
-                unsignedDiv(op is HBinOp.IMod, [a, b])
+                unsignedDiv(op is HBinOp.IMod, [a, b], 63)
                 return
             }
             expr(a)
@@ -3934,7 +3934,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             return true
         }
         if (f == "UDiv" || f == "UMod") {
-            unsignedDiv(f == "UMod", args)
+            unsignedDiv(f == "UMod", args, 64)
             return true
         }
         if (f == "NumFit" || f == "NumConv") {
@@ -4070,7 +4070,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
      * precomputed number and shifts (see `unsignedMagic`), so no divide instruction. Otherwise `div`, after a check
      * for zero.
      */
-    fun unsignedDiv(mod: bool, args: [HExpr]) {
+    fun unsignedDiv(mod: bool, args: [HExpr], bits: int) {
         var d = constUnsigned(args[1])
         if (d > 0 && d < 4611686018427387904) {
             expr(args[0])
@@ -4092,7 +4092,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
                 }
                 return
             }
-            var sm = shortMagic(d)
+            var sm = shortMagic(d, bits)
             if (len(sm) == 3) {
                 if (mod) {
                     e("mov rcx, rax")
