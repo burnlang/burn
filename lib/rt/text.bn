@@ -77,10 +77,45 @@ pub unsafe fun encodeAt(p: int, c: int): int {
     return 4
 }
 
+/**
+ * The last long non-ASCII string whose characters were counted or indexed, held by a reference so that it cannot be
+ * freed or changed in place while remembered: its character count (-1 until counted) and one character position
+ * with its byte offset. A loop over the characters of such a string then steps from the last position instead of
+ * counting from the start every time. Only while no tasks run.
+ */
+var posStr = 0
+var posCount = -1
+var posChar = 0
+var posByte = 0
+
+/** Whether positions in non-ASCII string `s` are remembered, starting to remember them if it is long enough. */
+unsafe fun posFor(s: int, n: int): bool {
+    if (posStr == s) {
+        return true
+    }
+    if (n < 64 || rcMt != 0) {
+        return false
+    }
+    retain(s)
+    var old = posStr
+    posStr = s
+    posCount = -1
+    posChar = 0
+    posByte = 0
+    if (old != 0) {
+        release(old)
+    }
+    return true
+}
+
 pub unsafe fun charCount(s: int): int {
     var n = ld64(s + STR_LEN)
     if (strIsAscii(s)) {
         return n
+    }
+    var cached = posFor(s, n)
+    if (cached && posCount >= 0) {
+        return posCount
     }
     var p = s + STR_BYTES
     var count = 0
@@ -88,6 +123,9 @@ pub unsafe fun charCount(s: int): int {
         if ((ld8(p + i) & 192) != 128) {
             count += 1
         }
+    }
+    if (cached) {
+        posCount = count
     }
     return count
 }
@@ -103,9 +141,33 @@ pub unsafe fun byteOffset(s: int, ci: int): int {
     }
     var p = s + STR_BYTES
     var count = 0
-    for i in 0..n {
+    var from = 0
+    var cached = posFor(s, n)
+    if (cached && ci >= 0 && ci < posChar && posChar - ci < ci) {
+        var at = posByte
+        var c = posChar
+        while (c > ci) {
+            at -= 1
+            while ((ld8(p + at) & 192) == 128) {
+                at -= 1
+            }
+            c -= 1
+        }
+        posChar = ci
+        posByte = at
+        return at
+    }
+    if (cached && ci >= posChar) {
+        count = posChar
+        from = posByte
+    }
+    for i in from..n {
         if ((ld8(p + i) & 192) != 128) {
             if (count == ci) {
+                if (cached) {
+                    posChar = ci
+                    posByte = i
+                }
                 return i
             }
             count += 1
