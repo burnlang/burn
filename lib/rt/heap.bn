@@ -2266,7 +2266,10 @@ pub unsafe fun elemWidth(code: int): int {
     return 4
 }
 
-/** A new array of type `t` with `n` elements, all zero. */
+/**
+ * A new array of type `t` with `n` elements, all zero, and room for at least 4; small elements get room for as many
+ * as fill the 16 bytes that the smallest block of memory has anyway.
+ */
 pub unsafe fun arrayNew(t: int, n: int): int {
     var p = allocObj(K_ARRAY, t, HDR + 24)
     var code = elemCode(t)
@@ -2276,6 +2279,9 @@ pub unsafe fun arrayNew(t: int, n: int): int {
     }
     st8(p + 3, code)
     var w = arrayWidth(p)
+    if (w <= 4 && cap * w < 16) {
+        cap = 16 / w
+    }
     var bytes = cap * w
     if (bytes < 8) {
         bytes = 8
