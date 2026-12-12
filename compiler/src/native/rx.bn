@@ -90,6 +90,28 @@ priv const X_RELEASE = 28
  * `e` and source location `d`: `uint64` arithmetic, conversions with checks, `abs` and unwrapping.
  */
 priv const X_UOP = 29
+/** Float `a` = the float with bits `k`. */
+priv const X_FCONST = 30
+/** Float `a` = float `b`. */
+priv const X_FMOV = 31
+/** Float `a` = `b` op `c`: `w` 1 add, 2 subtract, 3 multiply, 4 divide. */
+priv const X_FBIN = 32
+/** Float `a` = `w` of `b`: 1 negate, 2 square root, 3 round to float32. */
+priv const X_FUN = 33
+/** Float `a` = integer `b` converted. */
+priv const X_I2F = 34
+/** `a` = float `b` cut to an integer. */
+priv const X_F2I = 35
+/** `a` = the bits of float `b`. */
+priv const X_F2G = 36
+/** Float `a` = the float with the bits in `b`. */
+priv const X_G2F = 37
+/** `a` = 1 when floats `b` and `c` compare as `w` (an index into `SIGNED_CC`), else 0; false for NaN except `!=`. */
+priv const X_FCMPSET = 38
+/** Jumps to label `d` when the comparison `w` of floats `b` and `c` is `e` (1 true, 0 false). */
+priv const X_FCBR = 39
+/** `a` = the address of the elements of the array in `b`. */
+priv const X_ARRDATA = 40
 
 priv const B_ADD = 1
 priv const B_SUB = 2
@@ -115,6 +137,8 @@ priv const INVERSE_CC = [1, 0, 5, 4, 3, 2]
 priv const RX_ARGS = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"]
 /** The registers that calls change and that hold values. */
 priv const RX_CALLER = ["rsi", "rdi", "r8", "r9", "r10", "r11"]
+/** The registers that hold float values; calls change all of them. */
+priv const RX_FREGS = ["xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15"]
 /** The registers that calls keep. */
 priv const RX_CALLEE = ["rbx", "r12", "r13", "r14", "r15"]
 
@@ -128,6 +152,7 @@ pub def type RxIns {
     int v
     int w
     int k
+    int n
     string s
     [int] xs
 }
@@ -136,7 +161,7 @@ pub def type RxIns {
 priv var rxNone: [int] = []
 
 priv fun ins(op: int): RxIns {
-    return RxIns { op: op, a: -1, b: -1, c: -1, d: -1, e: 0, v: 0, w: 0, k: 0, s: "", xs: rxNone }
+    return RxIns { op: op, a: -1, b: -1, c: -1, d: -1, e: 0, v: 0, w: 0, k: 0, n: -1, s: "", xs: rxNone }
 }
 
 /**
@@ -180,7 +205,7 @@ priv fun argCode(x: RxIns, i: int): int {
 
 /** An instruction with lists of its own, for calls, pushes and new structs and arrays. */
 priv fun insL(op: int): RxIns {
-    return RxIns { op: op, a: -1, b: -1, c: -1, d: -1, e: 0, v: 0, w: 0, k: 0, s: "", xs: [] }
+    return RxIns { op: op, a: -1, b: -1, c: -1, d: -1, e: 0, v: 0, w: 0, k: 0, n: -1, s: "", xs: [] }
 }
 
 priv fun ccIndex(k: Cmp): int {
@@ -243,7 +268,17 @@ def struct RxLower(c: Checker, f: HFunc) {
     [int] ends = []
 
     [int] sets = []
+    [int] pinV = []
+    [int] pinPtr = []
+    [int] pinLen = []
+    [bool] notNonNeg = []
+    [bool] isF = []
+    [bool] isS = []
     [bool] isNull = []
+    {string: int} fwd = {}
+    bool refStore = false
+    [string] fwdKeys = []
+    [int] fwdBases = []
     [int] nullSlots = []
     bool nestedSets = false
     [int] constVal = []
@@ -252,8 +287,32 @@ def struct RxLower(c: Checker, f: HFunc) {
         for i in 0..len(f.locals) {
             localV.push(newV())
             isNull.push(false)
+            notNonNeg.push(false)
             sets.push(0)
             constVal.push(0)
+        }
+        for i in 0..len(f.locals) {
+            if (floatTy(f.locals[i])) {
+                var fv = newF()
+                if (i < f.params) {
+                    var x = ins(X_G2F)
+                    x.a = fv
+                    x.b = localV[i]
+                    put(x)
+                }
+                if (f.locals[i] == T_F32) {
+                    var sv = newS()
+                    if (i < f.params) {
+                        var y = ins(X_FUN)
+                        y.a = sv
+                        y.b = fv
+                        y.w = 5
+                        put(y)
+                    }
+                    fv = sv
+                }
+                localV[i] = fv
+            }
         }
         for st in f.body {
             countSets(st)
@@ -279,6 +338,9 @@ def struct RxLower(c: Checker, f: HFunc) {
         }
         if (k is HKind.SetLocal && k.slot < len(sets)) {
             sets[k.slot] += 1
+            if (!countsUp(k.slot, k.value)) {
+                notNonNeg[k.slot] = true
+            }
             var vk = k.value.kind
             if (vk is HKind.Int) {
                 constVal[k.slot] = vk.value
@@ -294,6 +356,32 @@ def struct RxLower(c: Checker, f: HFunc) {
         for i in 0..kidCount(x) {
             countSetsIn(kidAt(x, i), depth + 1)
         }
+    }
+
+    /** Whether setting local `slot` to `v` keeps it from going negative: `v` is a constant that is not negative, or the local plus a positive constant. */
+    fun countsUp(slot: int, v: HExpr): bool {
+        var k = v.kind
+        if (k is HKind.Int) {
+            return k.value >= 0
+        }
+        if (k is HKind.Binary && (k.op is HBinOp.IAdd || k.op is HBinOp.WAdd)) {
+            var lk = k.left.kind
+            var rk = k.right.kind
+            return lk is HKind.Local && lk.slot == slot && rk is HKind.Int && rk.value > 0
+        }
+        return false
+    }
+
+    /** Whether `e` is never negative: a local that `countsUp`, a length, or a constant that is not negative. */
+    fun nonNeg(e: HExpr): bool {
+        var k = e.kind
+        if (k is HKind.Local) {
+            return k.slot >= f.params && k.slot < len(sets) && sets[k.slot] > 0 && !notNonNeg[k.slot]
+        }
+        if (k is HKind.ArrLen) {
+            return true
+        }
+        return isConst(e) && constOf(e) >= 0
     }
 
     /** Whether `e` is a local that is set once, to an integer constant, and is not a parameter. */
@@ -317,7 +405,206 @@ def struct RxLower(c: Checker, f: HFunc) {
 
     fun newV(): int {
         nv += 1
+        isF.push(false)
+        isS.push(false)
         return nv - 1
+    }
+
+    /** A new virtual register for a float, which lives in an xmm register. */
+    fun newF(): int {
+        nv += 1
+        isF.push(true)
+        isS.push(false)
+        return nv - 1
+    }
+
+    /** A new virtual register for a float32 kept in single precision in an xmm register. */
+    fun newS(): int {
+        nv += 1
+        isF.push(true)
+        isS.push(true)
+        return nv - 1
+    }
+
+    fun newLike(v: int): int {
+        if (isS[v]) {
+            return newS()
+        }
+        if (isF[v]) {
+            return newF()
+        }
+        return newV()
+    }
+
+    /** Float `v` converted between single and double precision (`w` 4: to double, 5: to single). */
+    fun cvtF(w: int, v: int): int {
+        var t = newF()
+        if (w == 5) {
+            t = newS()
+        }
+        var x = ins(X_FUN)
+        x.a = t
+        x.b = v
+        x.w = w
+        put(x)
+        return t
+    }
+
+    /** Whether `x` is a float that is exactly a float32 and can be computed in single precision (see `exprS`). */
+    fun f32src(x: HExpr, d: int): bool {
+        if (d > 4) {
+            return false
+        }
+        var k = x.kind
+        if (k is HKind.Rt && k.name == "RefGet" && len(k.args) == 3) {
+            var pl = refPlace(k.args)
+            return pl != null && pl.code == F32
+        }
+        if (k is HKind.Rt && k.name == "ValueGet" && len(k.args) == 4) {
+            return floatPlace(k.args) == F32
+        }
+        if (k is HKind.Rt && k.name == "F32Round" && len(k.args) == 1) {
+            return true
+        }
+        if (k is HKind.GetField) {
+            return fieldPlace(c, k.obj.ty, k.index).code == F32
+        }
+        if (k is HKind.Index) {
+            return packedElemOf(c, k.obj.ty) == F32
+        }
+        if (k is HKind.Local) {
+            return k.slot < len(localV) && isS[localV[k.slot]]
+        }
+        if (k is HKind.SetLocal) {
+            return k.slot < len(localV) && isS[localV[k.slot]]
+        }
+        if (k is HKind.Float) {
+            return f32Exact(k.value)
+        }
+        if (k is HKind.Unary) {
+            return k.op is HUnOp.FNeg && f32src(k.value, d + 1)
+        }
+        return false
+    }
+
+    /** Float32 expression `e` (`f32src` holds) in single precision in an xmm register. */
+    fun exprS(e: HExpr): int {
+        if (!ok) {
+            return newS()
+        }
+        var k = e.kind
+        if (k is HKind.Float) {
+            var t = newS()
+            var x = ins(X_FCONST)
+            x.a = t
+            x.k = f32BitsOf(k.value)
+            put(x)
+            return t
+        }
+        if (k is HKind.Local) {
+            return localV[k.slot]
+        }
+        if (k is HKind.SetLocal) {
+            var v = exprS(k.value)
+            var to = localV[k.slot]
+            var n = len(code)
+            if (v >= len(localV) && n > 0 && defOf(code[n - 1]) == v && isS[v]) {
+                code[n - 1].a = to
+                return to
+            }
+            mov(to, v)
+            return to
+        }
+        if (k is HKind.Unary) {
+            var sv = exprS(k.value)
+            var t = newS()
+            var x = ins(X_FUN)
+            x.a = t
+            x.b = sv
+            x.w = 1
+            put(x)
+            return t
+        }
+        if (k is HKind.Rt && k.name == "F32Round") {
+            var ik = k.args[0].kind
+            if (ik is HKind.Binary) {
+                var op = ik.op
+                if ((op is HBinOp.FAdd || op is HBinOp.FSub || op is HBinOp.FMul || op is HBinOp.FDiv) && f32src(ik.left, 0) && f32src(ik.right, 0)) {
+                    var w = 1
+                    if (op is HBinOp.FSub) {
+                        w = 2
+                    } else if (op is HBinOp.FMul) {
+                        w = 3
+                    } else if (op is HBinOp.FDiv) {
+                        w = 4
+                    }
+                    var a = exprS(ik.left)
+                    if (nestedSets && ik.left.kind is HKind.Local && setsLocals(ik.right, (ik.left.kind as HKind.Local).slot)) {
+                        var ta = newS()
+                        mov(ta, a)
+                        a = ta
+                    }
+                    var b = exprS(ik.right)
+                    var t = newS()
+                    var x = ins(X_FBIN)
+                    x.a = t
+                    x.b = a
+                    x.c = b
+                    x.w = w
+                    put(x)
+                    return t
+                }
+            }
+            return cvtF(5, exprF(k.args[0]))
+        }
+        if (k is HKind.Rt && k.name == "RefGet") {
+            return refAccess(k.args, refPlace(k.args) ?? FieldPlace { at: 0, code: F32 }, 2)
+        }
+        if (k is HKind.Rt && k.name == "ValueGet") {
+            var ak = c.types.kindOf(k.args[0].ty)
+            var pl = fieldPlace(c, (ak as Ty.Array).elem, (k.args[2].kind as HKind.Int).value)
+            var a = stableAt(k.args[0], k.args, 1)
+            var i = stableAt(k.args[1], k.args, 2)
+            var t = newS()
+            var x = ins(X_LOAD)
+            x.a = t
+            x.b = a
+            x.c = i
+            x.d = locArgOf(k.args[3])
+            x.e = F32
+            x.v = pl.at - 16
+            x.w = structBytes(c, (ak as Ty.Array).elem, 1) - 16
+            put(x)
+            return t
+        }
+        if (k is HKind.GetField) {
+            var pl = fieldPlace(c, k.obj.ty, k.index)
+            var o = expr(k.obj)
+            var t = newS()
+            var x = ins(X_FLOAD)
+            x.a = t
+            x.b = o
+            x.v = pl.at
+            x.e = F32
+            put(x)
+            return t
+        }
+        if (k is HKind.Index) {
+            var a = stable(k.obj, k.index)
+            var i = expr(k.index)
+            var t = newS()
+            var x = ins(X_LOAD)
+            x.a = t
+            x.b = a
+            x.c = i
+            x.d = k.loc
+            x.e = F32
+            x.v = 0
+            x.w = 4
+            put(x)
+            return t
+        }
+        return cvtF(5, exprF(e))
     }
 
     fun label(): int {
@@ -333,7 +620,67 @@ def struct RxLower(c: Checker, f: HFunc) {
     }
 
     fun put(x: RxIns) {
+        var op = x.op
+        if ((op == X_LOAD || op == X_STORE) && x.c >= 0 && x.s == "" && len(pinV) > 0) {
+            var pi = indexOf(pinV, x.b)
+            if (pi >= 0) {
+                x.b = pinPtr[pi]
+                x.n = pinLen[pi]
+                x.s = "p"
+            }
+        }
+        if (len(fwdKeys) > 0 && (op == X_LABEL || op == X_CALL || op == X_RT || op == X_VPUSH || op == X_NEWARR || op == X_NEWSTRUCT || op == X_STORE && !refStore || op == X_FSTORE || op == X_RELEASE)) {
+            clearFwd()
+        }
         code.push(x)
+    }
+
+    /**
+     * Forgets what is known of memory a store to field `at` of the element at `a`, `r` may change: that field, and
+     * every field reached through another array or element, which may be the same one.
+     */
+    fun dropFwd(a: int, r: int, at: int) {
+        [string] keep = []
+        {string: int} kept = {}
+        var prefix = "${a}:${r}:"
+        var same = "${a}:${r}:${at}:"
+        for key in fwdKeys {
+            if (startsWith(key, prefix) && !startsWith(key, same)) {
+                keep.push(key)
+                kept[key] = fwd[key] ?? 0
+            }
+        }
+        fwd = kept
+        fwdKeys = keep
+        fwdBases = [a, r]
+    }
+
+    fun clearFwd() {
+        fwd = {}
+        fwdKeys = []
+        fwdBases = []
+    }
+
+    /** Notes that field `at` of the element at `a`, `r` holds virtual register `v` (a temporary, set once). */
+    fun noteFwd(a: int, r: int, at: int, v: int) {
+        if (v < len(localV)) {
+            return
+        }
+        var key = "${a}:${r}:${at}:${classOf(v)}"
+        fwd[key] = v
+        fwdKeys.push(key)
+        fwdBases.push(a)
+        fwdBases.push(r)
+    }
+
+    fun classOf(v: int): int {
+        if (isS[v]) {
+            return 2
+        }
+        if (isF[v]) {
+            return 1
+        }
+        return 0
     }
 
     fun movi(v: int): int {
@@ -347,11 +694,297 @@ def struct RxLower(c: Checker, f: HFunc) {
 
     fun mov(to: int, from: int) {
         if (to != from) {
-            var x = ins(X_MOV)
+            if (isF[to] && isF[from] && isS[to] != isS[from]) {
+                var y = ins(X_FUN)
+                y.a = to
+                y.b = from
+                y.w = 4
+                if (isS[to]) {
+                    y.w = 5
+                }
+                put(y)
+                return
+            }
+            if (isS[to] && !isF[from]) {
+                mov(to, cvtF(5, g2fOf(from)))
+                return
+            }
+            if (isS[from] && !isF[to]) {
+                mov(to, cvtF(4, from))
+                return
+            }
+            var op = X_MOV
+            if (isF[to] && isF[from]) {
+                op = X_FMOV
+            } else if (isF[to]) {
+                op = X_G2F
+            } else if (isF[from]) {
+                op = X_F2G
+            }
+            var x = ins(op)
             x.a = to
             x.b = from
             put(x)
         }
+    }
+
+    fun floatTy(t: int): bool {
+        return t == T_FLOAT || t == T_F32
+    }
+
+    fun g2fOf(g: int): int {
+        var t = newF()
+        var x = ins(X_G2F)
+        x.a = t
+        x.b = g
+        put(x)
+        return t
+    }
+
+    /** `e` as the bits of a float in a general register, from the xmm register `exprF` computes it in. */
+    fun f2g(v0: int): int {
+        var v = v0
+        if (!isF[v]) {
+            return v
+        }
+        if (isS[v]) {
+            v = cvtF(4, v)
+        }
+        var t = newV()
+        var x = ins(X_F2G)
+        x.a = t
+        x.b = v
+        put(x)
+        return t
+    }
+
+    fun funF(w: int, v: int): int {
+        var t = newF()
+        var x = ins(X_FUN)
+        x.a = t
+        x.b = v
+        x.w = w
+        put(x)
+        return t
+    }
+
+    /** Whether float expression `e` is computed in xmm registers by `exprF` (not as bits by `expr`). */
+    fun floatNative(e: HExpr): bool {
+        if (f32src(e, 0) && !(e.kind is HKind.Float)) {
+            return true
+        }
+        var k = e.kind
+        if (k is HKind.Float) {
+            return true
+        }
+        if (k is HKind.Local || k is HKind.SetLocal) {
+            var slot = -1
+            if (k is HKind.Local) {
+                slot = k.slot
+            } else {
+                slot = (k as HKind.SetLocal).slot
+            }
+            return slot >= 0 && slot < len(localV) && isF[localV[slot]]
+        }
+        if (k is HKind.Binary) {
+            var op = k.op
+            return op is HBinOp.FAdd || op is HBinOp.FSub || op is HBinOp.FMul || op is HBinOp.FDiv
+        }
+        if (k is HKind.Unary) {
+            return k.op is HUnOp.FNeg
+        }
+        if (k is HKind.Conv) {
+            return k.conv == Conv.IntToFloat
+        }
+        if (k is HKind.Rt) {
+            if (k.name == "RefGet" && len(k.args) == 3) {
+                var rp = refPlace(k.args)
+                return rp != null && (rp.code == F32 || rp.code < 0 && floatTy(e.ty))
+            }
+            return k.name == "F32Round" && len(k.args) == 1 || k.name == "FMath" && len(k.args) == 2 && k.args[0].kind is HKind.Int && (k.args[0].kind as HKind.Int).value == 0 || k.name == "ValueGet" && len(k.args) == 4 && floatPlace(k.args) >= 0
+        }
+        if (k is HKind.Index) {
+            var code = packedElemOf(c, k.obj.ty)
+            var ak = c.types.kindOf(k.obj.ty)
+            return ak is Ty.Array && !isValueRecord(c, ak.elem) && (code == F32 || code < 0 && floatTy(e.ty))
+        }
+        if (k is HKind.GetField) {
+            var pl = fieldPlace(c, k.obj.ty, k.index)
+            return pl.code == F32 || pl.code < 0 && floatTy(e.ty)
+        }
+        if (k is HKind.Seq) {
+            return floatNative(k.value)
+        }
+        return false
+    }
+
+    /** The number code of the float field `ValueGet` or `ValueSet` reads, or -1 when it is not a float field. */
+    fun floatPlace(args: [HExpr]): int {
+        var ak = c.types.kindOf(args[0].ty)
+        var fk = args[2].kind
+        if (!(ak is Ty.Array) || !(fk is HKind.Int)) {
+            return -1
+        }
+        var pl = fieldPlace(c, ak.elem, fk.value)
+        if (pl.code == F32) {
+            return F32
+        }
+        var rd = c.types.recordOf(ak.elem)
+        if (pl.code < 0 && rd != null && fk.value < len(rd.fields) && floatTy(rd.fields[fk.value].ty)) {
+            return 9
+        }
+        return -1
+    }
+
+    /** Float expression `e` in an xmm register (a float virtual register). */
+    fun exprF(e: HExpr): int {
+        if (!ok) {
+            return newF()
+        }
+        if (!(e.kind is HKind.Float) && f32src(e, 0)) {
+            return cvtF(4, exprS(e))
+        }
+        var k = e.kind
+        if (k is HKind.Float) {
+            var t = newF()
+            var x = ins(X_FCONST)
+            x.a = t
+            x.k = floatToBits(k.value)
+            put(x)
+            return t
+        }
+        if (k is HKind.Local && floatNative(e)) {
+            return localV[k.slot]
+        }
+        if (k is HKind.SetLocal && floatNative(e)) {
+            var v = exprF(k.value)
+            var to = localV[k.slot]
+            var n = len(code)
+            if (v >= len(localV) && n > 0 && defOf(code[n - 1]) == v && isF[v]) {
+                code[n - 1].a = to
+                return to
+            }
+            mov(to, v)
+            return to
+        }
+        if (k is HKind.Binary && floatNative(e)) {
+            var op = k.op
+            var w = 1
+            if (op is HBinOp.FSub) {
+                w = 2
+            } else if (op is HBinOp.FMul) {
+                w = 3
+            } else if (op is HBinOp.FDiv) {
+                w = 4
+            }
+            var a = exprF(k.left)
+            if (nestedSets && k.left.kind is HKind.Local && setsLocals(k.right, (k.left.kind as HKind.Local).slot)) {
+                var ta = newF()
+                mov(ta, a)
+                a = ta
+            }
+            var b = exprF(k.right)
+            var t = newF()
+            var x = ins(X_FBIN)
+            x.a = t
+            x.b = a
+            x.c = b
+            x.w = w
+            put(x)
+            return t
+        }
+        if (k is HKind.Unary && floatNative(e)) {
+            return funF(1, exprF(k.value))
+        }
+        if (k is HKind.Conv && floatNative(e)) {
+            var v = expr(k.value)
+            var t = newF()
+            var x = ins(X_I2F)
+            x.a = t
+            x.b = v
+            put(x)
+            return t
+        }
+        if (k is HKind.Rt && floatNative(e)) {
+            if (k.name == "RefGet") {
+                return refAccess(k.args, refPlace(k.args) ?? FieldPlace { at: 0, code: -1 }, 1)
+            }
+            if (k.name == "F32Round") {
+                return funF(3, exprF(k.args[0]))
+            }
+            if (k.name == "FMath") {
+                return funF(2, exprF(k.args[1]))
+            }
+            var code = floatPlace(k.args)
+            var ak = c.types.kindOf(k.args[0].ty)
+            var pl = fieldPlace(c, (ak as Ty.Array).elem, (k.args[2].kind as HKind.Int).value)
+            var a = stableAt(k.args[0], k.args, 1)
+            var i = stableAt(k.args[1], k.args, 2)
+            var t = newF()
+            var x = ins(X_LOAD)
+            x.a = t
+            x.b = a
+            x.c = i
+            x.d = locArgOf(k.args[3])
+            x.e = pl.code
+            x.v = pl.at - 16
+            x.w = structBytes(c, (ak as Ty.Array).elem, 1) - 16
+            put(x)
+            return t
+        }
+        if (k is HKind.Index && floatNative(e)) {
+            var code = packedElemOf(c, k.obj.ty)
+            var a = stable(k.obj, k.index)
+            var i = expr(k.index)
+            var t = newF()
+            var x = ins(X_LOAD)
+            x.a = t
+            x.b = a
+            x.c = i
+            x.d = k.loc
+            x.e = code
+            x.v = 0
+            x.w = 8
+            if (code >= 0) {
+                x.w = NUM_WIDTH[code]
+            }
+            put(x)
+            return t
+        }
+        if (k is HKind.GetField && floatNative(e)) {
+            var pl = fieldPlace(c, k.obj.ty, k.index)
+            var o = expr(k.obj)
+            var t = newF()
+            var x = ins(X_FLOAD)
+            x.a = t
+            x.b = o
+            x.v = pl.at
+            x.e = pl.code
+            put(x)
+            return t
+        }
+        if (k is HKind.Seq) {
+            stmts(k.stmts)
+            return exprF(k.value)
+        }
+        var g = expr(e)
+        var t = newF()
+        var x = ins(X_G2F)
+        x.a = t
+        x.b = g
+        put(x)
+        return t
+    }
+
+    /** A value to store as a field or element of number code `code`: in an xmm register for floats. */
+    fun storeValue(e: HExpr, code: int): int {
+        if (code == F32 && f32src(e, 0)) {
+            return exprS(e)
+        }
+        if (code == F32 || code < 0 && floatTy(e.ty) && floatNative(e)) {
+            return exprF(e)
+        }
+        return expr(e)
     }
 
     fun addr(name: string): int {
@@ -379,10 +1012,6 @@ def struct RxLower(c: Checker, f: HFunc) {
         var x = insL(X_NEWSTRUCT)
         for i in 0..n {
             var pl = fieldPlace(c, ty, i)
-            if (pl.code == F32) {
-                fail("float32 field")
-                return 0
-            }
             var fa = args[i]
             var fk = fa.kind
             if (smallInt(fa)) {
@@ -395,6 +1024,8 @@ def struct RxLower(c: Checker, f: HFunc) {
                     bv = 1
                 }
                 arg(x, -1, bv)
+            } else if (pl.code == F32 || pl.code < 0 && floatTy(fa.ty) && floatNative(fa)) {
+                arg(x, storeValue(fa, pl.code), 0)
             } else {
                 arg(x, stableAt(fa, args, i + 1), 0)
             }
@@ -556,6 +1187,9 @@ def struct RxLower(c: Checker, f: HFunc) {
         if (!ok) {
             return 0
         }
+        if (floatTy(e.ty) && !(e.kind is HKind.Float) && floatNative(e)) {
+            return f2g(exprF(e))
+        }
         var k = e.kind
         if (k is HKind.Int) {
             return movi(k.value)
@@ -589,6 +1223,9 @@ def struct RxLower(c: Checker, f: HFunc) {
             }
             var v = expr(k.value)
             var to = localV[k.slot]
+            if (len(fwdBases) > 0 && contains(fwdBases, to)) {
+                clearFwd()
+            }
             isNull[k.slot] = k.value.kind is HKind.Null
             if (isNull[k.slot]) {
                 nullSlots.push(k.slot)
@@ -621,6 +1258,15 @@ def struct RxLower(c: Checker, f: HFunc) {
             } else {
                 fail("float negation")
             }
+            put(x)
+            return t
+        }
+        if (k is HKind.Conv && k.conv == Conv.FloatToInt) {
+            var fv = exprF(k.value)
+            var t = newV()
+            var x = ins(X_F2I)
+            x.a = t
+            x.b = fv
             put(x)
             return t
         }
@@ -657,6 +1303,10 @@ def struct RxLower(c: Checker, f: HFunc) {
         }
         if (k is HKind.ArrLen) {
             var a = expr(k.value)
+            var pi = indexOf(pinV, a)
+            if (pi >= 0) {
+                return pinLen[pi]
+            }
             var t = newV()
             var x = ins(X_ARRLEN)
             x.a = t
@@ -667,7 +1317,7 @@ def struct RxLower(c: Checker, f: HFunc) {
         if (k is HKind.Index) {
             var code = packedElemOf(c, k.obj.ty)
             var ak = c.types.kindOf(k.obj.ty)
-            if (!(ak is Ty.Array) || code == F32 || isValueRecord(c, ak.elem)) {
+            if (!(ak is Ty.Array) || isValueRecord(c, ak.elem)) {
                 fail("index")
                 return 0
             }
@@ -715,7 +1365,7 @@ def struct RxLower(c: Checker, f: HFunc) {
         if (k is HKind.SetIndex) {
             var code = packedElemOf(c, k.obj.ty)
             var ak = c.types.kindOf(k.obj.ty)
-            if (!(ak is Ty.Array) || code == F32 || isValueRecord(c, ak.elem)) {
+            if (!(ak is Ty.Array) || isValueRecord(c, ak.elem)) {
                 fail("element store")
                 return 0
             }
@@ -723,10 +1373,10 @@ def struct RxLower(c: Checker, f: HFunc) {
             var i = stable(k.index, k.value)
             var x = ins(X_STORE)
             var v = -1
-            if (smallInt(k.value)) {
+            if (smallInt(k.value) && code != F32) {
                 x.k = constOf(k.value)
             } else {
-                v = expr(k.value)
+                v = storeValue(k.value, code)
             }
             x.a = v
             x.b = a
@@ -742,7 +1392,7 @@ def struct RxLower(c: Checker, f: HFunc) {
             if (v < 0) {
                 return movi(x.k)
             }
-            return v
+            return f2g(v)
         }
         if (k is HKind.Float) {
             return movi(floatToBits(k.value))
@@ -771,10 +1421,6 @@ def struct RxLower(c: Checker, f: HFunc) {
         }
         if (k is HKind.GetField) {
             var pl = fieldPlace(c, k.obj.ty, k.index)
-            if (pl.code == F32) {
-                fail("float32 field")
-                return 0
-            }
             var o = expr(k.obj)
             return fload(o, pl.at, pl.code)
         }
@@ -783,32 +1429,28 @@ def struct RxLower(c: Checker, f: HFunc) {
         }
         if (k is HKind.SetField) {
             var pl = fieldPlace(c, k.obj.ty, k.index)
-            if (pl.code == F32) {
-                fail("float32 field")
-                return 0
-            }
             var o = stable(k.obj, k.value)
-            var v = expr(k.value)
+            var v = storeValue(k.value, pl.code)
             var x = ins(X_FSTORE)
             x.a = v
             x.b = o
             x.v = pl.at
             x.e = pl.code
             put(x)
-            return v
+            return f2g(v)
         }
         if (k is HKind.NewStruct) {
             return newStruct(k.ty, k.args)
         }
         if (k is HKind.NewArray) {
             var code = packedElemOf(c, k.ty)
-            if (code == F32) {
-                fail("float32 array")
-                return 0
-            }
             var x = insL(X_NEWARR)
             for i in 0..len(k.items) {
-                arg(x, stableAt(k.items[i], k.items, i + 1), 0)
+                if (code == F32 || code < 0 && floatTy(k.items[i].ty) && floatNative(k.items[i])) {
+                    arg(x, storeValue(k.items[i], code), 0)
+                } else {
+                    arg(x, stableAt(k.items[i], k.items, i + 1), 0)
+                }
             }
             var t = newV()
             x.a = t
@@ -829,6 +1471,25 @@ def struct RxLower(c: Checker, f: HFunc) {
     }
 
     fun binary(o: HBinOp, l: HExpr, r: HExpr): int {
+        if (o is HBinOp.FCmp) {
+            var a = 0
+            var b = 0
+            if (f32src(l, 0) && f32src(r, 0)) {
+                a = exprS(l)
+                b = exprS(r)
+            } else {
+                a = exprF(l)
+                b = exprF(r)
+            }
+            var t = newV()
+            var x = ins(X_FCMPSET)
+            x.a = t
+            x.b = a
+            x.c = b
+            x.w = ccIndex(o.cmp)
+            put(x)
+            return t
+        }
         var op = uncheckedOp(c, o, l, r)
         if (op is HBinOp.ICmp || op is HBinOp.UCmp) {
             var cc = 0
@@ -862,6 +1523,13 @@ def struct RxLower(c: Checker, f: HFunc) {
         if ((b == B_ADD || b == B_MUL || b == B_AND || b == B_OR || b == B_XOR) && smallInt(l) && !smallInt(r)) {
             return binary(op, r, l)
         }
+        if ((b == B_DIV || b == B_MOD) && isConst(r) && constOf(r) >= 1 && constOf(r) < 4611686018427387904 && nonNeg(l)) {
+            var un = "UDiv"
+            if (b == B_MOD) {
+                un = "UMod"
+            }
+            return uop(un, l, null, constOf(r), 0, 0)
+        }
         var a = stable(l, r)
         var t = newV()
         var x = ins(X_BIN)
@@ -879,7 +1547,94 @@ def struct RxLower(c: Checker, f: HFunc) {
         return t
     }
 
+    /** The field `RefGet` or `RefSet` with `args` reaches (offset within the element and number code), or null. */
+    fun refPlace(args: [HExpr]): FieldPlace? {
+        var ak = c.types.kindOf(args[0].ty)
+        var kk = args[2].kind
+        if (!(ak is Ty.Array) || !(kk is HKind.Int)) {
+            return null
+        }
+        var pl = fieldPlace(c, ak.elem, kk.value)
+        return FieldPlace { at: pl.at - 16, code: pl.code }
+    }
+
+    /** `RefGet` (`dest` set) or `RefSet` of a field of the element at byte offset `args[1]` in array `args[0]`. */
+    fun refAccess(args: [HExpr], pl: FieldPlace, kind: int): int {
+        var a = stableAt(args[0], args, 1)
+        var r = stableAt(args[1], args, 2)
+        if (len(args) == 4) {
+            var x = ins(X_STORE)
+            var v = -1
+            if (smallInt(args[3]) && pl.code != F32) {
+                x.k = constOf(args[3])
+            } else {
+                v = storeValue(args[3], pl.code)
+            }
+            x.a = v
+            x.b = a
+            x.c = r
+            x.d = IN_BOUNDS
+            x.e = pl.code
+            x.v = pl.at
+            x.w = 1
+            dropFwd(a, r, pl.at)
+            refStore = true
+            put(x)
+            refStore = false
+            if (v >= 0) {
+                noteFwd(a, r, pl.at, v)
+            }
+            if (v < 0) {
+                return movi(x.k)
+            }
+            return f2g(v)
+        }
+        var hit = fwd["${a}:${r}:${pl.at}:${kind}"]
+        if (hit != null) {
+            return hit
+        }
+        var t = newV()
+        if (kind == 1) {
+            t = newF()
+        } else if (kind == 2) {
+            t = newS()
+        }
+        var x = ins(X_LOAD)
+        x.a = t
+        x.b = a
+        x.c = r
+        x.d = IN_BOUNDS
+        x.e = pl.code
+        x.v = pl.at
+        x.w = 1
+        put(x)
+        noteFwd(a, r, pl.at, t)
+        return t
+    }
+
     fun rt(name: string, args: [HExpr], ty: int): int {
+        if (name == "ValueRef" && len(args) == 2) {
+            var ak = c.types.kindOf(args[0].ty)
+            if (ak is Ty.Array) {
+                var w = structBytes(c, ak.elem, 1) - 16
+                var iv = expr(args[1])
+                var t = newV()
+                var x = ins(X_BIN)
+                x.a = t
+                x.b = iv
+                x.w = B_MUL
+                x.d = NONE
+                x.v = w
+                put(x)
+                return t
+            }
+        }
+        if ((name == "RefGet" && len(args) == 3 || name == "RefSet" && len(args) == 4) && refPlace(args) != null) {
+            var pl = refPlace(args) ?? FieldPlace { at: 0, code: -1 }
+            if (pl.code != U64) {
+                return refAccess(args, pl, 0)
+            }
+        }
         if ((name == "ValueGet" && len(args) == 4) || (name == "ValueSet" && len(args) == 5)) {
             var ak = c.types.kindOf(args[0].ty)
             var fk = args[2].kind
@@ -887,7 +1642,7 @@ def struct RxLower(c: Checker, f: HFunc) {
                 return rtCall(name, args)
             }
             var pl = fieldPlace(c, ak.elem, fk.value)
-            if (pl.code == F32 || pl.code == U64) {
+            if (pl.code == U64) {
                 return rtCall(name, args)
             }
             var w = structBytes(c, ak.elem, 1) - 16
@@ -895,7 +1650,7 @@ def struct RxLower(c: Checker, f: HFunc) {
             var i = stableAt(args[1], args, 2)
             var x = ins(X_LOAD)
             if (name == "ValueSet") {
-                var v = expr(args[3])
+                var v = storeValue(args[3], pl.code)
                 x = ins(X_STORE)
                 x.a = v
                 x.d = locArgOf(args[4])
@@ -905,7 +1660,7 @@ def struct RxLower(c: Checker, f: HFunc) {
                 x.v = pl.at - 16
                 x.w = w
                 put(x)
-                return v
+                return f2g(v)
             }
             var t = newV()
             x.a = t
@@ -1172,13 +1927,12 @@ def struct RxLower(c: Checker, f: HFunc) {
         var vk = args[1].kind
         if (ak is Ty.Array && !isValueRecord(c, ak.elem)) {
             var code = packedElemOf(c, args[0].ty)
-            if (code == F32) {
-                return rtCall("ArrPush", args)
-            }
             var a = stable(args[0], args[1])
             var px = insL(X_VPUSH)
             var pa = args[1]
-            if (smallInt(pa)) {
+            if (code == F32 || code < 0 && floatTy(pa.ty) && floatNative(pa)) {
+                arg(px, storeValue(pa, code), 0)
+            } else if (smallInt(pa)) {
                 arg(px, -1, constOf(pa))
             } else {
                 var pv = expr(pa)
@@ -1210,13 +1964,11 @@ def struct RxLower(c: Checker, f: HFunc) {
         var x = insL(X_VPUSH)
         for i in 0..n {
             var pl = fieldPlace(c, ak.elem, i)
-            if (pl.code == F32 || pl.code == U64) {
-                fail("float field")
-                return 0
-            }
             var fa = vk.args[i]
-            if (smallInt(fa)) {
+            if (smallInt(fa) && pl.code != F32) {
                 arg(x, -1, constOf(fa))
+            } else if (pl.code == F32 || pl.code < 0 && floatTy(fa.ty) && floatNative(fa)) {
+                arg(x, storeValue(fa, pl.code), 0)
             } else {
                 arg(x, stableAt(fa, vk.args, i + 1), 0)
             }
@@ -1268,6 +2020,27 @@ def struct RxLower(c: Checker, f: HFunc) {
             }
             return
         }
+        if (k is HKind.Binary && k.op is HBinOp.FCmp) {
+            var a = 0
+            var b = 0
+            if (f32src(k.left, 0) && f32src(k.right, 0)) {
+                a = exprS(k.left)
+                b = exprS(k.right)
+            } else {
+                a = exprF(k.left)
+                b = exprF(k.right)
+            }
+            var x = ins(X_FCBR)
+            x.b = a
+            x.c = b
+            x.w = ccIndex((k.op as HBinOp.FCmp).cmp)
+            x.d = to
+            if (when) {
+                x.e = 1
+            }
+            put(x)
+            return
+        }
         if (k is HKind.Binary && (k.op is HBinOp.ICmp || k.op is HBinOp.UCmp)) {
             var cc = 0
             var unsigned = 0
@@ -1303,6 +2076,112 @@ def struct RxLower(c: Checker, f: HFunc) {
             x.w = 1
         }
         put(x)
+    }
+
+    /**
+     * Before a loop that cannot change where the elements of an array local are or how many there are (it calls no
+     * function and pushes nothing), loads both once: element accesses in the loop then use them (see `put`).
+     */
+    fun pinArrays(s: HStmt.Loop) {
+        [int] cands = []
+        [int] set = []
+        var safe = true
+        var c0 = s.cond
+        if (c0 != null) {
+            safe = scanPins(c0, cands, set)
+        }
+        if (safe) {
+            safe = scanPinStmts(s.body, cands, set) && scanPinStmts(s.step, cands, set)
+        }
+        if (!safe) {
+            return
+        }
+        for slot in cands {
+            if (!contains(set, slot) && slot < len(localV)) {
+                var av = localV[slot]
+                if (!isF[av] && indexOf(pinV, av) < 0) {
+                    var p = newV()
+                    var x = ins(X_ARRDATA)
+                    x.a = p
+                    x.b = av
+                    put(x)
+                    var l = newV()
+                    var y = ins(X_ARRLEN)
+                    y.a = l
+                    y.b = av
+                    put(y)
+                    pinV.push(av)
+                    pinPtr.push(p)
+                    pinLen.push(l)
+                }
+            }
+        }
+    }
+
+    fun scanPinStmts(l: [HStmt], cands: [int], set: [int]): bool {
+        for st in l {
+            if (st is HStmt.Asm) {
+                return false
+            }
+            for x in stmtExprs(st) {
+                if (!scanPins(x, cands, set)) {
+                    return false
+                }
+            }
+            for sub in subStmts(st) {
+                if (!scanPinStmts(sub, cands, set)) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    /** Collects the array locals `x` reads elements of, and the locals it sets; false when it may move elements. */
+    fun scanPins(x: HExpr, cands: [int], set: [int]): bool {
+        var k = x.kind
+        if (k is HKind.Call || k is HKind.CallIndirect || k is HKind.CallIface || k is HKind.Spawn) {
+            return false
+        }
+        if (k is HKind.SetLocal) {
+            set.push(k.slot)
+        }
+        var base: HExpr? = null
+        if (k is HKind.Index) {
+            base = k.obj
+        } else if (k is HKind.SetIndex) {
+            base = k.obj
+        } else if (k is HKind.ArrLen) {
+            base = k.value
+        } else if (k is HKind.Rt) {
+            var nm = k.name
+            if (nm == "ValueGet" || nm == "ValueSet" || nm == "RefGet" || nm == "RefSet") {
+                base = k.args[0]
+            } else if (nm != "ValueRef") {
+                for a in k.args {
+                    if (c.types.kindOf(a.ty) is Ty.Array) {
+                        return false
+                    }
+                }
+            }
+        }
+        if (base != null) {
+            var bk = base.kind
+            if (bk is HKind.Local && c.types.kindOf(base.ty) is Ty.Array && !contains(cands, bk.slot)) {
+                cands.push(bk.slot)
+            }
+        }
+        if (k is HKind.Seq) {
+            if (!scanPinStmts(k.stmts, cands, set)) {
+                return false
+            }
+        }
+        for i in 0..kidCount(x) {
+            if (!scanPins(kidAt(x, i), cands, set)) {
+                return false
+            }
+        }
+        return true
     }
 
     fun stmts(l: [HStmt]): void {
@@ -1342,6 +2221,8 @@ def struct RxLower(c: Checker, f: HFunc) {
                     }
                 }
             }
+            var pinned = len(pinV)
+            pinArrays(s)
             var top = label()
             var cont = label()
             var end = label()
@@ -1364,6 +2245,11 @@ def struct RxLower(c: Checker, f: HFunc) {
                 jmp(top)
             }
             lbl(end)
+            while (len(pinV) > pinned) {
+                pop(pinV)
+                pop(pinPtr)
+                pop(pinLen)
+            }
         } else if (s is HStmt.Return) {
             var v = s.value
             var x = ins(X_RET)
@@ -1386,14 +2272,17 @@ def struct RxLower(c: Checker, f: HFunc) {
 /** How many operand slots instruction `x` reads (see `useAt`; a slot may hold -1, which reads nothing). */
 priv fun nUses(x: RxIns): int {
     var op = x.op
-    if (op == X_MOV || op == X_UN || op == X_ARRLEN || op == X_FIT || op == X_WRAP || op == X_RET || op == X_BRZ || op == X_GSTORE || op == X_FLOAD || op == X_RETAIN || op == X_RELEASE) {
+    if (op == X_MOV || op == X_UN || op == X_ARRLEN || op == X_FIT || op == X_WRAP || op == X_RET || op == X_BRZ || op == X_GSTORE || op == X_FLOAD || op == X_RETAIN || op == X_RELEASE || op == X_FMOV || op == X_FUN || op == X_I2F || op == X_F2I || op == X_F2G || op == X_G2F) {
         return 1
     }
-    if (op == X_BIN || op == X_CMPSET || op == X_CBR || op == X_LOAD || op == X_ELEM || op == X_UOP) {
+    if (op == X_LOAD || op == X_ELEM) {
+        return 3
+    }
+    if (op == X_BIN || op == X_CMPSET || op == X_CBR || op == X_UOP || op == X_FBIN || op == X_FCMPSET || op == X_FCBR) {
         return 2
     }
     if (op == X_STORE) {
-        return 3
+        return 4
     }
     if (op == X_FSTORE) {
         return 2
@@ -1417,6 +2306,9 @@ priv fun useAt(x: RxIns, k: int): int {
         if (k == 1) {
             return x.b
         }
+        if (k == 3) {
+            return x.n
+        }
         return x.c
     }
     if (op == X_NEWARR || op == X_NEWSTRUCT || op == X_CALL || op == X_RT) {
@@ -1431,13 +2323,16 @@ priv fun useAt(x: RxIns, k: int): int {
     if (k == 0) {
         return x.b
     }
+    if (k == 2) {
+        return x.n
+    }
     return x.c
 }
 
 /** The virtual register that instruction `x` sets, or -1. */
 priv fun defOf(x: RxIns): int {
     var op = x.op
-    if (op == X_MOVI || op == X_MOV || op == X_BIN || op == X_UN || op == X_CMPSET || op == X_CALL || op == X_LOAD || op == X_ARRLEN || op == X_FIT || op == X_WRAP || op == X_ELEM || op == X_ADDR || op == X_GLOAD || op == X_FLOAD || op == X_RT || op == X_NEWSTRUCT || op == X_NEWARR || op == X_UOP) {
+    if (op == X_MOVI || op == X_MOV || op == X_BIN || op == X_UN || op == X_CMPSET || op == X_CALL || op == X_LOAD || op == X_ARRLEN || op == X_FIT || op == X_WRAP || op == X_ELEM || op == X_ADDR || op == X_GLOAD || op == X_FLOAD || op == X_RT || op == X_NEWSTRUCT || op == X_NEWARR || op == X_UOP || op == X_FCONST || op == X_FMOV || op == X_FBIN || op == X_FUN || op == X_I2F || op == X_F2I || op == X_F2G || op == X_G2F || op == X_FCMPSET || op == X_ARRDATA) {
         return x.a
     }
     return -1
@@ -1504,10 +2399,14 @@ priv fun shareElems(code: [RxIns], nv: int): RxCse {
                     el.c = x.c
                     el.w = x.w
                     el.d = x.d
+                    el.n = x.n
+                    el.s = x.s
                     out.push(el)
                 }
                 x.b = a
                 x.c = -1
+                x.n = -1
+                x.s = ""
             }
         }
         out.push(x)
@@ -1517,6 +2416,67 @@ priv fun shareElems(code: [RxIns], nv: int): RxCse {
         }
     }
     return RxCse { code: out, nv: n }
+}
+
+/** Whether instruction `x` only computes its result, so that it can go when nothing reads the result. */
+priv fun pure(x: RxIns): bool {
+    var op = x.op
+    if (op == X_BIN) {
+        return x.d == NONE && x.w != B_DIV && x.w != B_MOD
+    }
+    return op == X_MOVI || op == X_MOV || op == X_FMOV || op == X_F2G || op == X_G2F || op == X_ADDR || op == X_I2F || op == X_FUN || op == X_FBIN || op == X_F2I || op == X_FCONST || op == X_GLOAD || op == X_CMPSET || op == X_FCMPSET || op == X_ARRLEN || op == X_WRAP || op == X_ARRDATA
+}
+
+/** `code` without the pure instructions whose results nothing reads. */
+priv fun dropDead(code: [RxIns], nv: int): [RxIns] {
+    [int] uses = rxZeros(nv)
+    for x in code {
+        for k in 0..nUses(x) {
+            var u = useAt(x, k)
+            if (u >= 0) {
+                uses[u] += 1
+            }
+        }
+    }
+    [bool] dead = []
+    for x in code {
+        dead.push(false)
+    }
+    var n = len(code)
+    var any = false
+    var changed = true
+    while (changed) {
+        changed = false
+        var i = n - 1
+        while (i >= 0) {
+            var x = code[i]
+            if (!dead[i] && pure(x)) {
+                var d = defOf(x)
+                if (d >= 0 && uses[d] == 0) {
+                    dead[i] = true
+                    any = true
+                    changed = true
+                    for k in 0..nUses(x) {
+                        var u = useAt(x, k)
+                        if (u >= 0) {
+                            uses[u] -= 1
+                        }
+                    }
+                }
+            }
+            i -= 1
+        }
+    }
+    if (!any) {
+        return code
+    }
+    [RxIns] out = []
+    for i in 0..n {
+        if (!dead[i]) {
+            out.push(code[i])
+        }
+    }
+    return out
 }
 
 /** Whether an element address taken before instruction `op` may no longer hold after it. */
@@ -1544,6 +2504,10 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
     [int] weight = []
     int at = 0
     string globals = ""
+    int memOp = -1
+    string memText = ""
+    [bool] isF = []
+    [bool] isS = []
     string raxFor = ""
     bool inRax = false
     bool retInRax = false
@@ -1628,7 +2592,7 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             var lead = i == 0 || op == X_LABEL
             if (i > 0) {
                 var pop = code[i - 1].op
-                if (pop == X_JMP || pop == X_CBR || pop == X_BRZ || pop == X_RET) {
+                if (pop == X_JMP || pop == X_CBR || pop == X_BRZ || pop == X_FCBR || pop == X_RET) {
                     lead = true
                 }
             }
@@ -1675,7 +2639,7 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             var last = code[bend[b]]
             if (last.op == X_JMP) {
                 sa = blockOf[labelAt[last.d]]
-            } else if (last.op == X_CBR || last.op == X_BRZ) {
+            } else if (last.op == X_CBR || last.op == X_BRZ || last.op == X_FCBR) {
                 sa = blockOf[labelAt[last.d]]
                 if (b + 1 < nb) {
                     sb = b + 1
@@ -1743,7 +2707,7 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
         [int] depthDiff = rxZeros(n + 1)
         for i in 0..n {
             var x = code[i]
-            if ((x.op == X_JMP || x.op == X_CBR || x.op == X_BRZ) && x.d < len(labelAt) && labelAt[x.d] >= 0 && labelAt[x.d] < i) {
+            if ((x.op == X_JMP || x.op == X_CBR || x.op == X_BRZ || x.op == X_FCBR) && x.d < len(labelAt) && labelAt[x.d] >= 0 && labelAt[x.d] < i) {
                 depthDiff[labelAt[x.d]] += 1
                 depthDiff[i + 1] -= 1
             }
@@ -1860,6 +2824,7 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
         [int] active = []
         [string] freeCaller = slice(RX_CALLER, 0, len(RX_CALLER))
         [string] freeCallee = slice(RX_CALLEE, 0, len(RX_CALLEE))
+        [string] freeF = slice(RX_FREGS, 0, len(RX_FREGS))
         for v in order {
             var ai = 0
             while (ai < len(active)) {
@@ -1870,12 +2835,44 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
                         freeCaller.push(wa)
                     } else if (contains(RX_CALLEE, wa)) {
                         freeCallee.push(wa)
+                    } else if (startsWith(wa, "xmm")) {
+                        freeF.push(wa)
                     }
                     active[ai] = active[len(active) - 1]
                     pop(active)
                 } else {
                     ai += 1
                 }
+            }
+            if (fl(v)) {
+                if (crosses[v]) {
+                    where[v] = spillSlot()
+                    continue
+                }
+                var fr = fdonor(v, active)
+                if (fr != "") {
+                } else if (len(freeF) > 0) {
+                    fr = freeF[len(freeF) - 1]
+                    pop(freeF)
+                } else {
+                    var fvict = -1
+                    for a in active {
+                        if (startsWith(where[a], "xmm") && (fvict < 0 || weight[a] < weight[fvict])) {
+                            fvict = a
+                        }
+                    }
+                    if (fvict >= 0 && weight[fvict] < weight[v]) {
+                        fr = where[fvict]
+                        where[fvict] = spillSlot()
+                        remove(active, indexOf(active, fvict))
+                    } else {
+                        where[v] = spillSlot()
+                        continue
+                    }
+                }
+                where[v] = fr
+                active.push(v)
+                continue
             }
             var r = donor(v, active)
             if (r != "") {
@@ -1920,7 +2917,33 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
      * range ends there: `t = a + 1` then needs no move. Only for instructions that read their operands before they write
      * the result. The operand leaves `active`.
      */
+    /** For float `v`: the xmm register of the operand its first instruction reads last (see `donor`). */
+    fun fdonor(v: int, active: [int]): string {
+        var at = start[v]
+        if (at < 0 || at >= len(code) || defOf(code[at]) != v) {
+            return ""
+        }
+        var x = code[at]
+        var op = x.op
+        if (op != X_FMOV && op != X_FBIN && op != X_FUN) {
+            return ""
+        }
+        var u = x.b
+        if (u >= 0 && u != v && end[u] == at && fl(u) && (op != X_FBIN || u != x.c)) {
+            var r = where[u]
+            var i = indexOf(active, u)
+            if (i >= 0 && startsWith(r, "xmm")) {
+                remove(active, i)
+                return r
+            }
+        }
+        return ""
+    }
+
     fun donor(v: int, active: [int]): string {
+        if (fl(v)) {
+            return ""
+        }
         var at = start[v]
         if (at < 0 || at >= len(code) || defOf(code[at]) != v) {
             return ""
@@ -2143,7 +3166,7 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             var lead = i == 0 || op == X_LABEL
             if (i > 0) {
                 var pop = code[i - 1].op
-                if (pop == X_JMP || pop == X_CBR || pop == X_BRZ || pop == X_RET) {
+                if (pop == X_JMP || pop == X_CBR || pop == X_BRZ || pop == X_FCBR || pop == X_RET) {
                     lead = true
                 }
             }
@@ -2183,7 +3206,7 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             var sb = -1
             if (last.op == X_JMP) {
                 sa = blockOf[labelAt[last.d]]
-            } else if (last.op == X_CBR || last.op == X_BRZ) {
+            } else if (last.op == X_CBR || last.op == X_BRZ || last.op == X_FCBR) {
                 sa = blockOf[labelAt[last.d]]
                 if (b + 1 < nb) {
                     sb = b + 1
@@ -2337,6 +3360,9 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
         if (x.c >= 0 && x.c < len(late) && late[x.c] >= 0) {
             x.c = late[x.c]
         }
+        if (x.n >= 0 && x.n < len(late) && late[x.n] >= 0) {
+            x.n = late[x.n]
+        }
         for k in 0..nArgs(x) {
             var v = argV(x, k)
             if (v >= 0 && v < len(late) && late[v] >= 0) {
@@ -2374,6 +3400,9 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
 
     fun one(x: RxIns) {
         var op = x.op
+        if ((op == X_MOV || op == X_FMOV || op == X_F2G || op == X_G2F || op == X_ADDR || op == X_I2F || op == X_FUN || op == X_FBIN || op == X_F2I || op == X_FCONST) && x.a >= 0 && start[x.a] == at && end[x.a] == at) {
+            return
+        }
         if (op == X_MOVI) {
             if (end[x.a] > at || start[x.a] < at) {
                 setImm(loc(x.a), x.v)
@@ -2447,6 +3476,9 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             } else {
                 leave()
             }
+        } else if (op == X_ARRLEN && at + 1 < len(code) && code[at + 1].op == X_CBR && code[at + 1].c == x.a && code[at + 1].b != x.a && end[x.a] == at + 1 && isReg(loc(x.b)) && loc(x.b) != "") {
+            memOp = x.a
+            memText = "qword ptr [${loc(x.b)} + 16]"
         } else if (op == X_ARRLEN) {
             var a = inReg(x.b, "rax")
             var d = loc(x.a)
@@ -2493,6 +3525,8 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             movTo(d, r)
         } else if (op == X_GSTORE) {
             e("mov qword ptr [rip + ${globals} + ${8 * x.v}], ${inReg(x.b, "rax")}")
+        } else if (op == X_FLOAD && fl(x.a)) {
+            loadF(x.a, "[${inReg(x.b, "rdx")} + ${x.v}]", x.e)
         } else if (op == X_FLOAD) {
             var base = inReg(x.b, "rdx")
             var d = loc(x.a)
@@ -2501,7 +3535,7 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             movTo(d, r)
         } else if (op == X_FSTORE) {
             var base = inReg(x.b, "rdx")
-            storeAs("[${base} + ${x.v}]", x.e, inReg(x.a, "rax"))
+            storeVal("[${base} + ${x.v}]", x.e, x.a, "rax")
         } else if (op == X_RT) {
             callArgs(x)
             e("call ${sym("burn_" + (symbols[x.s] ?? x.s) + "__b")}${plt()}")
@@ -2514,8 +3548,163 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             newStruct(x)
         } else if (op == X_NEWARR) {
             newArr(x)
+        } else if (op == X_ARRDATA) {
+            var d = loc(x.a)
+            var r = regOr(d)
+            e("mov ${r}, qword ptr [${inReg(x.b, "rax")} + 32]")
+            movTo(d, r)
         } else if (op == X_UOP) {
             uop(x)
+        } else if (op == X_FCONST) {
+            var d = loc(x.a)
+            if (end[x.a] > at || start[x.a] < at) {
+                if (x.k == 0 && startsWith(d, "xmm")) {
+                    e("xorps ${d}, ${d}")
+                } else if (sg(x.a)) {
+                    e("mov eax, ${x.k}")
+                    if (startsWith(d, "xmm")) {
+                        e("movd ${d}, eax")
+                    } else {
+                        e("mov ${m32(d)}, eax")
+                    }
+                } else {
+                    setImm("rax", x.k)
+                    if (startsWith(d, "xmm")) {
+                        e("movq ${d}, rax")
+                    } else {
+                        e("mov ${d}, rax")
+                    }
+                }
+            }
+        } else if (op == X_FMOV) {
+            vmovTo(x.a, loc(x.a), loc(x.b))
+        } else if (op == X_FBIN) {
+            var cl = loc(x.c)
+            if (memOp == x.c) {
+                cl = memText
+                memOp = -1
+            }
+            var r = xmmFor(x.a, cl)
+            vmovTo(x.a, r, loc(x.b))
+            var name = "add"
+            if (x.w == 2) {
+                name = "sub"
+            } else if (x.w == 3) {
+                name = "mul"
+            } else if (x.w == 4) {
+                name = "div"
+            }
+            if (sg(x.a)) {
+                e("${name}ss ${r}, ${m32(cl)}")
+            } else {
+                e("${name}sd ${r}, ${cl}")
+            }
+            vmovTo(x.a, loc(x.a), r)
+        } else if (op == X_FUN) {
+            var r = xmmFor(x.a, "")
+            if (x.w == 1 && sg(x.a)) {
+                var bl = loc(x.b)
+                if (startsWith(bl, "xmm")) {
+                    e("movd eax, ${bl}")
+                } else {
+                    e("mov eax, ${m32(bl)}")
+                }
+                e("xor eax, 2147483648")
+                e("movd ${r}, eax")
+            } else if (x.w == 1) {
+                var bl = loc(x.b)
+                if (startsWith(bl, "xmm")) {
+                    e("movq rax, ${bl}")
+                } else {
+                    e("mov rax, ${bl}")
+                }
+                e("btc rax, 63")
+                e("movq ${r}, rax")
+            } else if (x.w == 2) {
+                e("sqrtsd ${r}, ${loc(x.b)}")
+            } else if (x.w == 3) {
+                e("cvtsd2ss xmm1, ${loc(x.b)}")
+                e("cvtss2sd ${r}, xmm1")
+            } else if (x.w == 4) {
+                e("cvtss2sd ${r}, ${m32(loc(x.b))}")
+            } else {
+                e("cvtsd2ss ${r}, ${loc(x.b)}")
+            }
+            vmovTo(x.a, loc(x.a), r)
+        } else if (op == X_I2F) {
+            var r = xmmFor(x.a, "")
+            var g = inReg(x.b, "rax")
+            e("xorps ${r}, ${r}")
+            e("cvtsi2sd ${r}, ${g}")
+            fmovTo(loc(x.a), r)
+        } else if (op == X_F2I) {
+            var d = loc(x.a)
+            var r = regOr(d)
+            e("cvttsd2si ${r}, ${loc(x.b)}")
+            movTo(d, r)
+        } else if (op == X_F2G) {
+            var d = loc(x.a)
+            var sl = loc(x.b)
+            if (startsWith(sl, "xmm")) {
+                var r = regOr(d)
+                e("movq ${r}, ${sl}")
+                movTo(d, r)
+            } else {
+                movTo(d, sl)
+            }
+        } else if (op == X_G2F) {
+            var d = loc(x.a)
+            var sl = loc(x.b)
+            if (startsWith(d, "xmm")) {
+                if (isReg(sl)) {
+                    e("movq ${d}, ${sl}")
+                } else {
+                    e("movsd ${d}, ${sl}")
+                }
+            } else {
+                movTo(d, sl)
+            }
+        } else if (op == X_FCMPSET) {
+            fcompare(x.b, x.c, x.w)
+            if (x.w == 0) {
+                e("sete al")
+                e("setnp cl")
+                e("and al, cl")
+            } else if (x.w == 1) {
+                e("setne al")
+                e("setp cl")
+                e("or al, cl")
+            } else if (x.w == 2 || x.w == 4) {
+                e("seta al")
+            } else {
+                e("setae al")
+            }
+            e("movzx eax, al")
+            movTo(loc(x.a), "rax")
+        } else if (op == X_FCBR) {
+            fcompare(x.b, x.c, x.w)
+            var target = lname(x.d)
+            var w = x.w
+            var when = x.e == 1
+            if (w == 0 && when || w == 1 && !when) {
+                var skip = coldLabel()
+                e("jp ${skip}")
+                e("je ${target}")
+                out += "${skip}:\n"
+            } else if (w == 0 || w == 1) {
+                e("jp ${target}")
+                e("jne ${target}")
+            } else if (w == 2 || w == 4) {
+                if (when) {
+                    e("ja ${target}")
+                } else {
+                    e("jbe ${target}")
+                }
+            } else if (when) {
+                e("jae ${target}")
+            } else {
+                e("jb ${target}")
+            }
         }
     }
 
@@ -2534,6 +3723,10 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             return
         }
         var b = loc(x.c)
+        if (memOp == x.c) {
+            b = memText
+            memOp = -1
+        }
         if (!isReg(a) && !isReg(b)) {
             e("mov rax, ${a}")
             a = "rax"
@@ -2567,6 +3760,12 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
         var r = "rax"
         if (isReg(d) && d != bsrc) {
             r = d
+        }
+        if (w == B_MUL && x.c < 0) {
+            e("imul ${r}, ${loc(x.b)}, ${bsrc}")
+            overflowJump(x.d)
+            movTo(d, r)
+            return
         }
         movTo(r, loc(x.b))
         var ins = match w {
@@ -2714,14 +3913,55 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
         return "[rdx + rcx + ${off}]"
     }
 
+    /** Like `fieldAt` for an array whose elements' address is in `ptr` and length in `n` (see `pinArrays`). */
+    fun pinnedAt(ptr: int, n: int, idx: int, w: int, off: int, l: int): string {
+        var i = inReg(idx, "rcx")
+        if (l < IN_BOUNDS) {
+            var bad = coldLabel()
+            var nl = loc(n)
+            if (isReg(nl) || isReg(i)) {
+                e("cmp ${i}, ${nl}")
+            } else {
+                e("mov rax, ${nl}")
+                e("cmp ${i}, rax")
+            }
+            e("jae ${bad}")
+            cold += "${bad}:\n    mov rsi, ${i}\n    mov rdx, ${nl}\n    mov edi, ${l}\n    and rsp, -16\n    ${callRt("ErrIndex")}\n    ud2\n"
+        }
+        var p = inReg(ptr, "rdx")
+        if (w == 1 || w == 2 || w == 4 || w == 8) {
+            return "[${p} + ${i}*${w} + ${off}]"
+        }
+        e("imul rcx, ${i}, ${w}")
+        return "[${p} + rcx + ${off}]"
+    }
+
     fun access(x: RxIns) {
         var m = ""
         if (x.c < 0) {
             m = "[${inReg(x.b, "rdx")} + ${x.v}]"
+        } else if (x.s == "p") {
+            m = pinnedAt(x.b, x.n, x.c, x.w, x.v, x.d)
         } else {
             m = fieldAt(x.b, x.c, x.w, x.v, x.d)
         }
         var code = x.e
+        if (x.op == X_LOAD && fl(x.a)) {
+            if (at + 1 < size()) {
+                var nx = insAt(at + 1)
+                if (nx.op == X_FBIN && nx.c == x.a && nx.b != x.a && end[x.a] == at + 1 && (sg(x.a) && x.e == F32 || !sg(x.a) && x.e < 0)) {
+                    memOp = x.a
+                    if (sg(x.a)) {
+                        memText = "dword ptr ${m}"
+                    } else {
+                        memText = "qword ptr ${m}"
+                    }
+                    return
+                }
+            }
+            loadF(x.a, m, code)
+            return
+        }
         if (x.op == X_LOAD) {
             var d = loc(x.a)
             var r = "rax"
@@ -2750,7 +3990,7 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             storeImm(m, code, x.k)
             return
         }
-        storeAs(m, code, inReg(x.a, "rax"))
+        storeVal(m, code, x.a, "rax")
     }
 
     fun storeAs(m: string, code: int, v: string) {
@@ -3018,6 +4258,152 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
         }
     }
 
+    fun fl(v: int): bool {
+        return v >= 0 && v < len(isF) && isF[v]
+    }
+
+    /** Whether float `v` is a float32 kept in single precision. */
+    fun sg(v: int): bool {
+        return v >= 0 && v < len(isS) && isS[v]
+    }
+
+    /** Location `l` as a 4-byte operand when it is in memory. */
+    fun m32(l: string): string {
+        if (startsWith(l, "qword ptr")) {
+            return "dword ptr" + slice(l, 9, len(l))
+        }
+        return l
+    }
+
+    /** Moves a float32 kept in single precision between xmm registers and stack slots. */
+    fun smovTo(to: string, from: string) {
+        if (to == from || to == "") {
+            return
+        }
+        var tx = startsWith(to, "xmm")
+        var fx = startsWith(from, "xmm")
+        if (tx && fx) {
+            e("movaps ${to}, ${from}")
+        } else if (tx || fx) {
+            e("movss ${m32(to)}, ${m32(from)}")
+        } else {
+            e("mov eax, ${m32(from)}")
+            e("mov ${m32(to)}, eax")
+        }
+    }
+
+    /** Moves float `v`'s class of value (single or double) from `from` to `to`. */
+    fun vmovTo(v: int, to: string, from: string) {
+        if (sg(v)) {
+            smovTo(to, from)
+        } else {
+            fmovTo(to, from)
+        }
+    }
+
+    /** Moves a float between xmm registers and stack slots. */
+    fun fmovTo(to: string, from: string) {
+        if (to == from || to == "") {
+            return
+        }
+        var tx = startsWith(to, "xmm")
+        var fx = startsWith(from, "xmm")
+        if (tx && fx) {
+            e("movapd ${to}, ${from}")
+        } else if (tx || fx) {
+            e("movsd ${to}, ${from}")
+        } else {
+            e("mov rax, ${from}")
+            e("mov ${to}, rax")
+        }
+    }
+
+    /** Float `v` in an xmm register: its own, or `scratch` after loading it there. */
+    fun xmmOf(v: int, scratch: string): string {
+        var l = loc(v)
+        if (startsWith(l, "xmm")) {
+            return l
+        }
+        if (sg(v)) {
+            e("movss ${scratch}, ${m32(l)}")
+        } else {
+            e("movsd ${scratch}, ${l}")
+        }
+        return scratch
+    }
+
+    /** The xmm register to compute float `v` in: its own, or xmm0 when it lives on the stack or is `avoid`. */
+    fun xmmFor(v: int, avoid: string): string {
+        var l = loc(v)
+        if (startsWith(l, "xmm") && l != avoid) {
+            return l
+        }
+        return "xmm0"
+    }
+
+    /** Stores virtual register `v` as a field of number code `code` at memory operand `m`. */
+    fun storeVal(m: string, code: int, v: int, scratch: string) {
+        if (fl(v)) {
+            var src = xmmOf(v, "xmm0")
+            if (sg(v)) {
+                if (code == F32) {
+                    e("movss dword ptr ${m}, ${src}")
+                } else {
+                    e("cvtss2sd xmm0, ${src}")
+                    e("movsd qword ptr ${m}, xmm0")
+                }
+            } else if (code == F32) {
+                e("cvtsd2ss xmm0, ${src}")
+                e("movss dword ptr ${m}, xmm0")
+            } else {
+                e("movsd qword ptr ${m}, ${src}")
+            }
+            return
+        }
+        storeAs(m, code, inReg(v, scratch))
+    }
+
+    /** Loads a float field of number code `code` (F32, or -1 for 8 bytes) at memory operand `m` into float `v`. */
+    fun loadF(v: int, m: string, code: int) {
+        var d = loc(v)
+        var r = xmmFor(v, "")
+        if (sg(v)) {
+            e("movss ${r}, dword ptr ${m}")
+            smovTo(d, r)
+            return
+        }
+        if (code == F32) {
+            e("movss ${r}, dword ptr ${m}")
+            e("cvtss2sd ${r}, ${r}")
+        } else {
+            e("movsd ${r}, qword ptr ${m}")
+        }
+        fmovTo(d, r)
+    }
+
+    /** `ucomisd` of floats `a` and `b`, swapped for `<` and `<=` so that every comparison tests `above`. */
+    fun fcompare(a: int, b: int, w: int) {
+        var ra = xmmOf(a, "xmm0")
+        var rb = xmmOf(b, "xmm1")
+        var ins = "ucomisd"
+        if (sg(a)) {
+            ins = "ucomiss"
+        }
+        if (w == 2 || w == 3) {
+            e("${ins} ${rb}, ${ra}")
+        } else {
+            e("${ins} ${ra}, ${rb}")
+        }
+    }
+
+    fun size(): int {
+        return len(code)
+    }
+
+    fun insAt(i: int): RxIns {
+        return code[i]
+    }
+
     fun regOr(d: string): string {
         if (isReg(d) && d != "") {
             return d
@@ -3060,15 +4446,24 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             for r in RX_CALLER {
                 onReg.push([])
             }
+            for r in RX_FREGS {
+                onReg.push([])
+            }
             for v in order {
                 var ri = indexOf(RX_CALLER, where[v])
+                if (ri < 0) {
+                    ri = indexOf(RX_FREGS, where[v])
+                    if (ri >= 0) {
+                        ri += len(RX_CALLER)
+                    }
+                }
                 if (ri >= 0) {
                     onReg[ri].push(v)
                 }
             }
         }
         [string] regs = []
-        for ri in 0..len(RX_CALLER) {
+        for ri in 0..len(onReg) {
             var l = onReg[ri]
             var lo = 0
             var hi = len(l)
@@ -3084,7 +4479,11 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             while (j >= 0 && j >= lo - 3) {
                 var v = l[j]
                 if (end[v] > at || inclusive && end[v] == at) {
-                    regs.push(RX_CALLER[ri])
+                    if (ri < len(RX_CALLER)) {
+                        regs.push(RX_CALLER[ri])
+                    } else {
+                        regs.push(RX_FREGS[ri - len(RX_CALLER)])
+                    }
                     break
                 }
                 j -= 1
@@ -3097,8 +4496,13 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             restore = "    add rsp, 8\n"
         }
         for r in regs {
-            save += "    push ${r}\n"
-            restore = "    pop ${r}\n" + restore
+            if (startsWith(r, "xmm")) {
+                save += "    sub rsp, 8\n    movsd qword ptr [rsp], ${r}\n"
+                restore = "    movsd ${r}, qword ptr [rsp]\n    add rsp, 8\n" + restore
+            } else {
+                save += "    push ${r}\n"
+                restore = "    pop ${r}\n" + restore
+            }
         }
         keepSave = save
         keepRestore = restore
@@ -3207,7 +4611,7 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             if (argV(x, i) < 0) {
                 storeImm(m, code, argImm(x, i))
             } else {
-                storeAs(m, code, inReg(argV(x, i), "rcx"))
+                storeVal(m, code, argV(x, i), "rcx")
             }
         }
         movTo(loc(x.a), "rax")
@@ -3240,13 +4644,21 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
                 w = NUM_WIDTH[x.e]
             }
             for i in 0..n {
-                storeAs("[rdx + ${w * i}]", x.e, inReg(argV(x, i), "rcx"))
+                storeVal("[rdx + ${w * i}]", x.e, argV(x, i), "rcx")
             }
         }
         movTo(loc(x.a), "rax")
     }
 
     fun elem(x: RxIns) {
+        if (x.s == "p") {
+            var m = pinnedAt(x.b, x.n, x.c, x.w, 0, x.d)
+            var pd = loc(x.a)
+            var pr = regOr(pd)
+            e("lea ${pr}, ${m}")
+            movTo(pd, pr)
+            return
+        }
         var a = inReg(x.b, "rdx")
         var i = inReg(x.c, "rcx")
         if (x.d < IN_BOUNDS) {
@@ -3303,12 +4715,11 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
                     e("mov dword ptr ${m}, ${v}")
                 }
             } else {
-                storeAs(m, argCode(x, i), inReg(argV(x, i), "rcx"))
+                storeVal(m, argCode(x, i), argV(x, i), "rcx")
             }
         }
-        var save = "    push rsi\n    push rdi\n    push r8\n    push r9\n    push r10\n    push r11\n"
-        var restore = "    pop r11\n    pop r10\n    pop r9\n    pop r8\n    pop rdi\n    pop rsi\n"
-        cold += "${slow}:\n${save}    mov rax, ${a}\n    inc rcx\n    call burn_cs_ArrReserve\n${restore}    jmp ${retry}\n"
+        keepRegs(true)
+        cold += "${slow}:\n${keepSave}    mov rax, ${a}\n    inc rcx\n    call burn_cs_ArrReserve\n${keepRestore}    jmp ${retry}\n"
     }
 }
 
@@ -3349,13 +4760,32 @@ pub fun rxFunction(c: Checker, f: HFunc, fid: int, t: AsmTarget, symbols: {strin
         }
         return null
     }
-    var cse = shareElems(lw.code, lw.nv)
+    var cse = shareElems(dropDead(lw.code, lw.nv), lw.nv)
     var x = new RxEmit(cse.code, cse.nv, f.params, fid, t, symbols)
+    x.isF = lw.isF
+    x.isS = lw.isS
     x.globals = globals
     x.inlineAlloc = inlineAlloc
     x.shrink()
     x.ranges()
     x.allocate()
+    if (rxWhy && env("BURN_RX_DUMP") == f.name) {
+        for i in 0..len(x.code) {
+            var y = x.code[i]
+            [string] vs = []
+            var dv = defOf(y)
+            if (dv >= 0) {
+                vs.push("def v${dv}=${x.where[dv]} [${x.start[dv]},${x.end[dv]}]")
+            }
+            for k in 0..nUses(y) {
+                var u = useAt(y, k)
+                if (u >= 0) {
+                    vs.push("use v${u}=${x.where[u]} [${x.start[u]},${x.end[u]}]")
+                }
+            }
+            eprint("${i}: op ${y.op} w ${y.w} d ${y.d} | ${join(vs, " ; ")}")
+        }
+    }
     x.emit(f.name)
     for ins in lw.code {
         if (ins.op == X_VPUSH) {
