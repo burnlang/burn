@@ -1518,6 +1518,15 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         return 0
     }
 
+    /**
+     * Whether field value `a` of a new struct can be stored after the struct is allocated instead of being pushed
+     * before: null, a bool, a small constant, or, with `locals`, a local.
+     */
+    fun fieldLate(a: HExpr, locals: bool): bool {
+        var k = a.kind
+        return k is HKind.Null || k is HKind.Bool || constArg(a) || locals && k is HKind.Local
+    }
+
     /** Whether argument `a` can be loaded after the others: a constant, or a local that no argument assigns. */
     fun late(a: HExpr, writes: bool): bool {
         return constArg(a) || !writes && a.kind is HKind.Local
@@ -2534,7 +2543,20 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             popArgs(len(k.args))
         } else if (k is HKind.NewStruct) {
             var n = len(k.args)
-            pushArgs(k.args)
+            var writes = false
+            for a in k.args {
+                if (!fieldLate(a, true) && setsLocal(a)) {
+                    writes = true
+                }
+            }
+            [bool] after = []
+            for a in k.args {
+                var ok = fieldLate(a, !writes)
+                after.push(ok)
+                if (!ok) {
+                    pushArg(a)
+                }
+            }
             var done = l()
             if (!p.library) {
                 inlineStructAlloc(k.ty, n, done)
@@ -2545,9 +2567,29 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             lbl(done)
             var i = n - 1
             while (i >= 0) {
-                e("pop rcx")
-                storeField("rax", fieldPlace(p.checker, k.ty, i), "rcx")
+                if (!after[i]) {
+                    e("pop rcx")
+                    storeField("rax", fieldPlace(p.checker, k.ty, i), "rcx")
+                }
                 i -= 1
+            }
+            for j in 0..n {
+                if (after[j]) {
+                    var a = k.args[j]
+                    var ak = a.kind
+                    if (ak is HKind.Null) {
+                        e("xor ecx, ecx")
+                    } else if (ak is HKind.Bool) {
+                        if (ak.value) {
+                            e("mov ecx, 1")
+                        } else {
+                            e("xor ecx, ecx")
+                        }
+                    } else {
+                        simpleArg("rcx", a)
+                    }
+                    storeField("rax", fieldPlace(p.checker, k.ty, j), "rcx")
+                }
             }
         } else if (k is HKind.GetField) {
             expr(k.obj)
