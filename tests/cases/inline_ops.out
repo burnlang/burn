@@ -1,0 +1,9 @@
+857925 123456789 0
+6 14
+42 2
+runtime error: unexpected null value
+ --> tests/cases/inline_ops.bn:6:12
+  |
+6 |     return xs[i]!! * 2
+  |            ^
+  = help: the value was null; check it with `if (x != null)` instead of using `!!`

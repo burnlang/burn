@@ -2554,7 +2554,11 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             ins = "xor"
         } else if (op is HBinOp.IMul) {
             expr(a)
-            e("imul rax, rax, ${v}")
+            if (v == "2") {
+                e("add rax, rax")
+            } else {
+                e("imul rax, rax, ${v}")
+            }
             overflow(op.loc)
             return true
         } else if (op is HBinOp.ICmp) {
@@ -2705,7 +2709,11 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             e("add rax, rdx")
         }
         if (isMod) {
-            e("imul rax, rax, ${d}")
+            if (k > 0) {
+                e("shl rax, ${k}")
+            } else {
+                e("imul rax, rax, ${d}")
+            }
             e("sub rcx, rax")
             e("mov rax, rcx")
         }
@@ -2748,6 +2756,8 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         } else if (op is HBinOp.WMul) {
             if (startsWith(src, "qword") || startsWith(src, "r")) {
                 e("imul rax, ${src}")
+            } else if (log2Exact(parseInt(src)) > 0) {
+                e("shl rax, ${log2Exact(parseInt(src))}")
             } else {
                 e("imul rax, rax, ${src}")
             }
@@ -4996,6 +5006,38 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     }
 
     fun inlineNum(f: string, args: [HExpr]): bool {
+        if (f == "IAbs" && len(args) == 1) {
+            expr(args[0])
+            e("mov rcx, rax")
+            e("neg rcx")
+            e("cmovns rax, rcx")
+            return true
+        }
+        if (f == "Unwrap" && len(args) == 3 && args[1].kind is HKind.TypeId && args[2].kind is HKind.LocId && idOf(args[1]) <= I32_MAX && idOf(args[2]) <= I32_MAX) {
+            var ok = p.checker.types.kindOf(args[0].ty)
+            if (!(ok is Ty.Optional)) {
+                return false
+            }
+            expr(args[0])
+            var none = l()
+            e("test rax, rax")
+            e("jz ${none}")
+            addCold("${none}:\n    xor edi, edi\n    mov esi, ${idOf(args[1])}\n    mov edx, ${idOf(args[2])}\n    and rsp, -16\n    ${callTarget(rtSym("Unwrap"))}\n    ud2\n")
+            if (p.checker.types.isUnboxed(ok.inner)) {
+                e("mov rax, qword ptr [rax + 16]")
+                return true
+            }
+            var done = l()
+            var slow = l()
+            e("test byte ptr [rax + 2], 1")
+            e("jnz ${done}")
+            e("cmp byte ptr [rip + ${sym("burn_rc_mt")}], 0")
+            e("jne ${slow}")
+            e("inc dword ptr [rax + 12]")
+            lbl(done)
+            addCold("${slow}:\n    call ${stub("Retain")}\n    jmp ${done}\n")
+            return true
+        }
         if (f == "NumWrap") {
             var n = codeArg(args[1])
             if (n < 0) {

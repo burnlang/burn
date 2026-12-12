@@ -1,0 +1,28 @@
+import "std/math"
+
+def struct Cell(v: int) {}
+
+fun pick(xs: [int?], i: int): int {
+    return xs[i]!! * 2
+}
+
+fun name(c: Cell?): int {
+    return c!!.v
+}
+
+fun main() {
+    var t = 0
+    for i in -50..50 {
+        t += abs(i) + abs(i * 3 - 7) + (i % 8) + (i % 4) * 3 + (i % 16)
+        t = t.wrappingMul(5) % 1000003
+        var w = ((i + 50) as uint64).wrappingMul(8) + (i * 3 + 300).wrappingMul(16) as uint64
+        t += (w % 1000) as int
+    }
+    print(t, abs(-123456789), abs(0))
+    [int?] xs = [3, null, 7]
+    print(pick(xs, 0), pick(xs, 2))
+    var c = new Cell(41)
+    [string?] names = ["a" + "b", null]
+    print(name(c) + 1, len(names[0]!!))
+    print(pick(xs, 1))
+}
