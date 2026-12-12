@@ -3466,6 +3466,9 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     }
 
     fun setIndex(obj: HExpr, idx: HExpr, value: HExpr, loc: int): void {
+        if (addInPlace(obj, idx, value, loc)) {
+            return
+        }
         if (stableLocal(obj, value) && stableLocal(idx, value)) {
             expr(value)
             simpleLoad(obj, "rdx")
@@ -3496,6 +3499,111 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             e("movq xmm0, rax\n    cvtsd2ss xmm0, xmm0\n    movss dword ptr [r8 + rcx*4], xmm0")
         }
         indexCold(bad, "rdx", "rcx", loc)
+    }
+
+    /**
+     * `a[i] += k` and `a[i] -= k` on an array of `int` or `int32`, with `a` and `i` locals and `k` a local or a constant:
+     * one bounds check, and the element added to in a register. For `int32` and a constant, the 32-bit overflow flag is
+     * the check that the result still fits.
+     */
+    fun addInPlace(obj: HExpr, idx: HExpr, value: HExpr, where: int): bool {
+        var ok = obj.kind
+        var ik = idx.kind
+        if (!(ok is HKind.Local) || !(ik is HKind.Local)) {
+            return false
+        }
+        var ak = p.checker.types.kindOf(obj.ty)
+        if (!(ak is Ty.Array)) {
+            return false
+        }
+        var elem = packedElem(obj.ty)
+        var fit = -1
+        var fitLoc = NONE
+        var sum = value
+        var vk = value.kind
+        if (elem == I32) {
+            if (!(vk is HKind.Rt) || vk.name != "NumFit" || len(vk.args) != 3) {
+                return false
+            }
+            if (numCodeArg(vk.args[1]) != I32) {
+                return false
+            }
+            fit = I32 + 1
+            fitLoc = locArgOf(vk.args[2])
+            sum = vk.args[0]
+        } else if (elem >= 0 || ak.elem != T_INT) {
+            return false
+        }
+        var sk = sum.kind
+        if (!(sk is HKind.Binary)) {
+            return false
+        }
+        var op = sk.op
+        var ins = ""
+        var at = NONE
+        if (op is HBinOp.IAdd) {
+            ins = "add"
+            at = op.loc
+        } else if (op is HBinOp.ISub) {
+            ins = "sub"
+            at = op.loc
+        } else {
+            return false
+        }
+        var rk = sk.left.kind
+        if (!(rk is HKind.Index) || !sameSimple(rk.obj, obj) || !sameSimple(rk.index, idx)) {
+            return false
+        }
+        var n = imm(sk.right)
+        var right = sk.right.kind
+        if (n == null && !(right is HKind.Local)) {
+            return false
+        }
+        var arr = regLocal(obj)
+        if (arr == "") {
+            e("mov rdx, ${loc(ok.slot)}")
+            arr = "rdx"
+        }
+        var i = regLocal(idx)
+        if (i == "") {
+            e("mov rcx, ${loc(ik.slot)}")
+            i = "rcx"
+        }
+        var bad = l()
+        e("cmp ${i}, qword ptr [${arr} + 16]")
+        e("jae ${bad}")
+        e("mov r8, qword ptr [${arr} + 32]")
+        if (elem == I32 && n != null) {
+            var nofit = l()
+            e("mov eax, dword ptr [r8 + ${i}*4]")
+            e("${ins} eax, ${n}")
+            e("jo ${nofit}")
+            e("mov dword ptr [r8 + ${i}*4], eax")
+            rtCold(nofit, "    movsxd rdi, dword ptr [r8 + ${i}*4]\n    ${ins} rdi, ${n}\n    mov esi, ${fit}\n    mov edx, ${fitLoc}\n", "NumFit")
+        } else if (elem == I32) {
+            var nofit = l()
+            e("movsxd rax, dword ptr [r8 + ${i}*4]")
+            e("${ins} rax, ${loc((right as HKind.Local).slot)}")
+            overflow(at)
+            e("movsxd r9, eax")
+            e("cmp r9, rax")
+            e("jne ${nofit}")
+            e("mov dword ptr [r8 + ${i}*4], eax")
+            rtCold(nofit, "    mov rdi, rax\n    mov esi, ${fit}\n    mov edx, ${fitLoc}\n", "NumFit")
+        } else {
+            var src = ""
+            if (n != null) {
+                src = "${n}"
+            } else {
+                src = loc((right as HKind.Local).slot)
+            }
+            e("mov rax, qword ptr [r8 + ${i}*8]")
+            e("${ins} rax, ${src}")
+            overflow(at)
+            e("mov qword ptr [r8 + ${i}*8], rax")
+        }
+        indexCold(bad, arr, i, where)
+        return true
     }
 
     /** `len` of a string without calling the runtime when it is ASCII, where its length in bytes is its length in characters. */

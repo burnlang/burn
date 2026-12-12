@@ -556,8 +556,12 @@ fun callSite(n: Inliner, e: HExpr, fid: int, args: [HExpr]): HExpr? {
     if (simple || directArg(b.value, args) || directArgs(b.value, args)) {
         reps = args
     } else {
+        var pure = true
         for a in args {
-            if (isConstant(a)) {
+            pure = pure && noWrites(a)
+        }
+        for a in args {
+            if (isConstant(a) || pure && a.kind is HKind.Local) {
                 reps.push(a)
                 continue
             }
