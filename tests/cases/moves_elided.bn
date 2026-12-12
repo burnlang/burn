@@ -1,0 +1,72 @@
+/** Moves out of locals that nothing reads afterwards, and ones that are read again, in loops and branches. */
+var log = ""
+
+def struct Box(name: string) {
+    fun destroy() {
+        log += "~${name} "
+    }
+}
+
+def struct Pair(a: Box?, b: Box?) {}
+
+fun pairOf(x: string, y: string): Pair {
+    var a = new Box(x)
+    var b = new Box(y)
+    return new Pair(a, b)
+}
+
+fun chain(n: int): Pair? {
+    Pair? head = null
+    for i in 0..n {
+        var item = new Box("c${i}")
+        head = new Pair(item, null)
+    }
+    return head
+}
+
+fun branch(flag: bool): Pair {
+    var a = new Box("left")
+    var b = new Box("right")
+    if (flag) {
+        return new Pair(a, null)
+    }
+    return new Pair(b, a)
+}
+
+fun reuse(): string {
+    var a = new Box("first")
+    var p = new Pair(a, null)
+    a = new Box("second")
+    var q = new Pair(a, null)
+    var names = "${p.a?.name} ${q.a?.name}"
+    return names
+}
+
+fun main() {
+    var p = pairOf("x", "y")
+    print(p.a?.name, p.b?.name)
+    p = pairOf("z", "w")
+    print(log)
+    log = ""
+    var c = chain(3)
+    print(c?.a?.name, log)
+    log = ""
+    var l = branch(true)
+    var r = branch(false)
+    print(l.a?.name, r.a?.name, r.b?.name, log)
+    log = ""
+    print(reuse(), log)
+    log = ""
+    var keep = new Box("kept")
+    var holder = new Pair(keep, null)
+    print(keep.name, holder.a?.name)
+    var fs: [fun(): string] = []
+    for i in 0..2 {
+        var b = new Box("f${i}")
+        var pr = new Pair(b, null)
+        fs.push(fun(): string {
+            return pr.a?.name ?? "none"
+        })
+    }
+    print(fs[0](), fs[1](), log)
+}

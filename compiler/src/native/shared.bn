@@ -713,11 +713,44 @@ fun heatE(e: HExpr, w: int, h: Heat): void {
             h.first[slot] = h.at
         }
         h.last[slot] = h.at
+        if (k is HKind.Local) {
+            h.reads[slot] += 1
+        }
+    }
+    if (k is HKind.Seq && moveOf(e) >= 0) {
+        h.moves.push(e)
     }
     for kn in 0..kidCount(e) {
         heatE(kidAt(e, kn), w, h)
     }
     heatL(seqStmts(e), w, h)
+}
+
+/**
+ * The local that `e` moves out of when it is the move `{ t = x; x = null; t }` that lowering writes for the last use of
+ * `x`, or -1.
+ */
+fun moveOf(e: HExpr): int {
+    var k = e.kind
+    if (!(k is HKind.Seq) || len(k.stmts) != 2) {
+        return -1
+    }
+    var a = k.stmts[0]
+    var b = k.stmts[1]
+    var v = k.value.kind
+    if (!(a is HStmt.Eval) || !(b is HStmt.Eval) || !(v is HKind.Local)) {
+        return -1
+    }
+    var ak = a.value.kind
+    var bk = b.value.kind
+    if (!(ak is HKind.SetLocal) || ak.slot != v.slot || !(bk is HKind.SetLocal) || !(bk.value.kind is HKind.Null)) {
+        return -1
+    }
+    var from = ak.value.kind
+    if (!(from is HKind.Local) || from.slot != bk.slot) {
+        return -1
+    }
+    return from.slot
 }
 
 fun heatL(l: [HStmt], w: int, h: Heat): bool {
@@ -757,9 +790,13 @@ fun heatS(s: HStmt, w: int, h: Heat): bool {
     return false
 }
 
-/** How much each local is used, weighted by loop depth, and the first and last top-level statement that uses it. */
-def struct Heat(heat: [int], first: [int], last: [int]) {
+/**
+ * How much each local is used, weighted by loop depth, the first and last top-level statement that uses it, how often
+ * it is read, and the moves out of locals (see `moveOf`).
+ */
+def struct Heat(heat: [int], first: [int], last: [int], reads: [int]) {
     int at = 0
+    [HExpr] moves = []
 }
 
 /** Which locals the function `hotLocals` last looked at reads or writes; empty when it could not tell. */
@@ -767,7 +804,8 @@ pub var slotsUsed: [bool] = []
 
 /**
  * Which of `max` saved registers each local of `f` keeps, or -1: the hottest locals by how deep in loops they are
- * used, and only locals used in loops. Locals whose uses lie in different top-level statements of the body, like two
+ * used, and only locals used in loops. Also turns each move out of a local that nothing else reads, not even a
+ * release, into a plain read of the local: after it the local is never looked at, so it need not be cleared. Locals whose uses lie in different top-level statements of the body, like two
  * loops one after the other, can share a register. All -1 for functions with inline assembly, which reads locals
  * from the stack.
  */
@@ -775,22 +813,35 @@ pub fun hotLocals(types: Types, f: HFunc, max: int): [int] {
     [int] heat = []
     [int] first = []
     [int] last = []
+    [int] reads = []
     [int] reg = []
     for t in f.locals {
         heat.push(0)
         first.push(-1)
         last.push(-1)
+        reads.push(0)
         reg.push(-1)
     }
     slotsUsed = []
     if (f.external != null) {
         return reg
     }
-    var h = new Heat(heat, first, last)
+    var h = new Heat(heat, first, last, reads)
     for i in 0..len(f.body) {
         h.at = i
         if (heatS(f.body[i], 1, h)) {
             return reg
+        }
+    }
+    for m in h.moves {
+        var x = moveOf(m)
+        var mk = m.kind
+        if (x < len(reads) && reads[x] == 1 && mk is HKind.Seq) {
+            var t = mk.value.kind
+            if (t is HKind.Local && t.slot < len(heat)) {
+                heat[t.slot] = 0
+            }
+            m.kind = HKind.Local(x)
         }
     }
     [int] hot = []
