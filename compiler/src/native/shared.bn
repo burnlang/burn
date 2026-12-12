@@ -444,12 +444,15 @@ pub fun packedIndex(c: Checker, ty: int): int {
 
 /**
  * The places of the fields of a packed record, then its size in bytes: the fields that take 8 bytes first, in order,
- * then the sized ones in order, each at a multiple of its size. The runtime lays them out the same way (`recordSlots`).
+ * then the sized ones in order, each at a multiple of its size. A record is rounded up to 8 bytes, a `def value` only
+ * to its largest field, which is what an array of them steps by: three `int32` fields take 12 bytes. The runtime
+ * lays them out the same way (`recordSlots`).
  */
 pub fun packedLayout(c: Checker, ri: int): [FieldPlace] {
     var r = c.types.records[ri]
     [FieldPlace] out = []
     var at = 16
+    var align = 1
     for f in r.fields {
         out.push(FieldPlace { at: 0, code: sizedCode(c, f.ty) })
     }
@@ -457,6 +460,7 @@ pub fun packedLayout(c: Checker, ri: int): [FieldPlace] {
         if (p.code < 0) {
             p.at = at
             at += 8
+            align = 8
         }
     }
     for p in out {
@@ -465,10 +469,16 @@ pub fun packedLayout(c: Checker, ri: int): [FieldPlace] {
             at = (at + size - 1) & -size
             p.at = at
             at += size
+            if (size > align) {
+                align = size
+            }
         }
     }
-    at = (at + 7) & -8
-    if (at < 24) {
+    if (!r.isValue) {
+        align = 8
+    }
+    at = (at + align - 1) & -align
+    if (at < 24 && (!r.isValue || at == 16)) {
         at = 24
     }
     out.push(FieldPlace { at: at, code: -1 })

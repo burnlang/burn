@@ -116,4 +116,61 @@ fun heldFields() {
     print(t)
     print(ms[5999].c)
     print(ms[4001].d)
+    oddSizes()
+}
+
+def value Three {
+    int32 a
+    int32 b
+    int32 c
+}
+
+def value Small {
+    int16 s
+    int8 t
+}
+
+def value Octet {
+    uint8 v
+}
+
+def value Mixed5 {
+    float32 f
+    int8 g
+}
+
+fun oddSizes() {
+    [Three] ts = []
+    [Small] ss = []
+    [Octet] bs = []
+    [Mixed5] ms = []
+    for i in 0..1000 {
+        ts.push(Three { a: i as int32, b: (i * 2) as int32, c: (-i) as int32 })
+        ss.push(Small { s: (i - 500) as int16, t: (i % 100 - 50) as int8 })
+        bs.push(Octet { v: (i % 256) as uint8 })
+        ms.push(Mixed5 { f: (i as float32) / (4.0 as float32), g: (i % 7) as int8 })
+    }
+    for &t in ts {
+        t.b = t.b + t.a
+    }
+    var copy = ts[999]
+    copy.c = 1
+    ts[3] = copy
+    var x = 0
+    for t in ts {
+        x += (t.a as int) * 3 + (t.b as int) * 5 + (t.c as int) * 7
+    }
+    var y = 0
+    for &s in ss {
+        y += (s.s as int) * 11 + (s.t as int)
+    }
+    var z = 0
+    for b in bs {
+        z += b.v as int
+    }
+    var w = 0.0
+    for m in ms {
+        w += (m.f as float) * ((m.g as int) as float)
+    }
+    print("${x} ${y} ${z} ${w} ${ts[3].c} ${ts[999].c} ${len(ts)}")
 }
