@@ -90,6 +90,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     [string] fpromo = []
     int heldSlot = -1
     int nullSlot = -1
+    int pushRewrites = 0
     int pinSlot = -1
     string nullStore = ""
     string heldStore = ""
@@ -528,6 +529,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         nullSlot = -1
         dropNullReleases(f)
         dropDeadInits(f)
+        f.body = directValuePushes(f.body)
         localTys = f.locals
         regs = []
         for i in 0..n {
@@ -815,6 +817,80 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         for s in ss {
             stmt(s)
         }
+    }
+
+    /** `l` with every push of a `def value` literal through a temporary written as the push of the literal (see `valuePushTemp`). */
+    fun directValuePushes(l: [HStmt]): [HStmt] {
+        [HStmt] out = []
+        var i = 0
+        var before = pushRewrites
+        while (i < len(l)) {
+            var direct = valuePushTemp(l, i)
+            if (direct != null) {
+                out.push(HStmt.Eval(direct))
+                pushRewrites += 1
+                i += 3
+                continue
+            }
+            var s = l[i]
+            var inner = pushRewrites
+            if (s is HStmt.If) {
+                var a = directValuePushes(s.then)
+                var b = directValuePushes(s.els)
+                if (pushRewrites != inner) {
+                    s = HStmt.If(s.cond, a, b)
+                }
+            } else if (s is HStmt.Loop) {
+                var a = directValuePushes(s.body)
+                if (pushRewrites != inner) {
+                    s = HStmt.Loop(s.cond, a, s.step)
+                }
+            }
+            out.push(s)
+            i += 1
+        }
+        if (pushRewrites == before) {
+            return l
+        }
+        return out
+    }
+
+    /**
+     * For `ss[i]` that pushes a `def value` literal onto an array local through a temporary `t`, followed by the release
+     * of `t` and `t = null`: the push of the literal itself. The inline push copies the fields straight into the array
+     * and never makes the temporary, so its release and clearing are left out. Otherwise null.
+     */
+    fun valuePushTemp(ss: [HStmt], i: int): HExpr? {
+        if (i + 2 >= len(ss)) {
+            return null
+        }
+        var s = ss[i]
+        var r = ss[i + 1]
+        var z = ss[i + 2]
+        if (!(s is HStmt.Eval) || !(r is HStmt.Eval) || !(z is HStmt.Eval)) {
+            return null
+        }
+        var k = s.value.kind
+        if (!(k is HKind.Rt) || k.name != "ArrPush" || len(k.args) != 2 || !(k.args[0].kind is HKind.Local)) {
+            return null
+        }
+        var v = k.args[1].kind
+        if (!(v is HKind.SetLocal) || !(v.value.kind is HKind.NewStruct)) {
+            return null
+        }
+        var ak = p.checker.types.kindOf(k.args[0].ty)
+        if (!(ak is Ty.Array) || !isValueRecord(p.checker, ak.elem)) {
+            return null
+        }
+        var rk = r.value.kind
+        var zk = z.value.kind
+        if (!(rk is HKind.Release) || !(rk.value.kind is HKind.Local) || (rk.value.kind as HKind.Local).slot != v.slot) {
+            return null
+        }
+        if (!(zk is HKind.SetLocal) || zk.slot != v.slot || !(zk.value.kind is HKind.Null)) {
+            return null
+        }
+        return hexpr(HKind.Rt("ArrPush", [k.args[0], v.value]), s.value.ty)
     }
 
     fun inPlace(x: HExpr): bool {
