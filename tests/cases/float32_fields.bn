@@ -39,6 +39,34 @@ fun twoArrays(a: [P], b: [P]) {
     }
 }
 
+def value Q {
+    float32 a
+    float32 b
+    float32 c
+}
+
+fun chains() {
+    [Q] qs = []
+    for i in 0..6 {
+        qs.push(Q { a: i as float32, b: 1.5, c: -2.0 })
+    }
+    for &q in qs {
+        q.a = q.a + q.b
+        q.b = q.a + q.b
+        q.c = q.b + q.a
+        q.a = q.c * q.a
+        q.b = -q.b
+        q.c = q.c - q.c
+        q.a = q.b + q.a
+        if (q.a < q.b) {
+            q.c = q.a + q.b
+        }
+    }
+    for q in qs {
+        print("${q.a} ${q.b} ${q.c}")
+    }
+}
+
 fun main() {
     [P] ps = []
     for i in 0..7 {
@@ -58,4 +86,5 @@ fun main() {
     for p in ps {
         print("${p.x} ${p.y} ${p.vy}")
     }
+    chains()
 }
