@@ -1,0 +1,44 @@
+import "std/json"
+import "std/math"
+
+fun mix(x: uint64): uint64 {
+    var v = x ^ (x >>> 33)
+    v = v.wrappingMul(18397679294719823053 as uint64)
+    v = v ^ (v >>> 29)
+    return v
+}
+
+def struct Rec(id: uint64, name: string) {}
+
+fun main() {
+    uint64 big = 18446744073709551615
+    uint64 half = big / 2
+    print(big, half, big % 1000, half + 1, big - half)
+    var h = mix(12345)
+    print(h, h % 97, h >> 60, h << 3, ~h, h & 255, h | 1, h ^ h)
+    uint32 small = 4000000000
+    uint64 wide = small
+    print(wide == 4000000000, wide + 1, wide * 4000000000)
+    print(big as float, (big / 3) as float, (h % 1000) as int, (5 as uint64) as int32)
+    print(min(h, big), max(h, 3 as uint64), h > big, h < big, h == h, h != big)
+    {uint64: string} m = {}
+    m[h] = "h"
+    m[big] = "big"
+    m[wide] = "wide"
+    m[4000000000] = "again"
+    print(len(m), m[h] ?? "?", m[4000000000] ?? "?", has(m, big))
+    [uint64] xs = [big, 0, h, 7, half]
+    sort(xs)
+    print(xs, indexOf(xs, h), contains(xs, 7 as uint64))
+    var r = new Rec(big, "max")
+    print(r, toJSON(xs))
+    print(wrappingAdd(big, 2 as uint64), wrappingSub(0 as uint64, 1 as uint64), (3.9e18 as uint64))
+    var t = 0
+    uint64 s = 1
+    for i in 0..70 {
+        s = mix(s + (i as uint64))
+        t += (s % 1000) as int
+    }
+    print(t, s)
+    print(big + 1)
+}

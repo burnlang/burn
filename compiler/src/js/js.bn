@@ -323,7 +323,7 @@ priv def struct Gen(c: Checker, p: HProgram) {
             return "(!${x})"
         }
         if (ty == T_U64) {
-            return "$u($bit(\"~\", ${x}, 0, 0))"
+            return "$bitU(\"~\", ${x}, 0, 0)"
         }
         return "$bit(\"~\", ${x}, 0, 0)"
     }
@@ -345,7 +345,16 @@ priv def struct Gen(c: Checker, p: HProgram) {
             } else if (op is HBinOp.UShr) {
                 l = op.loc
             }
-            return "$u($bit(${jsStr(sym)}, ${a}, ${b}, ${l}))"
+            return "$bitU(${jsStr(sym)}, ${a}, ${b}, ${l})"
+        }
+        if (u && (op is HBinOp.WAdd || op is HBinOp.WSub || op is HBinOp.WMul)) {
+            var w = "*"
+            if (op is HBinOp.WAdd) {
+                w = "+"
+            } else if (op is HBinOp.WSub) {
+                w = "-"
+            }
+            return "$wrapU(${jsStr(w)}, ${a}, ${b})"
         }
         return match op {
             HBinOp.UCmp(k) => "(${a} ${cmpOp(k)} ${b})"
@@ -451,7 +460,7 @@ priv def struct Gen(c: Checker, p: HProgram) {
 
     fun intText(v: int, ty: int): string {
         if (ty == T_U64) {
-            return unsignedText(v)
+            return "${unsignedText(v)}n"
         }
         if (v < 0) {
             return "(${v})"
@@ -462,6 +471,20 @@ priv def struct Gen(c: Checker, p: HProgram) {
     fun binaryOf(op: HBinOp, left: HExpr, right: HExpr, ty: int): string {
         var a = expr(left)
         var b = expr(right)
+        if (left.ty == T_U64 || right.ty == T_U64) {
+            var k = Cmp.Lt
+            if (op is HBinOp.ICmp) {
+                k = op.cmp
+            } else if (op is HBinOp.UCmp) {
+                k = op.cmp
+            }
+            if ((op is HBinOp.ICmp || op is HBinOp.UCmp) && (k == Cmp.Eq || k == Cmp.Ne)) {
+                if (k == Cmp.Eq) {
+                    return "(${a} == ${b})"
+                }
+                return "(${a} != ${b})"
+            }
+        }
         return binary(op, a, b, ty)
     }
 
