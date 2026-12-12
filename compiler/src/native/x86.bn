@@ -4354,19 +4354,20 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
                 }
                 e("movabs rdx, ${sm[1]}")
                 e("mul rdx")
-                e("mov rax, rdx")
                 if (sm[2] > 0) {
-                    e("shr rax, ${sm[2]}")
+                    e("shr rdx, ${sm[2]}")
                 }
                 if (mod) {
                     if (d <= I32_MAX) {
-                        e("imul rax, rax, ${d}")
+                        e("imul rdx, rdx, ${d}")
                     } else {
-                        e("movabs rdx, ${d}")
-                        e("imul rax, rdx")
+                        e("movabs rax, ${d}")
+                        e("imul rdx, rax")
                     }
-                    e("sub rcx, rax")
+                    e("sub rcx, rdx")
                     e("mov rax, rcx")
+                } else {
+                    e("mov rax, rdx")
                 }
                 return
             }
