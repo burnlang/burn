@@ -702,6 +702,21 @@ pub fun globalsData(p: NativeProgram, name: string, prefix: string): string {
 fun heatE(e: HExpr, w: int, h: Heat): void {
     var k = e.kind
     var slot = -1
+    if (k is HKind.Rt && k.name == "ArrPush" && len(k.args) == 2 && k.args[0].kind is HKind.Local) {
+        var vk = k.args[1].kind
+        if (vk is HKind.SetLocal && vk.value.kind is HKind.NewStruct && vk.slot < len(h.heat)) {
+            var ak = h.types.kindOf(k.args[0].ty)
+            if (ak is Ty.Array && h.types.kindOf(ak.elem) is Ty.Record) {
+                var rk = h.types.kindOf(ak.elem) as Ty.Record
+                if (h.types.records[rk.index].isValue) {
+                    h.pushes[vk.slot] += 1
+                    heatE(k.args[0], w, h)
+                    heatE(vk.value, w, h)
+                    return
+                }
+            }
+        }
+    }
     if (k is HKind.Local) {
         slot = k.slot
     } else if (k is HKind.SetLocal) {
@@ -725,6 +740,7 @@ fun heatE(e: HExpr, w: int, h: Heat): void {
         }
     }
     if (slot >= 0 && slot < len(h.heat)) {
+        h.other[slot] += 1
         h.heat[slot] += w
         if (h.first[slot] < 0) {
             h.first[slot] = h.at
@@ -811,10 +827,17 @@ fun heatS(s: HStmt, w: int, h: Heat): bool {
  * How much each local is used, weighted by loop depth, the first and last top-level statement that uses it, how often
  * it is read, and the moves out of locals (see `moveOf`).
  */
-def struct Heat(heat: [int], first: [int], last: [int], reads: [int]) {
+def struct Heat(types: Types, heat: [int], first: [int], last: [int], reads: [int], pushes: [int], other: [int]) {
     int at = 0
     [HExpr] moves = []
 }
+
+/**
+ * Which locals of the function `hotLocals` last looked at only ever hold a `def value` literal on its way into an
+ * array by `push` (and null otherwise): x86-64 writes such a literal straight into the array, so the local is never
+ * really set, and its clearing and releases can be left out.
+ */
+pub var phantomSlots: [bool] = []
 
 /** Which locals the function `hotLocals` last looked at reads or writes; empty when it could not tell. */
 pub var slotsUsed: [bool] = []
@@ -840,10 +863,17 @@ pub fun hotLocals(types: Types, f: HFunc, max: int): [int] {
         reg.push(-1)
     }
     slotsUsed = []
+    phantomSlots = []
     if (f.external != null) {
         return reg
     }
-    var h = new Heat(heat, first, last, reads)
+    [int] pushes = []
+    [int] other = []
+    for t in f.locals {
+        pushes.push(0)
+        other.push(0)
+    }
+    var h = new Heat(types, heat, first, last, reads, pushes, other)
     for i in 0..len(f.body) {
         h.at = i
         if (heatS(f.body[i], 1, h)) {
@@ -859,6 +889,14 @@ pub fun hotLocals(types: Types, f: HFunc, max: int): [int] {
                 heat[t.slot] = 0
             }
             m.kind = HKind.Local(x)
+        }
+    }
+    phantomSlots = []
+    for i in 0..len(heat) {
+        var ph = pushes[i] > 0 && other[i] == 0
+        phantomSlots.push(ph)
+        if (ph) {
+            heat[i] = 0
         }
     }
     [int] hot = []

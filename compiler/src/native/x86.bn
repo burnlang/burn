@@ -1077,6 +1077,12 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         if (len(fcKeys) > 0 && !fcSafe(s)) {
             fcClear()
         }
+        if (len(phantomSlots) > 0 && s is HStmt.Eval) {
+            var pk = s.value.kind
+            if (pk is HKind.SetLocal && pk.value.kind is HKind.Null && phantom(pk.slot) || pk is HKind.Release && pk.value.kind is HKind.Local && phantom((pk.value.kind as HKind.Local).slot)) {
+                return
+            }
+        }
         if (s is HStmt.Eval) {
             var sv = s.value.kind
             if (sv is HKind.Rt && sv.name == "RefSet") {
@@ -3087,7 +3093,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         }
         var k = x.kind
         if (k is HKind.SetLocal) {
-            if (k.slot == nullSlot && k.value.kind is HKind.Null) {
+            if ((k.slot == nullSlot || phantom(k.slot)) && k.value.kind is HKind.Null) {
                 e("xor eax, eax")
                 return
             }
@@ -3283,8 +3289,13 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         } else if (k is HKind.SetIndex) {
             setIndex(k.obj, k.index, k.value, k.loc)
         } else if (k is HKind.ArrLen) {
-            expr(k.value)
-            e("mov rax, qword ptr [rax + 16]")
+            var ar = regLocal(k.value)
+            if (ar != "") {
+                e("mov rax, qword ptr [${ar} + 16]")
+            } else {
+                expr(k.value)
+                e("mov rax, qword ptr [rax + 16]")
+            }
         } else if (k is HKind.BoxVal) {
             expr(k.value)
             e("mov rax, qword ptr [rax + 16]")
@@ -3743,7 +3754,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             }
             i -= 1
         }
-        if (temp >= 0) {
+        if (temp >= 0 && !phantom(temp)) {
             e("mov ${loc(temp)}, 0")
             knownNull(temp)
         }
@@ -3817,6 +3828,11 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     }
 
     /** Notes that local `slot` was just set to null, so that releasing it or setting it to null again can be left out. */
+    /** Whether local `slot` is one of the `phantomSlots` of the function being generated. */
+    fun phantom(slot: int): bool {
+        return slot < len(phantomSlots) && phantomSlots[slot]
+    }
+
     fun knownNull(slot: int) {
         nullSlot = slot
         nullStore = "mov ${loc(slot)},"
@@ -3824,7 +3840,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
 
     fun release(value: HExpr): void {
         var vk = value.kind
-        if (vk is HKind.Local && vk.slot == nullSlot) {
+        if (vk is HKind.Local && (vk.slot == nullSlot || phantom(vk.slot))) {
             return
         }
         expr(value)
