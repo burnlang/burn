@@ -240,6 +240,9 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
                 raxIs = after
                 return
             }
+            if (len(s) == 12 && s == "mov rcx, rax" && held == "mov rax, rcx") {
+                return
+            }
             if (capture > 0) {
                 buf += "    "
                 buf += held
@@ -1001,6 +1004,19 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             return false
         }
         var v = k.value.kind
+        if (v is HKind.Local && k.slot != nullSlot) {
+            var src = loc(v.slot)
+            if (!startsWith(src, "qword") && x.ty != T_FLOAT) {
+                if (src != loc(k.slot)) {
+                    e("mov ${loc(k.slot)}, ${src}")
+                }
+                return true
+            }
+        }
+        if (v is HKind.Int && k.slot != nullSlot && v.value >= I32_MIN && v.value <= I32_MAX) {
+            e("mov ${loc(k.slot)}, ${v.value}")
+            return true
+        }
         if (!(v is HKind.Binary)) {
             return false
         }
