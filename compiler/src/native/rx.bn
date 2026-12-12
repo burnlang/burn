@@ -1,0 +1,3102 @@
+/**
+ * The register-allocating x86-64 code generator: a function is turned into a list of simple instructions over
+ * virtual registers (`RxIns`), the live range of every virtual register is worked out, and linear-scan allocation
+ * gives each one a machine register or, when none is free, a stack slot. Values that live across a call get the
+ * registers that calls keep (rbx, r12 to r15); the others get the ones calls change (rsi, rdi, r8 to r11), so a
+ * function that calls nothing saves no register at all. rax, rcx and rdx stay free for the instructions themselves.
+ *
+ * It follows the calling convention of `x86.bn` (arguments in rdi, rsi, rdx, rcx, r8 and r9, the result in rax), so
+ * the two generators mix function by function: `rxFunction` gives null for a function that uses something it does
+ * not handle yet, and `x86.bn` generates that one itself.
+ */
+import "std/process"
+import "../check/check.bn"
+import "../check/hir.bn"
+import "../check/types.bn"
+import "../check/wide.bn"
+import "../lower/borrow.bn"
+import "../vm/bits.bn"
+import "../vm/runtime.bn"
+import "meta.bn"
+import "shared.bn"
+
+/** `a = v` (`v` the constant). */
+priv const X_MOVI = 1
+/** `a = b`. */
+priv const X_MOV = 2
+/** `a = b <w> c`, or `a = b <w> v` when `c` is -1; `d` is the location an overflow reports, or `NONE`. */
+priv const X_BIN = 3
+/** `a = <w> b`, with `d` as for `X_BIN`. */
+priv const X_UN = 4
+/** `a = 1` when `b <cc w> c` holds (`c` -1: the constant `v`), else 0; `e` is 1 for an unsigned comparison. */
+priv const X_CMPSET = 5
+/** Jumps to label `d` when `b <cc w> c` holds (`c` -1: the constant `v`); `e` is 1 for an unsigned comparison. */
+priv const X_CBR = 6
+/** Jumps to label `d`. */
+priv const X_JMP = 7
+/** Label `d`. */
+priv const X_LABEL = 8
+/** `a = f(xs...)`, `f` being function `d`. */
+priv const X_CALL = 9
+/** Returns `b`. */
+priv const X_RET = 10
+/**
+ * `a` = field of element `c` of the array in `b`, `w` bytes per element, at offset `v` with number code `e`
+ * (-1: 8 bytes), after checking the index against the length (reporting location `d`).
+ */
+priv const X_LOAD = 11
+/** Stores `a` into the field of element `c` of the array in `b`, laid out as for `X_LOAD`. */
+priv const X_STORE = 12
+/** `a` = the length of the array in `b`. */
+priv const X_ARRLEN = 13
+/** `a = b` after checking that `b` fits number code `w`, reporting location `d` through runtime function `s`. */
+priv const X_FIT = 14
+/** `a` = `b` cut to number code `w`. */
+priv const X_WRAP = 15
+/** Pushes onto the array in `b` an element of `w` bytes with the fields in `xs` (see `arg` and `place`). */
+priv const X_VPUSH = 16
+/** Jumps to label `d` when `b` is not 0 (`w` 1) or is 0 (`w` 0). */
+priv const X_BRZ = 17
+/**
+ * `a` = the address of element `c` of the array in `b`, `w` bytes per element, after checking the index (reporting
+ * location `d`); an `X_LOAD` or `X_STORE` whose `c` is -1 then takes its field from the address in `b`.
+ */
+priv const X_ELEM = 18
+/** `a` = the address of symbol `s`. */
+priv const X_ADDR = 19
+/** `a` = global `v`. */
+priv const X_GLOAD = 20
+/** Global `v` = `b`. */
+priv const X_GSTORE = 21
+/** `a` = the field at offset `v`, number code `e` (-1: 8 bytes), of the object in `b`. */
+priv const X_FLOAD = 22
+/** The field at offset `v`, number code `e`, of the object in `b` = `a`. */
+priv const X_FSTORE = 23
+/** `a` = runtime function `s` called with `xs`; a call like `X_CALL`. */
+priv const X_RT = 24
+/**
+ * `a` = a new struct of type `d` with `w` fields, number `v` of bytes in use, the fields in `xs` (see `arg` and
+ * `place`). Allocates inline; the slow path keeps the registers.
+ */
+priv const X_NEWSTRUCT = 25
+/** `a` = a new array of type `d` holding `xs`, elements of code `e` (-1: 8 bytes); keeps the registers. */
+priv const X_NEWARR = 26
+/** Adds a reference to the object in `b` (which may be null). */
+priv const X_RETAIN = 27
+/** Drops a reference to the object in `b` (which may be null), freeing it at 0. */
+priv const X_RELEASE = 28
+/**
+ * `a` = operation `s` on `b` (in rax) and `c` (in rcx; -1 when it takes one operand), with constant `v`, number code
+ * `e` and source location `d`: `uint64` arithmetic, conversions with checks, `abs` and unwrapping.
+ */
+priv const X_UOP = 29
+
+priv const B_ADD = 1
+priv const B_SUB = 2
+priv const B_MUL = 3
+priv const B_AND = 4
+priv const B_OR = 5
+priv const B_XOR = 6
+priv const B_SHL = 7
+priv const B_SAR = 8
+priv const B_SHR = 9
+priv const B_DIV = 10
+priv const B_MOD = 11
+
+priv const U_NEG = 1
+priv const U_NOT = 2
+priv const U_BITNOT = 3
+
+priv const SIGNED_CC = ["e", "ne", "l", "le", "g", "ge"]
+priv const UNSIGNED_CC = ["e", "ne", "b", "be", "a", "ae"]
+priv const INVERSE_CC = [1, 0, 5, 4, 3, 2]
+
+/** The registers of the first six arguments. */
+priv const RX_ARGS = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"]
+/** The registers that calls change and that hold values. */
+priv const RX_CALLER = ["rsi", "rdi", "r8", "r9", "r10", "r11"]
+/** The registers that calls keep. */
+priv const RX_CALLEE = ["rbx", "r12", "r13", "r14", "r15"]
+
+pub def type RxIns {
+    int op
+    int a
+    int b
+    int c
+    int d
+    int e
+    int v
+    int w
+    int k
+    string s
+    [int] xs
+}
+
+/** The lists of an instruction that has none; never changed. */
+priv var rxNone: [int] = []
+
+priv fun ins(op: int): RxIns {
+    return RxIns { op: op, a: -1, b: -1, c: -1, d: -1, e: 0, v: 0, w: 0, k: 0, s: "", xs: rxNone }
+}
+
+/**
+ * Adds an argument or field to `x`: virtual register `v`, or -1 with constant `imm`. Each takes four entries of
+ * `x.xs`: the register, the constant, and for fields the offset and number code (set with `place`).
+ */
+priv fun arg(x: RxIns, v: int, imm: int) {
+    x.xs.push(v)
+    x.xs.push(imm)
+    x.xs.push(0)
+    x.xs.push(0)
+}
+
+/** Sets the offset and number code of the last field added to `x`. */
+priv fun place(x: RxIns, at: int, code: int) {
+    var n = len(x.xs)
+    x.xs[n - 2] = at
+    x.xs[n - 1] = code
+}
+
+/** How many arguments or fields `x` has. */
+priv fun nArgs(x: RxIns): int {
+    return len(x.xs) >> 2
+}
+
+priv fun argV(x: RxIns, i: int): int {
+    return x.xs[4 * i]
+}
+
+priv fun argImm(x: RxIns, i: int): int {
+    return x.xs[4 * i + 1]
+}
+
+priv fun argAt(x: RxIns, i: int): int {
+    return x.xs[4 * i + 2]
+}
+
+priv fun argCode(x: RxIns, i: int): int {
+    return x.xs[4 * i + 3]
+}
+
+/** An instruction with lists of its own, for calls, pushes and new structs and arrays. */
+priv fun insL(op: int): RxIns {
+    return RxIns { op: op, a: -1, b: -1, c: -1, d: -1, e: 0, v: 0, w: 0, k: 0, s: "", xs: [] }
+}
+
+priv fun ccIndex(k: Cmp): int {
+    return match k {
+        Cmp.Eq => 0
+        Cmp.Ne => 1
+        Cmp.Lt => 2
+        Cmp.Le => 3
+        Cmp.Gt => 4
+        Cmp.Ge => 5
+    }
+}
+
+/** The 32-, 16- and 8-bit names of 64-bit register `r`. */
+priv fun sub32(r: string): string {
+    return match r {
+        "rax" => "eax"
+        "rbx" => "ebx"
+        "rcx" => "ecx"
+        "rdx" => "edx"
+        "rsi" => "esi"
+        "rdi" => "edi"
+        else => "${r}d"
+    }
+}
+
+priv fun sub16(r: string): string {
+    return match r {
+        "rax" => "ax"
+        "rbx" => "bx"
+        "rcx" => "cx"
+        "rdx" => "dx"
+        "rsi" => "si"
+        "rdi" => "di"
+        else => "${r}w"
+    }
+}
+
+priv fun sub8(r: string): string {
+    return match r {
+        "rax" => "al"
+        "rbx" => "bl"
+        "rcx" => "cl"
+        "rdx" => "dl"
+        "rsi" => "sil"
+        "rdi" => "dil"
+        else => "${r}b"
+    }
+}
+
+/** Turns the body of one function into `RxIns`; `ok` turns false at the first thing it does not handle. */
+def struct RxLower(c: Checker, f: HFunc) {
+    [RxIns] code = []
+    int nv = 0
+    int labels = 0
+    bool ok = true
+    string why = ""
+    [int] localV = []
+    [int] conts = []
+    [int] ends = []
+
+    [int] sets = []
+    [bool] isNull = []
+    [int] nullSlots = []
+    bool nestedSets = false
+    [int] constVal = []
+
+    fun start() {
+        for i in 0..len(f.locals) {
+            localV.push(newV())
+            isNull.push(false)
+            sets.push(0)
+            constVal.push(0)
+        }
+        for st in f.body {
+            countSets(st)
+        }
+    }
+
+    /** Counts the assignments of every local, noting the value of those set to an integer constant. */
+    fun countSets(st: HStmt): void {
+        for x in stmtExprs(st) {
+            countSetsIn(x, 0)
+        }
+        for l in subStmts(st) {
+            for t in l {
+                countSets(t)
+            }
+        }
+    }
+
+    fun countSetsIn(x: HExpr, depth: int): void {
+        var k = x.kind
+        if (depth > 0 && (k is HKind.SetLocal || k is HKind.Seq)) {
+            nestedSets = true
+        }
+        if (k is HKind.SetLocal && k.slot < len(sets)) {
+            sets[k.slot] += 1
+            var vk = k.value.kind
+            if (vk is HKind.Int) {
+                constVal[k.slot] = vk.value
+            } else {
+                sets[k.slot] += 1
+            }
+        }
+        if (k is HKind.Seq) {
+            for st in k.stmts {
+                countSets(st)
+            }
+        }
+        for i in 0..kidCount(x) {
+            countSetsIn(kidAt(x, i), depth + 1)
+        }
+    }
+
+    /** Whether `e` is a local that is set once, to an integer constant, and is not a parameter. */
+    fun constLocal(e: HExpr): bool {
+        var k = e.kind
+        return k is HKind.Local && k.slot >= f.params && k.slot < len(sets) && sets[k.slot] == 1
+    }
+
+    /** The value of `e` when it is an integer constant or a `constLocal`; check `isConst` first. */
+    fun constOf(e: HExpr): int {
+        var k = e.kind
+        if (k is HKind.Int) {
+            return k.value
+        }
+        return constVal[(k as HKind.Local).slot]
+    }
+
+    fun isConst(e: HExpr): bool {
+        return e.kind is HKind.Int || constLocal(e)
+    }
+
+    fun newV(): int {
+        nv += 1
+        return nv - 1
+    }
+
+    fun label(): int {
+        labels += 1
+        return labels - 1
+    }
+
+    fun fail(what: string) {
+        if (ok) {
+            ok = false
+            why = what
+        }
+    }
+
+    fun put(x: RxIns) {
+        code.push(x)
+    }
+
+    fun movi(v: int): int {
+        var t = newV()
+        var x = ins(X_MOVI)
+        x.a = t
+        x.v = v
+        put(x)
+        return t
+    }
+
+    fun mov(to: int, from: int) {
+        if (to != from) {
+            var x = ins(X_MOV)
+            x.a = to
+            x.b = from
+            put(x)
+        }
+    }
+
+    fun addr(name: string): int {
+        var t = newV()
+        var x = ins(X_ADDR)
+        x.a = t
+        x.s = name
+        put(x)
+        return t
+    }
+
+    fun fload(o: int, at: int, code: int): int {
+        var t = newV()
+        var x = ins(X_FLOAD)
+        x.a = t
+        x.b = o
+        x.v = at
+        x.e = code
+        put(x)
+        return t
+    }
+
+    fun newStruct(ty: int, args: [HExpr]): int {
+        var n = len(args)
+        var x = insL(X_NEWSTRUCT)
+        for i in 0..n {
+            var pl = fieldPlace(c, ty, i)
+            if (pl.code == F32) {
+                fail("float32 field")
+                return 0
+            }
+            var fa = args[i]
+            var fk = fa.kind
+            if (smallInt(fa)) {
+                arg(x, -1, constOf(fa))
+            } else if (fk is HKind.Null) {
+                arg(x, -1, 0)
+            } else if (fk is HKind.Bool) {
+                var bv = 0
+                if (fk.value) {
+                    bv = 1
+                }
+                arg(x, -1, bv)
+            } else {
+                arg(x, stableAt(fa, args, i + 1), 0)
+            }
+            place(x, pl.at, pl.code)
+        }
+        var t = newV()
+        x.a = t
+        x.d = ty
+        x.w = n
+        x.v = structBytes(c, ty, n)
+        x.e = 0
+        if (packedIndex(c, ty) >= 0) {
+            x.e = 1
+        }
+        if (tracked(c, ty)) {
+            x.e += 2
+        }
+        put(x)
+        return t
+    }
+
+    fun lbl(n: int) {
+        for i in nullSlots {
+            isNull[i] = false
+        }
+        nullSlots = []
+        var x = ins(X_LABEL)
+        x.d = n
+        put(x)
+    }
+
+    fun jmp(n: int) {
+        var x = ins(X_JMP)
+        x.d = n
+        put(x)
+    }
+
+    /** Whether values of type `t` are counted references, which this generator leaves to `x86.bn`. */
+    fun counted(t: int): bool {
+        return managedTy(c.types, t)
+    }
+
+    fun smallInt(e: HExpr): bool {
+        return isConst(e) && constOf(e) >= -2147483648 && constOf(e) <= 2147483647
+    }
+
+    /** Whether evaluating `e` may set a local, so that a local read before it has to be copied first. */
+    fun setsLocals(e: HExpr, slot: int): bool {
+        var k = e.kind
+        if (k is HKind.SetLocal && k.slot == slot) {
+            return true
+        }
+        if (k is HKind.Seq) {
+            for st in k.stmts {
+                if (stmtSets(st, slot)) {
+                    return true
+                }
+            }
+        }
+        for i in 0..kidCount(e) {
+            if (setsLocals(kidAt(e, i), slot)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    fun stmtSets(st: HStmt, slot: int): bool {
+        for x in stmtExprs(st) {
+            if (setsLocals(x, slot)) {
+                return true
+            }
+        }
+        for l in subStmts(st) {
+            for t in l {
+                if (stmtSets(t, slot)) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    fun callArgs(e: HExpr): [HExpr] {
+        var k = e.kind
+        if (k is HKind.Call) {
+            return k.args
+        }
+        if (k is HKind.Rt) {
+            return k.args
+        }
+        return []
+    }
+
+    /** The value of `e` in a virtual register that nothing after it in the same expression changes. */
+    /** The value of `e` in a virtual register that evaluating `later[from..]` afterwards does not change. */
+    fun stableAt(e: HExpr, later: [HExpr], from: int): int {
+        var v = expr(e)
+        var ek = e.kind
+        if (nestedSets && ek is HKind.Local) {
+            for k in from..len(later) {
+                if (setsLocals(later[k], ek.slot)) {
+                    var t = newV()
+                    mov(t, v)
+                    return t
+                }
+            }
+        }
+        return v
+    }
+
+    /** The value of `e` in a virtual register that evaluating `other` afterwards does not change. */
+    fun stable(e: HExpr, other: HExpr): int {
+        var v = expr(e)
+        var ek = e.kind
+        if (nestedSets && ek is HKind.Local && setsLocals(other, ek.slot)) {
+            var t = newV()
+            mov(t, v)
+            return t
+        }
+        return v
+    }
+
+    fun binOp(op: HBinOp): int {
+        return match op {
+            HBinOp.IAdd(loc) => B_ADD
+            HBinOp.ISub(loc) => B_SUB
+            HBinOp.IMul(loc) => B_MUL
+            HBinOp.IDiv(loc) => B_DIV
+            HBinOp.IMod(loc) => B_MOD
+            HBinOp.WAdd => B_ADD
+            HBinOp.WSub => B_SUB
+            HBinOp.WMul => B_MUL
+            HBinOp.BitAnd => B_AND
+            HBinOp.BitOr => B_OR
+            HBinOp.BitXor => B_XOR
+            HBinOp.Shl(loc) => B_SHL
+            HBinOp.Shr(loc) => B_SAR
+            HBinOp.UShr(loc) => B_SHR
+            else => 0
+        }
+    }
+
+    fun binLoc(op: HBinOp): int {
+        return match op {
+            HBinOp.IAdd(loc) => loc
+            HBinOp.ISub(loc) => loc
+            HBinOp.IMul(loc) => loc
+            HBinOp.IDiv(loc) => loc
+            HBinOp.IMod(loc) => loc
+            HBinOp.Shl(loc) => loc
+            HBinOp.Shr(loc) => loc
+            HBinOp.UShr(loc) => loc
+            else => NONE
+        }
+    }
+
+    fun expr(e: HExpr): int {
+        if (!ok) {
+            return 0
+        }
+        var k = e.kind
+        if (k is HKind.Int) {
+            return movi(k.value)
+        }
+        if (k is HKind.Bool) {
+            if (k.value) {
+                return movi(1)
+            }
+            return movi(0)
+        }
+        if (k is HKind.TypeId) {
+            return movi(k.id)
+        }
+        if (k is HKind.LocId) {
+            return movi(k.id)
+        }
+        if (k is HKind.Null) {
+            return movi(0)
+        }
+        if (k is HKind.Local) {
+            if (k.slot >= len(localV)) {
+                fail("local")
+                return 0
+            }
+            return localV[k.slot]
+        }
+        if (k is HKind.SetLocal) {
+            if (k.slot >= len(localV)) {
+                fail("local")
+                return 0
+            }
+            var v = expr(k.value)
+            var to = localV[k.slot]
+            isNull[k.slot] = k.value.kind is HKind.Null
+            if (isNull[k.slot]) {
+                nullSlots.push(k.slot)
+            }
+            var n = len(code)
+            if (v >= len(localV) && n > 0 && defOf(code[n - 1]) == v) {
+                code[n - 1].a = to
+                return to
+            }
+            mov(to, v)
+            return to
+        }
+        if (k is HKind.Binary) {
+            return binary(k.op, k.left, k.right)
+        }
+        if (k is HKind.Unary) {
+            var v = expr(k.value)
+            var t = newV()
+            var x = ins(X_UN)
+            x.a = t
+            x.b = v
+            x.d = NONE
+            if (k.op is HUnOp.INeg) {
+                x.w = U_NEG
+                x.d = (k.op as HUnOp.INeg).loc
+            } else if (k.op is HUnOp.Not) {
+                x.w = U_NOT
+            } else if (k.op is HUnOp.BitNot) {
+                x.w = U_BITNOT
+            } else {
+                fail("float negation")
+            }
+            put(x)
+            return t
+        }
+        if (k is HKind.And || k is HKind.Or) {
+            var t = newV()
+            var no = label()
+            var done = label()
+            condJump(e, no, false)
+            var one = ins(X_MOVI)
+            one.a = t
+            one.v = 1
+            put(one)
+            jmp(done)
+            lbl(no)
+            var zero = ins(X_MOVI)
+            zero.a = t
+            zero.v = 0
+            put(zero)
+            lbl(done)
+            return t
+        }
+        if (k is HKind.Call) {
+            if (len(k.args) > len(RX_ARGS)) {
+                fail("more than six arguments")
+                return 0
+            }
+            var t = newV()
+            var x = insL(X_CALL)
+            callArgsOf(x, k.args)
+            x.a = t
+            x.d = k.func
+            put(x)
+            return t
+        }
+        if (k is HKind.ArrLen) {
+            var a = expr(k.value)
+            var t = newV()
+            var x = ins(X_ARRLEN)
+            x.a = t
+            x.b = a
+            put(x)
+            return t
+        }
+        if (k is HKind.Index) {
+            var code = packedElemOf(c, k.obj.ty)
+            var ak = c.types.kindOf(k.obj.ty)
+            if (!(ak is Ty.Array) || code == F32 || isValueRecord(c, ak.elem)) {
+                fail("index")
+                return 0
+            }
+            var a = stable(k.obj, k.index)
+            var i = expr(k.index)
+            var t = newV()
+            var x = ins(X_LOAD)
+            x.a = t
+            x.b = a
+            x.c = i
+            x.d = k.loc
+            x.e = code
+            x.v = 0
+            x.w = 8
+            if (code >= 0) {
+                x.w = NUM_WIDTH[code]
+            }
+            put(x)
+            return t
+        }
+        if (k is HKind.Retain) {
+            var inner = (k as HKind.Retain).value
+            var v = expr(inner)
+            if (counted(inner.ty)) {
+                var x = ins(X_RETAIN)
+                x.b = v
+                put(x)
+            }
+            return v
+        }
+        if (k is HKind.Release) {
+            var inner = (k as HKind.Release).value
+            var ik = inner.kind
+            if (ik is HKind.Null || ik is HKind.Local && ik.slot < len(isNull) && isNull[ik.slot]) {
+                return movi(0)
+            }
+            var v = expr(inner)
+            if (counted(inner.ty)) {
+                var x = ins(X_RELEASE)
+                x.b = v
+                put(x)
+            }
+            return movi(0)
+        }
+        if (k is HKind.SetIndex) {
+            var code = packedElemOf(c, k.obj.ty)
+            var ak = c.types.kindOf(k.obj.ty)
+            if (!(ak is Ty.Array) || code == F32 || isValueRecord(c, ak.elem)) {
+                fail("element store")
+                return 0
+            }
+            var a = stable(k.obj, k.index)
+            var i = stable(k.index, k.value)
+            var x = ins(X_STORE)
+            var v = -1
+            if (smallInt(k.value)) {
+                x.k = constOf(k.value)
+            } else {
+                v = expr(k.value)
+            }
+            x.a = v
+            x.b = a
+            x.c = i
+            x.d = k.loc
+            x.e = code
+            x.v = 0
+            x.w = 8
+            if (code >= 0) {
+                x.w = NUM_WIDTH[code]
+            }
+            put(x)
+            if (v < 0) {
+                return movi(x.k)
+            }
+            return v
+        }
+        if (k is HKind.Float) {
+            return movi(floatToBits(k.value))
+        }
+        if (k is HKind.Str) {
+            return addr("bs_${k.id}")
+        }
+        if (k is HKind.FuncRef) {
+            return addr("bf_${k.func}")
+        }
+        if (k is HKind.Global) {
+            var t = newV()
+            var x = ins(X_GLOAD)
+            x.a = t
+            x.v = k.id
+            put(x)
+            return t
+        }
+        if (k is HKind.SetGlobal) {
+            var v = expr(k.value)
+            var x = ins(X_GSTORE)
+            x.b = v
+            x.v = k.id
+            put(x)
+            return v
+        }
+        if (k is HKind.GetField) {
+            var pl = fieldPlace(c, k.obj.ty, k.index)
+            if (pl.code == F32) {
+                fail("float32 field")
+                return 0
+            }
+            var o = expr(k.obj)
+            return fload(o, pl.at, pl.code)
+        }
+        if (k is HKind.BoxVal) {
+            return fload(expr(k.value), 16, -1)
+        }
+        if (k is HKind.SetField) {
+            var pl = fieldPlace(c, k.obj.ty, k.index)
+            if (pl.code == F32) {
+                fail("float32 field")
+                return 0
+            }
+            var o = stable(k.obj, k.value)
+            var v = expr(k.value)
+            var x = ins(X_FSTORE)
+            x.a = v
+            x.b = o
+            x.v = pl.at
+            x.e = pl.code
+            put(x)
+            return v
+        }
+        if (k is HKind.NewStruct) {
+            return newStruct(k.ty, k.args)
+        }
+        if (k is HKind.NewArray) {
+            var code = packedElemOf(c, k.ty)
+            if (code == F32) {
+                fail("float32 array")
+                return 0
+            }
+            var x = insL(X_NEWARR)
+            for i in 0..len(k.items) {
+                arg(x, stableAt(k.items[i], k.items, i + 1), 0)
+            }
+            var t = newV()
+            x.a = t
+            x.d = k.ty
+            x.e = code
+            put(x)
+            return t
+        }
+        if (k is HKind.Seq) {
+            stmts(k.stmts)
+            return expr(k.value)
+        }
+        if (k is HKind.Rt) {
+            return rt(k.name, k.args, e.ty)
+        }
+        fail("expression")
+        return 0
+    }
+
+    fun binary(o: HBinOp, l: HExpr, r: HExpr): int {
+        var op = uncheckedOp(c, o, l, r)
+        if (op is HBinOp.ICmp || op is HBinOp.UCmp) {
+            var cc = 0
+            var unsigned = 0
+            if (op is HBinOp.ICmp) {
+                cc = ccIndex(op.cmp)
+            } else {
+                cc = ccIndex((op as HBinOp.UCmp).cmp)
+                unsigned = 1
+            }
+            var a = stable(l, r)
+            var t = newV()
+            var x = ins(X_CMPSET)
+            x.a = t
+            x.b = a
+            x.w = cc
+            x.e = unsigned
+            if (smallInt(r)) {
+                x.v = constOf(r)
+            } else {
+                x.c = expr(r)
+            }
+            put(x)
+            return t
+        }
+        var b = binOp(op)
+        if (b == 0) {
+            fail("float arithmetic")
+            return 0
+        }
+        if ((b == B_ADD || b == B_MUL || b == B_AND || b == B_OR || b == B_XOR) && smallInt(l) && !smallInt(r)) {
+            return binary(op, r, l)
+        }
+        var a = stable(l, r)
+        var t = newV()
+        var x = ins(X_BIN)
+        x.a = t
+        x.b = a
+        x.w = b
+        x.d = binLoc(op)
+        var rk = r.kind
+        if (smallInt(r) && (b != B_DIV && b != B_MOD || constOf(r) >= 2)) {
+            x.v = constOf(r)
+        } else {
+            x.c = expr(r)
+        }
+        put(x)
+        return t
+    }
+
+    fun rt(name: string, args: [HExpr], ty: int): int {
+        if ((name == "ValueGet" && len(args) == 4) || (name == "ValueSet" && len(args) == 5)) {
+            var ak = c.types.kindOf(args[0].ty)
+            var fk = args[2].kind
+            if (!(ak is Ty.Array) || !(fk is HKind.Int)) {
+                return rtCall(name, args)
+            }
+            var pl = fieldPlace(c, ak.elem, fk.value)
+            if (pl.code == F32 || pl.code == U64) {
+                return rtCall(name, args)
+            }
+            var w = structBytes(c, ak.elem, 1) - 16
+            var a = stableAt(args[0], args, 1)
+            var i = stableAt(args[1], args, 2)
+            var x = ins(X_LOAD)
+            if (name == "ValueSet") {
+                var v = expr(args[3])
+                x = ins(X_STORE)
+                x.a = v
+                x.d = locArgOf(args[4])
+                x.b = a
+                x.c = i
+                x.e = pl.code
+                x.v = pl.at - 16
+                x.w = w
+                put(x)
+                return v
+            }
+            var t = newV()
+            x.a = t
+            x.b = a
+            x.c = i
+            x.d = locArgOf(args[3])
+            x.e = pl.code
+            x.v = pl.at - 16
+            x.w = w
+            put(x)
+            return t
+        }
+        if ((name == "NumFit" || name == "NumConv") && len(args) == 3) {
+            var n = numCodeArg(args[1])
+            if (n < 0 || n == U64 || n == F32) {
+                return rtCall(name, args)
+            }
+            var v = expr(args[0])
+            if (convertFits(c, args[0], n)) {
+                return v
+            }
+            var t = newV()
+            var x = ins(X_FIT)
+            x.a = t
+            x.b = v
+            x.w = n
+            x.d = locArgOf(args[2])
+            x.s = name
+            put(x)
+            return t
+        }
+        if (name == "NumWrap" && len(args) == 2) {
+            var n = numCodeArg(args[1])
+            if (n < 0 || n == U64 || n == F32) {
+                return rtCall(name, args)
+            }
+            var v = expr(args[0])
+            var t = newV()
+            var x = ins(X_WRAP)
+            x.a = t
+            x.b = v
+            x.w = n
+            put(x)
+            return t
+        }
+        if (name == "ArrPush" && len(args) == 2) {
+            return valuePush(args)
+        }
+        return rtCall(name, args)
+    }
+
+    /** The arguments of a call into `x`, constants as -1 with their value (see `arg`). */
+    fun callArgsOf(x: RxIns, args: [HExpr]) {
+        for i in 0..len(args) {
+            var a = args[i]
+            var ak = a.kind
+            if (smallInt(a)) {
+                arg(x, -1, constOf(a))
+            } else if (ak is HKind.TypeId && ak.id <= 2147483647) {
+                arg(x, -1, ak.id)
+            } else if (ak is HKind.LocId && ak.id <= 2147483647) {
+                arg(x, -1, ak.id)
+            } else if (ak is HKind.Null) {
+                arg(x, -1, 0)
+            } else if (ak is HKind.Bool) {
+                var bv = 0
+                if (ak.value) {
+                    bv = 1
+                }
+                arg(x, -1, bv)
+            } else {
+                arg(x, stableAt(a, args, i + 1), 0)
+            }
+        }
+    }
+
+    fun uop(name: string, b: HExpr, c: HExpr?, v: int, code: int, l: int): int {
+        var x = ins(X_UOP)
+        if (c != null) {
+            x.b = stable(b, c)
+            x.c = expr(c)
+        } else {
+            x.b = expr(b)
+        }
+        var t = newV()
+        x.a = t
+        x.s = name
+        x.v = v
+        x.e = code
+        x.d = l
+        put(x)
+        return t
+    }
+
+    /**
+     * `charCode(x)`: of `charAt(s, i)` (a `StrSub(s, i, i + 1)`, maybe in a temporary local) as one byte load from an
+     * ASCII `s`, without making the one-character string; otherwise a check for an ASCII string and a load.
+     */
+    fun strCode(x: HExpr): int {
+        var k = x.kind
+        var v = x
+        var temp = -1
+        if (k is HKind.Seq) {
+            stmts(k.stmts)
+            v = k.value
+        }
+        var vk = v.kind
+        if (vk is HKind.SetLocal && vk.slot < len(localV)) {
+            temp = vk.slot
+            v = vk.value
+        }
+        var sk = v.kind
+        if (sk is HKind.Rt && sk.name == "StrSub" && len(sk.args) == 3 && sk.args[0].kind is HKind.Local) {
+            var a = sk.args[1]
+            var bk = sk.args[2].kind
+            if (bk is HKind.Binary && bk.op is HBinOp.IAdd && sameSimple(bk.left, a) && bk.right.kind is HKind.Int && (bk.right.kind as HKind.Int).value == 1) {
+                var r = uop("StrCodeAt", sk.args[0], a, 0, 0, 0)
+                if (temp >= 0) {
+                    var z = ins(X_MOVI)
+                    z.a = localV[temp]
+                    z.v = 0
+                    put(z)
+                    isNull[temp] = true
+                    nullSlots.push(temp)
+                }
+                return r
+            }
+        }
+        if (temp >= 0) {
+            var sv = expr(v)
+            mov(localV[temp], sv)
+            isNull[temp] = false
+            return uopV("StrCode", sv)
+        }
+        return uopV("StrCode", expr(v))
+    }
+
+    fun uopV(name: string, b: int): int {
+        var x = ins(X_UOP)
+        x.b = b
+        var t = newV()
+        x.a = t
+        x.s = name
+        put(x)
+        return t
+    }
+
+    fun sameSimple(a: HExpr, b: HExpr): bool {
+        var x = a.kind
+        var y = b.kind
+        if (x is HKind.Local && y is HKind.Local) {
+            return x.slot == y.slot
+        }
+        if (x is HKind.Int && y is HKind.Int) {
+            return x.value == y.value
+        }
+        return false
+    }
+
+    /** The divisor of a `uint64` division when it is a constant from 1 to 2^62, else -1. */
+    fun constDivisor(x: HExpr): int {
+        if (isConst(x) && constOf(x) >= 0) {
+            return constOf(x)
+        }
+        var cu = constUnsigned(x)
+        if (cu >= 0) {
+            return cu
+        }
+        var k = x.kind
+        if (k is HKind.Rt && k.name == "NumConv" && len(k.args) >= 2) {
+            var ck = k.args[1].kind
+            if (ck is HKind.Int && ck.value == U64 + 1) {
+                return constDivisor(k.args[0])
+            }
+        }
+        return -1
+    }
+
+    /** Runtime functions done inline: `uint64` arithmetic and conversions, `abs`, unwrapping; -1 when `name` is not one. */
+    fun inlineOp(name: string, args: [HExpr]): int {
+        if ((name == "UAdd" || name == "USub" || name == "UMul") && len(args) == 3) {
+            return uop(name, args[0], args[1], 0, 0, locArgOf(args[2]))
+        }
+        if ((name == "UDiv" || name == "UMod") && len(args) == 3) {
+            var d = constDivisor(args[1])
+            if (d > 0 && d < 4611686018427387904) {
+                return uop(name, args[0], null, d, 0, 0)
+            }
+            return uop(name, args[0], args[1], 0, 0, locArgOf(args[2]))
+        }
+        if (name == "StrCode" && len(args) == 1) {
+            return strCode(args[0])
+        }
+        if (name == "StrLen" && len(args) == 1) {
+            return uop(name, args[0], null, 0, 0, 0)
+        }
+        if (name == "IAbs" && len(args) == 1) {
+            return uop(name, args[0], null, 0, 0, 0)
+        }
+        if (name == "NumConv" && len(args) == 3) {
+            var ck = args[1].kind
+            if (ck is HKind.Int) {
+                var cv = ck.value
+                var n = cv & 15
+                var from = (cv & 16) != 0
+                if (n == 0 && from || n == U64 + 1 && !from || from && n >= 1 && n <= U32 + 1) {
+                    var sk = args[0].kind
+                    if (sk is HKind.Int && sk.value >= 0 && (n == 0 || n == U64 + 1)) {
+                        return expr(args[0])
+                    }
+                    var target = n - 1
+                    if (n == 0 || n == U64 + 1) {
+                        target = -1
+                    }
+                    if (convertFits(c, args[0], target)) {
+                        return expr(args[0])
+                    }
+                    return uop("UConv", args[0], null, cv, n - 1, locArgOf(args[2]))
+                }
+            }
+        }
+        if (name == "Unwrap" && len(args) == 3 && args[1].kind is HKind.TypeId && args[2].kind is HKind.LocId) {
+            var ok = c.types.kindOf(args[0].ty)
+            if (ok is Ty.Optional) {
+                var unboxed = 0
+                if (c.types.isUnboxed(ok.inner)) {
+                    unboxed = 1
+                }
+                var tid = (args[1].kind as HKind.TypeId).id
+                var lid = (args[2].kind as HKind.LocId).id
+                if (tid <= 2147483647 && lid <= 2147483647) {
+                    return uop("Unwrap", args[0], null, tid, unboxed, lid)
+                }
+            }
+        }
+        return -1
+    }
+
+    fun rtCall(name: string, args: [HExpr]): int {
+        var io = inlineOp(name, args)
+        if (io >= 0 || !ok) {
+            return io
+        }
+        if (inlineRt(name) || name == "CFun" || name == "IsType" || name == "Mem") {
+            fail("runtime function ${name}, which x86.bn does inline")
+            return 0
+        }
+        if (len(args) > len(RX_ARGS)) {
+            fail("runtime function ${name} with more than six arguments")
+            return 0
+        }
+        var t = newV()
+        var x = insL(X_RT)
+        callArgsOf(x, args)
+        x.a = t
+        x.s = name
+        put(x)
+        return t
+    }
+
+    /** `push` of a `def value` literal onto an array local: the fields go straight into the array. */
+    fun valuePush(args: [HExpr]): int {
+        var ak = c.types.kindOf(args[0].ty)
+        var vk = args[1].kind
+        if (ak is Ty.Array && !isValueRecord(c, ak.elem)) {
+            var code = packedElemOf(c, args[0].ty)
+            if (code == F32) {
+                return rtCall("ArrPush", args)
+            }
+            var a = stable(args[0], args[1])
+            var px = insL(X_VPUSH)
+            var pa = args[1]
+            if (smallInt(pa)) {
+                arg(px, -1, constOf(pa))
+            } else {
+                var pv = expr(pa)
+                if (code < 0 && counted(ak.elem)) {
+                    var rx = ins(X_RETAIN)
+                    rx.b = pv
+                    put(rx)
+                }
+                arg(px, pv, 0)
+            }
+            place(px, 0, code)
+            px.b = a
+            px.w = 8
+            if (code >= 0) {
+                px.w = NUM_WIDTH[code]
+            }
+            put(px)
+            return movi(0)
+        }
+        if (vk is HKind.SetLocal) {
+            fail("value push through a temporary")
+            return 0
+        }
+        if (!(ak is Ty.Array) || !isValueRecord(c, ak.elem) || !(vk is HKind.NewStruct) || !(args[0].kind is HKind.Local)) {
+            fail("push")
+            return 0
+        }
+        var n = len(vk.args)
+        var x = insL(X_VPUSH)
+        for i in 0..n {
+            var pl = fieldPlace(c, ak.elem, i)
+            if (pl.code == F32 || pl.code == U64) {
+                fail("float field")
+                return 0
+            }
+            var fa = vk.args[i]
+            if (smallInt(fa)) {
+                arg(x, -1, constOf(fa))
+            } else {
+                arg(x, stableAt(fa, vk.args, i + 1), 0)
+            }
+            place(x, pl.at - 16, pl.code)
+        }
+        x.b = expr(args[0])
+        x.w = structBytes(c, ak.elem, n) - 16
+        put(x)
+        return movi(0)
+    }
+
+    /** Jumps to label `to` when `e` is `when`. */
+    fun condJump(e: HExpr, to: int, when: bool) {
+        if (!ok) {
+            return
+        }
+        var k = e.kind
+        if (k is HKind.Bool) {
+            if (k.value == when) {
+                jmp(to)
+            }
+            return
+        }
+        if (k is HKind.Unary && k.op is HUnOp.Not) {
+            condJump(k.value, to, !when)
+            return
+        }
+        if (k is HKind.And) {
+            if (when) {
+                var skip = label()
+                condJump(k.left, skip, false)
+                condJump(k.right, to, true)
+                lbl(skip)
+            } else {
+                condJump(k.left, to, false)
+                condJump(k.right, to, false)
+            }
+            return
+        }
+        if (k is HKind.Or) {
+            if (when) {
+                condJump(k.left, to, true)
+                condJump(k.right, to, true)
+            } else {
+                var skip = label()
+                condJump(k.left, skip, true)
+                condJump(k.right, to, false)
+                lbl(skip)
+            }
+            return
+        }
+        if (k is HKind.Binary && (k.op is HBinOp.ICmp || k.op is HBinOp.UCmp)) {
+            var cc = 0
+            var unsigned = 0
+            var op = k.op
+            if (op is HBinOp.ICmp) {
+                cc = ccIndex(op.cmp)
+            } else {
+                cc = ccIndex((op as HBinOp.UCmp).cmp)
+                unsigned = 1
+            }
+            if (!when) {
+                cc = INVERSE_CC[cc]
+            }
+            var a = stable(k.left, k.right)
+            var x = ins(X_CBR)
+            x.b = a
+            x.w = cc
+            x.e = unsigned
+            x.d = to
+            if (smallInt(k.right)) {
+                x.v = constOf(k.right)
+            } else {
+                x.c = expr(k.right)
+            }
+            put(x)
+            return
+        }
+        var v = expr(e)
+        var x = ins(X_BRZ)
+        x.b = v
+        x.d = to
+        if (when) {
+            x.w = 1
+        }
+        put(x)
+    }
+
+    fun stmts(l: [HStmt]): void {
+        for s in l {
+            if (!ok) {
+                return
+            }
+            stmt(s)
+        }
+    }
+
+    fun stmt(s: HStmt) {
+        if (s is HStmt.Eval) {
+            expr(s.value)
+        } else if (s is HStmt.If) {
+            var els = label()
+            condJump(s.cond, els, false)
+            stmts(s.then)
+            if (len(s.els) == 0) {
+                lbl(els)
+            } else {
+                var done = label()
+                jmp(done)
+                lbl(els)
+                stmts(s.els)
+                lbl(done)
+            }
+        } else if (s is HStmt.Loop) {
+            var lc = s.cond
+            if (lc != null) {
+                var ck = lc.kind
+                if (ck is HKind.Binary && ck.right.kind is HKind.ArrLen) {
+                    var code = packedElemOf(c, (ck.right.kind as HKind.ArrLen).value.ty)
+                    if ((code == I32 || code == U32) && (len(s.body) == 2 && len(s.step) == 1 || len(s.body) == 3 && len(s.step) == 0)) {
+                        fail("loop over an int32 array, which x86.bn may vectorize")
+                        return
+                    }
+                }
+            }
+            var top = label()
+            var cont = label()
+            var end = label()
+            var cond = s.cond
+            if (cond != null) {
+                condJump(cond, end, false)
+            }
+            lbl(top)
+            code[len(code) - 1].w = 1
+            conts.push(cont)
+            ends.push(end)
+            stmts(s.body)
+            pop(conts)
+            pop(ends)
+            lbl(cont)
+            stmts(s.step)
+            if (cond != null) {
+                condJump(cond, top, true)
+            } else {
+                jmp(top)
+            }
+            lbl(end)
+        } else if (s is HStmt.Return) {
+            var v = s.value
+            var x = ins(X_RET)
+            if (v != null) {
+                x.b = expr(v)
+            } else {
+                x.b = movi(0)
+            }
+            put(x)
+        } else if (s is HStmt.Break) {
+            jmp(ends[len(ends) - 1])
+        } else if (s is HStmt.Continue) {
+            jmp(conts[len(conts) - 1])
+        } else {
+            fail("statement")
+        }
+    }
+}
+
+/** How many operand slots instruction `x` reads (see `useAt`; a slot may hold -1, which reads nothing). */
+priv fun nUses(x: RxIns): int {
+    var op = x.op
+    if (op == X_MOV || op == X_UN || op == X_ARRLEN || op == X_FIT || op == X_WRAP || op == X_RET || op == X_BRZ || op == X_GSTORE || op == X_FLOAD || op == X_RETAIN || op == X_RELEASE) {
+        return 1
+    }
+    if (op == X_BIN || op == X_CMPSET || op == X_CBR || op == X_LOAD || op == X_ELEM || op == X_UOP) {
+        return 2
+    }
+    if (op == X_STORE) {
+        return 3
+    }
+    if (op == X_FSTORE) {
+        return 2
+    }
+    if (op == X_NEWARR || op == X_NEWSTRUCT || op == X_CALL || op == X_RT) {
+        return nArgs(x)
+    }
+    if (op == X_VPUSH) {
+        return 1 + nArgs(x)
+    }
+    return 0
+}
+
+/** Operand slot `k` of instruction `x`: a virtual register, or -1. */
+priv fun useAt(x: RxIns, k: int): int {
+    var op = x.op
+    if (op == X_STORE || op == X_FSTORE) {
+        if (k == 0) {
+            return x.a
+        }
+        if (k == 1) {
+            return x.b
+        }
+        return x.c
+    }
+    if (op == X_NEWARR || op == X_NEWSTRUCT || op == X_CALL || op == X_RT) {
+        return argV(x, k)
+    }
+    if (op == X_VPUSH) {
+        if (k == 0) {
+            return x.b
+        }
+        return argV(x, k - 1)
+    }
+    if (k == 0) {
+        return x.b
+    }
+    return x.c
+}
+
+/** The virtual register that instruction `x` sets, or -1. */
+priv fun defOf(x: RxIns): int {
+    var op = x.op
+    if (op == X_MOVI || op == X_MOV || op == X_BIN || op == X_UN || op == X_CMPSET || op == X_CALL || op == X_LOAD || op == X_ARRLEN || op == X_FIT || op == X_WRAP || op == X_ELEM || op == X_ADDR || op == X_GLOAD || op == X_FLOAD || op == X_RT || op == X_NEWSTRUCT || op == X_NEWARR || op == X_UOP) {
+        return x.a
+    }
+    return -1
+}
+
+/**
+ * Gives element accesses that repeat between two labels or calls (`pool[i].a` then `pool[i].b`) one shared index check
+ * and address: an `X_ELEM` before the first, and the accesses read their field from its result. `nv` is the number of
+ * virtual registers so far; the new ones follow it.
+ */
+priv fun shareElems(code: [RxIns], nv: int): RxCse {
+    [int] ver = rxZeros(nv)
+    var window = 0
+    {string: int} count = {}
+    [string] keys = []
+    for x in code {
+        var op = x.op
+        if (breaksElems(op)) {
+            window += 1
+        }
+        if ((op == X_LOAD || op == X_STORE) && x.c >= 0) {
+            var key = "${window}:${x.b}:${ver[x.b]}:${x.c}:${ver[x.c]}:${x.w}"
+            count[key] = (count[key] ?? 0) + 1
+            keys.push(key)
+        }
+        var d = defOf(x)
+        if (d >= 0) {
+            ver[d] += 1
+        }
+    }
+    var shared = false
+    for k in keys {
+        if ((count[k] ?? 0) > 1) {
+            shared = true
+            break
+        }
+    }
+    if (!shared) {
+        return RxCse { code: code, nv: nv }
+    }
+    ver = rxZeros(nv)
+    window = 0
+    {string: int} addr = {}
+    [RxIns] out = []
+    var n = nv
+    var at = 0
+    for x in code {
+        var op = x.op
+        if (breaksElems(op)) {
+            window += 1
+        }
+        if ((op == X_LOAD || op == X_STORE) && x.c >= 0) {
+            var key = keys[at]
+            at += 1
+            if ((count[key] ?? 0) > 1) {
+                var a = addr[key] ?? -1
+                if (a < 0) {
+                    a = n
+                    n += 1
+                    addr[key] = a
+                    var el = ins(X_ELEM)
+                    el.a = a
+                    el.b = x.b
+                    el.c = x.c
+                    el.w = x.w
+                    el.d = x.d
+                    out.push(el)
+                }
+                x.b = a
+                x.c = -1
+            }
+        }
+        out.push(x)
+        var d = defOf(x)
+        if (d >= 0 && d < nv) {
+            ver[d] += 1
+        }
+    }
+    return RxCse { code: out, nv: n }
+}
+
+/** Whether an element address taken before instruction `op` may no longer hold after it. */
+priv fun breaksElems(op: int): bool {
+    return op == X_LABEL || op == X_CALL || op == X_VPUSH || op == X_RT || op == X_NEWARR || op == X_NEWSTRUCT || op == X_RELEASE
+}
+
+priv def type RxCse {
+    [RxIns] code
+    int nv
+}
+
+/** An array of `n` zeros. */
+priv fun rxZeros(n: int): [int] {
+    [int] out = []
+    for i in 0..n {
+        out.push(0)
+    }
+    return out
+}
+
+/** Allocation and emission for one lowered function. */
+def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, symbols: {string: string}) {
+    [string] where = []
+    [int] weight = []
+    int at = 0
+    string globals = ""
+    int lines = 0
+    string keepSave = ""
+    string keepRestore = ""
+    string coldPrefix = ""
+    [int] order = []
+    [[int]] onReg = []
+    string lastMovTo = ""
+    string lastMovFrom = ""
+    int lastMovEnd = -1
+    bool inlineAlloc = true
+    [string] stubsUsed = []
+    [int] start = []
+    [int] end = []
+    [bool] crosses = []
+    [string] used = []
+    int slots = 0
+    string out = ""
+    string cold = ""
+    int coldN = 0
+
+    fun sym(name: string): string {
+        return t.prefix + name
+    }
+
+    fun plt(): string {
+        if (t.macos || t.windows) {
+            return ""
+        }
+        return "@PLT"
+    }
+
+    fun callRt(name: string): string {
+        return "call ${sym("burn_" + (symbols[name] ?? name))}${plt()}"
+    }
+
+    fun lname(n: int): string {
+        return ".Lx${fid}_${n}"
+    }
+
+    fun e(line: string) {
+        out += "    ${line}\n"
+        lines += 1
+    }
+
+    fun coldLabel(): string {
+        coldN += 1
+        if (coldPrefix == "") {
+            coldPrefix = ".Lxc${fid}_"
+        }
+        return coldPrefix + toString(coldN)
+    }
+
+    /** The live range of every virtual register, as the first and last instruction it is live at. */
+    fun ranges() {
+        for v in 0..nv {
+            start.push(-1)
+            end.push(-1)
+            crosses.push(false)
+            weight.push(0)
+        }
+        var n = len(code)
+        [int] labelAt = []
+        for i in 0..n {
+            var x = code[i]
+            if (x.op == X_LABEL) {
+                while (len(labelAt) <= x.d) {
+                    labelAt.push(-1)
+                }
+                labelAt[x.d] = i
+            }
+        }
+        [int] bstart = []
+        [int] blockOf = []
+        for i in 0..n {
+            var op = code[i].op
+            var lead = i == 0 || op == X_LABEL
+            if (i > 0) {
+                var pop = code[i - 1].op
+                if (pop == X_JMP || pop == X_CBR || pop == X_BRZ || pop == X_RET) {
+                    lead = true
+                }
+            }
+            if (lead) {
+                bstart.push(i)
+            }
+            blockOf.push(len(bstart) - 1)
+        }
+        var nb = len(bstart)
+        [int] bend = []
+        for b in 0..nb {
+            if (b + 1 < nb) {
+                bend.push(bstart[b + 1] - 1)
+            } else {
+                bend.push(n - 1)
+            }
+        }
+        var words = (nv + 63) / 64
+        [int] liveIn = rxZeros(nb * words)
+        [int] liveOut = rxZeros(nb * words)
+        [int] useB = rxZeros(nb * words)
+        [int] defB = rxZeros(nb * words)
+        for b in 0..nb {
+            var base = b * words
+            for i in bstart[b]..bend[b] + 1 {
+                var x = code[i]
+                for k in 0..nUses(x) {
+                    var v = useAt(x, k)
+                    if (v >= 0 && (defB[base + (v >> 6)] & (1 << (v & 63))) == 0) {
+                        useB[base + (v >> 6)] = useB[base + (v >> 6)] | (1 << (v & 63))
+                    }
+                }
+                var dv = defOf(x)
+                if (dv >= 0) {
+                    defB[base + (dv >> 6)] = defB[base + (dv >> 6)] | (1 << (dv & 63))
+                }
+            }
+        }
+        [int] succA = []
+        [int] succB = []
+        for b in 0..nb {
+            var sa = -1
+            var sb = -1
+            var last = code[bend[b]]
+            if (last.op == X_JMP) {
+                sa = blockOf[labelAt[last.d]]
+            } else if (last.op == X_CBR || last.op == X_BRZ) {
+                sa = blockOf[labelAt[last.d]]
+                if (b + 1 < nb) {
+                    sb = b + 1
+                }
+            } else if (last.op != X_RET && b + 1 < nb) {
+                sa = b + 1
+            }
+            succA.push(sa)
+            succB.push(sb)
+        }
+        var changed = true
+        while (changed) {
+            changed = false
+            var b = nb - 1
+            while (b >= 0) {
+                var base = b * words
+                for si in 0..2 {
+                    var sx = succA[b]
+                    if (si == 1) {
+                        sx = succB[b]
+                    }
+                    if (sx >= 0) {
+                        var sbase = sx * words
+                        for w in 0..words {
+                            var nw = liveOut[base + w] | liveIn[sbase + w]
+                            if (nw != liveOut[base + w]) {
+                                liveOut[base + w] = nw
+                                changed = true
+                            }
+                        }
+                    }
+                }
+                for w in 0..words {
+                    var nw = useB[base + w] | (liveOut[base + w] & ~defB[base + w])
+                    if (nw != liveIn[base + w]) {
+                        liveIn[base + w] = nw
+                        changed = true
+                    }
+                }
+                b -= 1
+            }
+        }
+        for b in 0..nb {
+            var base = b * words
+            for w in 0..words {
+                var bits = liveIn[base + w]
+                var outBits = liveOut[base + w]
+                if ((bits | outBits) == 0) {
+                    continue
+                }
+                for k in 0..64 {
+                    var v = w * 64 + k
+                    if (v >= nv) {
+                        break
+                    }
+                    if ((bits & (1 << k)) != 0) {
+                        cover(v, bstart[b])
+                    }
+                    if ((outBits & (1 << k)) != 0) {
+                        cover(v, bend[b])
+                    }
+                }
+            }
+        }
+        [int] depthDiff = rxZeros(n + 1)
+        for i in 0..n {
+            var x = code[i]
+            if ((x.op == X_JMP || x.op == X_CBR || x.op == X_BRZ) && x.d < len(labelAt) && labelAt[x.d] >= 0 && labelAt[x.d] < i) {
+                depthDiff[labelAt[x.d]] += 1
+                depthDiff[i + 1] -= 1
+            }
+        }
+        [int] callsBefore = []
+        var calls = 0
+        var depth = 0
+        for i in 0..n {
+            callsBefore.push(calls)
+            var x = code[i]
+            if (x.op == X_CALL || x.op == X_RT) {
+                calls += 1
+            }
+            depth += depthDiff[i]
+            var w = 1
+            var dd = depth
+            if (dd > 4) {
+                dd = 4
+            }
+            for k in 0..dd {
+                w *= 8
+            }
+            for k in 0..nUses(x) {
+                var v = useAt(x, k)
+                if (v >= 0) {
+                    cover(v, i)
+                    weight[v] += w
+                }
+            }
+            var dv = defOf(x)
+            if (dv >= 0) {
+                cover(dv, i)
+                weight[dv] += w
+            }
+        }
+        callsBefore.push(calls)
+        for v in 0..params {
+            cover(v, 0)
+        }
+        if (calls > 0) {
+            for v in 0..nv {
+                if (start[v] >= 0 && end[v] > start[v]) {
+                    var from = start[v] + 1
+                    if (v < params) {
+                        from = start[v]
+                    }
+                    if (callsBefore[end[v]] - callsBefore[from] > 0) {
+                        crosses[v] = true
+                    }
+                }
+            }
+        }
+    }
+
+    fun cover(v: int, i: int) {
+        if (start[v] < 0 || i < start[v]) {
+            start[v] = i
+        }
+        if (i > end[v]) {
+            end[v] = i
+        }
+    }
+
+    /** Linear scan: gives every live virtual register a register or a stack slot. */
+    fun allocate() {
+        for v in 0..nv {
+            where.push("")
+        }
+        var n = len(code) + 1
+        [int] slot = rxZeros(n + 1)
+        var live = 0
+        for v in 0..nv {
+            if (start[v] >= 0) {
+                slot[start[v] + 1] += 1
+                live += 1
+            }
+        }
+        for i in 0..n {
+            slot[i + 1] += slot[i]
+        }
+        order = rxZeros(live)
+        for v in 0..nv {
+            if (start[v] >= 0) {
+                order[slot[start[v]]] = v
+                slot[start[v]] += 1
+            }
+        }
+        [int] active = []
+        [string] freeCaller = slice(RX_CALLER, 0, len(RX_CALLER))
+        [string] freeCallee = slice(RX_CALLEE, 0, len(RX_CALLEE))
+        for v in order {
+            var ai = 0
+            while (ai < len(active)) {
+                var a = active[ai]
+                if (end[a] < start[v]) {
+                    var wa = where[a]
+                    if (contains(RX_CALLER, wa)) {
+                        freeCaller.push(wa)
+                    } else if (contains(RX_CALLEE, wa)) {
+                        freeCallee.push(wa)
+                    }
+                    active[ai] = active[len(active) - 1]
+                    pop(active)
+                } else {
+                    ai += 1
+                }
+            }
+            var r = donor(v, active)
+            if (r != "") {
+            } else if (v < params && v < len(RX_ARGS) && !crosses[v] && contains(freeCaller, RX_ARGS[v])) {
+                r = RX_ARGS[v]
+                remove(freeCaller, indexOf(freeCaller, r))
+            } else if (!crosses[v] && len(freeCaller) > 0) {
+                r = freeCaller[len(freeCaller) - 1]
+                pop(freeCaller)
+            } else if (len(freeCallee) > 0) {
+                r = freeCallee[len(freeCallee) - 1]
+                pop(freeCallee)
+            }
+            if (r == "") {
+                var victim = -1
+                for a in active {
+                    if (contains(RX_CALLEE, where[a]) || !crosses[v] && contains(RX_CALLER, where[a])) {
+                        if (victim < 0 || weight[a] < weight[victim] || weight[a] == weight[victim] && end[a] > end[victim]) {
+                            victim = a
+                        }
+                    }
+                }
+                if (victim >= 0 && (weight[victim] < weight[v] || weight[victim] == weight[v] && end[victim] > end[v])) {
+                    r = where[victim]
+                    where[victim] = spillSlot()
+                    remove(active, indexOf(active, victim))
+                } else {
+                    where[v] = spillSlot()
+                    continue
+                }
+            }
+            where[v] = r
+            if (contains(RX_CALLEE, r) && !contains(used, r)) {
+                used.push(r)
+            }
+            active.push(v)
+        }
+    }
+
+    /**
+     * A register that `v` can take over from an operand of the instruction that first sets it, when that operand's live
+     * range ends there: `t = a + 1` then needs no move. Only for instructions that read their operands before they write
+     * the result. The operand leaves `active`.
+     */
+    fun donor(v: int, active: [int]): string {
+        var at = start[v]
+        if (at < 0 || at >= len(code) || defOf(code[at]) != v) {
+            return ""
+        }
+        var x = code[at]
+        var op = x.op
+        var nc = 0
+        if (op == X_MOV || op == X_UN || op == X_ARRLEN || op == X_WRAP || op == X_BIN) {
+            nc = 1
+        } else if (op == X_LOAD) {
+            nc = 2
+        }
+        for ci in 0..nc {
+            var u = x.b
+            if (ci == 1) {
+                u = x.c
+            }
+            if (u >= 0 && u != v && end[u] == at) {
+                var r = where[u]
+                var i = indexOf(active, u)
+                if (i >= 0 && r != "" && isReg(r) && (contains(RX_CALLEE, r) || !crosses[v] && contains(RX_CALLER, r))) {
+                    remove(active, i)
+                    return r
+                }
+            }
+        }
+        return ""
+    }
+
+    fun spillSlot(): string {
+        slots += 1
+        return "qword ptr [rbp - ${8 * slots}]"
+    }
+
+    fun loc(v: int): string {
+        return where[v]
+    }
+
+    fun isReg(s: string): bool {
+        return !startsWith(s, "qword")
+    }
+
+    fun movTo(to: string, from: string) {
+        if (to == from || to == "") {
+            return
+        }
+        if (len(out) == lastMovEnd && lastMovTo == from && lastMovFrom == to) {
+            return
+        }
+        if (!isReg(to) && !isReg(from)) {
+            e("mov rax, ${from}")
+            e("mov ${to}, rax")
+        } else {
+            e("mov ${to}, ${from}")
+        }
+        lastMovTo = to
+        lastMovFrom = from
+        lastMovEnd = len(out)
+    }
+
+    fun setImm(to: string, v: int) {
+        if (to == "") {
+            return
+        }
+        if (v == 0 && isReg(to)) {
+            e("xor ${sub32(to)}, ${sub32(to)}")
+        } else if (v >= -2147483648 && v <= 2147483647) {
+            e("mov ${to}, ${v}")
+        } else if (isReg(to)) {
+            e("movabs ${to}, ${v}")
+        } else {
+            e("movabs rax, ${v}")
+            e("mov ${to}, rax")
+        }
+    }
+
+    /** Moves `froms` into `tos` at once, as if every move read before any wrote (registers or stack slots). */
+    fun parallel(tos: [string], froms: [string]) {
+        [string] dst = []
+        [string] src = []
+        for i in 0..len(tos) {
+            if (tos[i] != froms[i] && tos[i] != "" && froms[i] != "") {
+                dst.push(tos[i])
+                src.push(froms[i])
+            }
+        }
+        while (len(dst) > 0) {
+            var progress = false
+            var i = 0
+            while (i < len(dst)) {
+                if (!contains(src, dst[i])) {
+                    movTo(dst[i], src[i])
+                    remove(dst, i)
+                    remove(src, i)
+                    progress = true
+                } else {
+                    i += 1
+                }
+            }
+            if (!progress) {
+                var d0 = dst[0]
+                e("mov rax, ${d0}")
+                for j in 0..len(src) {
+                    if (src[j] == d0) {
+                        src[j] = "rax"
+                    }
+                }
+            }
+        }
+    }
+
+    fun emit(name: string) {
+        var frame = ((slots + len(used)) * 8 + 15) / 16 * 16
+        e("push rbp")
+        e("mov rbp, rsp")
+        if (frame > 0) {
+            e("sub rsp, ${frame}")
+        }
+        for i in 0..len(used) {
+            e("mov qword ptr [rbp - ${8 * (slots + 1 + i)}], ${used[i]}")
+        }
+        [string] tos = []
+        [string] froms = []
+        for i in 0..params {
+            if (i < nv && start[i] >= 0) {
+                tos.push(where[i])
+                froms.push(RX_ARGS[i])
+            }
+        }
+        parallel(tos, froms)
+        for i in 0..len(code) {
+            at = i
+            one(code[i])
+        }
+        if (len(code) == 0 || code[len(code) - 1].op != X_RET) {
+            e("xor eax, eax")
+            leave()
+        }
+    }
+
+    fun leave() {
+        for i in 0..len(used) {
+            e("mov ${used[i]}, qword ptr [rbp - ${8 * (slots + 1 + i)}]")
+        }
+        e("leave")
+        e("ret")
+    }
+
+    /** `v` in a register: its own, or `scratch` after loading it there. */
+    fun inReg(v: int, scratch: string): string {
+        var l = loc(v)
+        if (isReg(l)) {
+            return l
+        }
+        e("mov ${scratch}, ${l}")
+        return scratch
+    }
+
+    fun overflowJump(loc: int) {
+        if (loc == NONE) {
+            return
+        }
+        var ov = coldLabel()
+        e("jo ${ov}")
+        cold += "${ov}:\n    mov edi, ${loc}\n    and rsp, -16\n    ${callRt("ErrOverflow")}\n    ud2\n"
+    }
+
+    fun one(x: RxIns) {
+        var op = x.op
+        if (op == X_MOVI) {
+            if (end[x.a] > at || start[x.a] < at) {
+                setImm(loc(x.a), x.v)
+            }
+        } else if (op == X_MOV) {
+            movTo(loc(x.a), loc(x.b))
+        } else if (op == X_BIN) {
+            bin(x)
+        } else if (op == X_UN) {
+            var d = loc(x.a)
+            var r = "rax"
+            if (isReg(d)) {
+                r = d
+            }
+            movTo(r, loc(x.b))
+            if (x.w == U_NEG) {
+                e("neg ${r}")
+                overflowJump(x.d)
+            } else if (x.w == U_NOT) {
+                e("xor ${r}, 1")
+            } else {
+                e("not ${r}")
+            }
+            movTo(d, r)
+        } else if (op == X_CMPSET) {
+            compare(x)
+            var cc = SIGNED_CC[x.w]
+            if (x.e == 1) {
+                cc = UNSIGNED_CC[x.w]
+            }
+            e("set${cc} al")
+            e("movzx eax, al")
+            movTo(loc(x.a), "rax")
+        } else if (op == X_CBR) {
+            compare(x)
+            var cc = SIGNED_CC[x.w]
+            if (x.e == 1) {
+                cc = UNSIGNED_CC[x.w]
+            }
+            e("j${cc} ${lname(x.d)}")
+        } else if (op == X_BRZ) {
+            var l = loc(x.b)
+            if (isReg(l)) {
+                e("test ${l}, ${l}")
+            } else {
+                e("cmp ${l}, 0")
+            }
+            if (x.w == 1) {
+                e("jne ${lname(x.d)}")
+            } else {
+                e("je ${lname(x.d)}")
+            }
+        } else if (op == X_JMP) {
+            e("jmp ${lname(x.d)}")
+        } else if (op == X_LABEL) {
+            if (x.w == 1) {
+                out += ".p2align 5\n"
+            }
+            out += "${lname(x.d)}:\n"
+        } else if (op == X_CALL) {
+            callArgs(x)
+            e("call bf_${x.d}")
+            movTo(loc(x.a), "rax")
+        } else if (op == X_RET) {
+            var rl = loc(x.b)
+            var tail = "    mov ${rl}, rax\n"
+            if (isReg(rl) && end[x.b] == at && endsWith(out, tail)) {
+                out = slice(out, 0, len(out) - len(tail))
+            } else {
+                movTo("rax", rl)
+            }
+            leave()
+        } else if (op == X_ARRLEN) {
+            var a = inReg(x.b, "rax")
+            var d = loc(x.a)
+            if (isReg(d)) {
+                e("mov ${d}, qword ptr [${a} + 16]")
+            } else {
+                e("mov rax, qword ptr [${a} + 16]")
+                e("mov ${d}, rax")
+            }
+        } else if (op == X_LOAD || op == X_STORE) {
+            access(x)
+        } else if (op == X_FIT) {
+            fit(x)
+        } else if (op == X_WRAP) {
+            var r = inReg(x.b, "rax")
+            var n = x.w
+            if (n == I8) {
+                e("movsx rax, ${sub8(r)}")
+            } else if (n == U8) {
+                e("movzx eax, ${sub8(r)}")
+            } else if (n == I16) {
+                e("movsx rax, ${sub16(r)}")
+            } else if (n == U16) {
+                e("movzx eax, ${sub16(r)}")
+            } else if (n == I32) {
+                e("movsxd rax, ${sub32(r)}")
+            } else {
+                e("mov eax, ${sub32(r)}")
+            }
+            movTo(loc(x.a), "rax")
+        } else if (op == X_VPUSH) {
+            vpush(x)
+        } else if (op == X_ELEM) {
+            elem(x)
+        } else if (op == X_ADDR) {
+            var d = loc(x.a)
+            var r = regOr(d)
+            e("lea ${r}, [rip + ${x.s}]")
+            movTo(d, r)
+        } else if (op == X_GLOAD) {
+            var d = loc(x.a)
+            var r = regOr(d)
+            e("mov ${r}, qword ptr [rip + ${globals} + ${8 * x.v}]")
+            movTo(d, r)
+        } else if (op == X_GSTORE) {
+            e("mov qword ptr [rip + ${globals} + ${8 * x.v}], ${inReg(x.b, "rax")}")
+        } else if (op == X_FLOAD) {
+            var base = inReg(x.b, "rdx")
+            var d = loc(x.a)
+            var r = regOr(d)
+            loadAs(r, "[${base} + ${x.v}]", x.e)
+            movTo(d, r)
+        } else if (op == X_FSTORE) {
+            var base = inReg(x.b, "rdx")
+            storeAs("[${base} + ${x.v}]", x.e, inReg(x.a, "rax"))
+        } else if (op == X_RT) {
+            callArgs(x)
+            e("call ${sym("burn_" + (symbols[x.s] ?? x.s) + "__b")}${plt()}")
+            movTo(loc(x.a), "rax")
+        } else if (op == X_RETAIN) {
+            retain(x)
+        } else if (op == X_RELEASE) {
+            release(x)
+        } else if (op == X_NEWSTRUCT) {
+            newStruct(x)
+        } else if (op == X_NEWARR) {
+            newArr(x)
+        } else if (op == X_UOP) {
+            uop(x)
+        }
+    }
+
+    /** `cmp` of the operands of a comparison. */
+    fun compare(x: RxIns) {
+        var a = loc(x.b)
+        if (x.c < 0) {
+            if (x.v == 0 && isReg(a)) {
+                e("test ${a}, ${a}")
+            } else if (x.v >= -2147483648 && x.v <= 2147483647) {
+                e("cmp ${a}, ${x.v}")
+            } else {
+                e("movabs rcx, ${x.v}")
+                e("cmp ${inReg(x.b, "rax")}, rcx")
+            }
+            return
+        }
+        var b = loc(x.c)
+        if (!isReg(a) && !isReg(b)) {
+            e("mov rax, ${a}")
+            a = "rax"
+        }
+        e("cmp ${a}, ${b}")
+    }
+
+    fun bin(x: RxIns) {
+        var w = x.w
+        var d = loc(x.a)
+        if (d == "") {
+            d = "rax"
+        }
+        if (w == B_DIV || w == B_MOD) {
+            div(x, d)
+            return
+        }
+        var bsrc = ""
+        if (x.c >= 0) {
+            bsrc = loc(x.c)
+        } else if (x.v < -2147483648 || x.v > 2147483647) {
+            e("movabs rcx, ${x.v}")
+            bsrc = "rcx"
+        } else {
+            bsrc = "${x.v}"
+        }
+        if (w == B_SHL || w == B_SAR || w == B_SHR) {
+            shift(x, d, bsrc)
+            return
+        }
+        var r = "rax"
+        if (isReg(d) && d != bsrc) {
+            r = d
+        }
+        movTo(r, loc(x.b))
+        var ins = match w {
+            1 => "add"
+            2 => "sub"
+            4 => "and"
+            5 => "or"
+            6 => "xor"
+            else => "imul"
+        }
+        if (w == B_MUL && x.c < 0) {
+            e("imul ${r}, ${r}, ${bsrc}")
+        } else {
+            e("${ins} ${r}, ${bsrc}")
+        }
+        if (w == B_ADD || w == B_SUB || w == B_MUL) {
+            overflowJump(x.d)
+        }
+        movTo(d, r)
+    }
+
+    fun shift(x: RxIns, d: string, bsrc: string) {
+        var name = "shl"
+        if (x.w == B_SAR) {
+            name = "sar"
+        } else if (x.w == B_SHR) {
+            name = "shr"
+        }
+        if (x.c < 0) {
+            if (x.v < 0 || x.v > 63) {
+                var bad = coldLabel()
+                e("jmp ${bad}")
+                cold += "${bad}:\n    mov rsi, ${x.v}\n    mov edi, ${x.d}\n    and rsp, -16\n    ${callRt("ErrShift")}\n    ud2\n"
+                return
+            }
+            var r = "rax"
+            if (isReg(d)) {
+                r = d
+            }
+            movTo(r, loc(x.b))
+            e("${name} ${r}, ${x.v}")
+            movTo(d, r)
+            return
+        }
+        e("mov rcx, ${bsrc}")
+        if (x.d != NONE) {
+            var bad = coldLabel()
+            e("cmp rcx, 63")
+            e("ja ${bad}")
+            cold += "${bad}:\n    mov rsi, rcx\n    mov edi, ${x.d}\n    and rsp, -16\n    ${callRt("ErrShift")}\n    ud2\n"
+        }
+        e("mov rax, ${loc(x.b)}")
+        e("${name} rax, cl")
+        movTo(d, "rax")
+    }
+
+    fun div(x: RxIns, d: string) {
+        if (x.c < 0) {
+            e("mov rax, ${loc(x.b)}")
+            divConst(x.v, x.w == B_MOD)
+            movTo(d, "rax")
+            return
+        }
+        var dz = coldLabel()
+        var normal = coldLabel()
+        var done = coldLabel()
+        e("mov rax, ${loc(x.b)}")
+        e("mov rcx, ${loc(x.c)}")
+        e("test rcx, rcx")
+        e("jz ${dz}")
+        e("cmp rcx, -1")
+        e("jne ${normal}")
+        if (x.w == B_MOD) {
+            e("xor eax, eax")
+        } else {
+            e("neg rax")
+            overflowJump(x.d)
+        }
+        e("jmp ${done}")
+        out += "${normal}:\n"
+        e("cqo")
+        e("idiv rcx")
+        if (x.w == B_MOD) {
+            e("mov rax, rdx")
+        }
+        out += "${done}:\n"
+        movTo(d, "rax")
+        cold += "${dz}:\n    mov edi, ${x.d}\n    and rsp, -16\n    ${callRt("ErrDivZero")}\n    ud2\n"
+    }
+
+    /** `rax / d` or `rax % d` for a constant `d` from 2 to 2^31-1, with shifts or a multiplication instead of `idiv`. */
+    fun divConst(d: int, isMod: bool) {
+        e("mov rcx, rax")
+        var k = log2Exact(d)
+        if (k > 0) {
+            e("mov rdx, rax")
+            e("sar rdx, 63")
+            e("shr rdx, ${64 - k}")
+            e("add rax, rdx")
+            e("sar rax, ${k}")
+        } else {
+            var l = 0
+            while ((1 << l) < d) {
+                l += 1
+            }
+            var m = wideDivU(widePow2(63 + l), wideFromInt(d))
+            var one = wideFromInt(1)
+            var magic = wideToI64(wideSub(wideAdd(m, one) ?? m, widePow2(64)) ?? m)
+            e("movabs rdx, ${magic}")
+            e("imul rdx")
+            e("add rdx, rcx")
+            if (l > 1) {
+                e("sar rdx, ${l - 1}")
+            }
+            e("mov rax, rcx")
+            e("shr rax, 63")
+            e("add rax, rdx")
+        }
+        if (isMod) {
+            if (k > 0) {
+                e("shl rax, ${k}")
+            } else {
+                e("imul rax, rax, ${d}")
+            }
+            e("sub rcx, rax")
+            e("mov rax, rcx")
+        }
+    }
+
+    /** The memory operand of a field of an array element, after checking the index; leaves rdx and rcx changed. */
+    fun fieldAt(arr: int, idx: int, w: int, off: int, l: int): string {
+        var a = inReg(arr, "rdx")
+        var i = inReg(idx, "rcx")
+        if (l < IN_BOUNDS) {
+            var bad = coldLabel()
+            e("cmp ${i}, qword ptr [${a} + 16]")
+            e("jae ${bad}")
+            cold += "${bad}:\n    mov rsi, ${i}\n    mov rdx, qword ptr [${a} + 16]\n    mov edi, ${l}\n    and rsp, -16\n    ${callRt("ErrIndex")}\n    ud2\n"
+        }
+        e("mov rdx, qword ptr [${a} + 32]")
+        if (w == 1 || w == 2 || w == 4 || w == 8) {
+            return "[rdx + ${i}*${w} + ${off}]"
+        }
+        e("imul rcx, ${i}, ${w}")
+        return "[rdx + rcx + ${off}]"
+    }
+
+    fun access(x: RxIns) {
+        var m = ""
+        if (x.c < 0) {
+            m = "[${inReg(x.b, "rdx")} + ${x.v}]"
+        } else {
+            m = fieldAt(x.b, x.c, x.w, x.v, x.d)
+        }
+        var code = x.e
+        if (x.op == X_LOAD) {
+            var d = loc(x.a)
+            var r = "rax"
+            if (isReg(d)) {
+                r = d
+            }
+            if (code < 0) {
+                e("mov ${r}, qword ptr ${m}")
+            } else if (code == I8) {
+                e("movsx ${r}, byte ptr ${m}")
+            } else if (code == U8) {
+                e("movzx ${sub32(r)}, byte ptr ${m}")
+            } else if (code == I16) {
+                e("movsx ${r}, word ptr ${m}")
+            } else if (code == U16) {
+                e("movzx ${sub32(r)}, word ptr ${m}")
+            } else if (code == I32) {
+                e("movsxd ${r}, dword ptr ${m}")
+            } else {
+                e("mov ${sub32(r)}, dword ptr ${m}")
+            }
+            movTo(d, r)
+            return
+        }
+        if (x.a < 0) {
+            storeImm(m, code, x.k)
+            return
+        }
+        storeAs(m, code, inReg(x.a, "rax"))
+    }
+
+    fun storeAs(m: string, code: int, v: string) {
+        if (code < 0) {
+            e("mov qword ptr ${m}, ${v}")
+        } else if (code == I8 || code == U8) {
+            e("mov byte ptr ${m}, ${sub8(v)}")
+        } else if (code == I16 || code == U16) {
+            e("mov word ptr ${m}, ${sub16(v)}")
+        } else {
+            e("mov dword ptr ${m}, ${sub32(v)}")
+        }
+    }
+
+    fun fit(x: RxIns) {
+        var n = x.w
+        e("mov rax, ${loc(x.b)}")
+        var bad = coldLabel()
+        if (n == U8 || n == U16) {
+            var max = 255
+            if (n == U16) {
+                max = 65535
+            }
+            e("cmp rax, ${max}")
+            e("ja ${bad}")
+        } else {
+            if (n == I8) {
+                e("movsx rcx, al")
+            } else if (n == I16) {
+                e("movsx rcx, ax")
+            } else if (n == I32) {
+                e("movsxd rcx, eax")
+            } else {
+                e("mov ecx, eax")
+            }
+            e("cmp rcx, rax")
+            e("jne ${bad}")
+        }
+        cold += "${bad}:\n    mov rdi, rax\n    mov esi, ${n + 1}\n    mov edx, ${x.d}\n    and rsp, -16\n    ${callRt(x.s)}\n    ud2\n"
+        movTo(loc(x.a), "rax")
+    }
+
+    fun uop(x: RxIns) {
+        var f = x.s
+        var bl = loc(x.b)
+        movTo("rax", bl)
+        var cl = ""
+        if (x.c >= 0) {
+            cl = loc(x.c)
+            movTo("rcx", cl)
+        }
+        if (f == "UAdd" || f == "USub" || f == "UMul") {
+            var bad = coldLabel()
+            if (f == "UAdd") {
+                e("add rax, rcx")
+                e("jc ${bad}")
+            } else if (f == "USub") {
+                e("sub rax, rcx")
+                e("jc ${bad}")
+            } else {
+                e("mul rcx")
+                e("jo ${bad}")
+            }
+            cold += "${bad}:\n    mov rdi, ${bl}\n    mov rsi, ${cl}\n    mov edx, ${x.d}\n    and rsp, -16\n    ${callRt(f)}\n    ud2\n"
+        } else if (f == "UDiv" || f == "UMod") {
+            udiv(x, f == "UMod")
+        } else if (f == "StrLen") {
+            var slow = coldLabel()
+            var done = coldLabel()
+            e("test byte ptr [rax + 2], 2")
+            e("jz ${slow}")
+            e("mov rax, qword ptr [rax + 16]")
+            out += "${done}:\n"
+            keepRegs(false)
+            cold += "${slow}:\n${keepSave}    ${stubCall("StrLen")}\n${keepRestore}    jmp ${done}\n"
+        } else if (f == "StrCode" || f == "StrCodeAt") {
+            var slow = coldLabel()
+            var neg = coldLabel()
+            var done = coldLabel()
+            e("test byte ptr [rax + 2], 2")
+            e("jz ${slow}")
+            if (f == "StrCode") {
+                e("cmp qword ptr [rax + 16], 0")
+                e("je ${neg}")
+                e("movzx eax, byte ptr [rax + 24]")
+            } else {
+                e("cmp rcx, qword ptr [rax + 16]")
+                e("jae ${neg}")
+                e("movzx eax, byte ptr [rax + rcx + 24]")
+            }
+            out += "${done}:\n"
+            keepRegs(false)
+            cold += "${neg}:\n    mov rax, -1\n    jmp ${done}\n${slow}:\n${keepSave}    ${stubCall(f)}\n${keepRestore}    jmp ${done}\n"
+        } else if (f == "IAbs") {
+            e("mov rcx, rax")
+            e("neg rcx")
+            e("cmovns rax, rcx")
+        } else if (f == "UConv") {
+            var bad = coldLabel()
+            e("test rax, rax")
+            e("js ${bad}")
+            var m = x.e
+            if (m == U8 || m == U16) {
+                var max = 255
+                if (m == U16) {
+                    max = 65535
+                }
+                e("cmp rax, ${max}")
+                e("ja ${bad}")
+            } else if (m == I8 || m == I16 || m == I32 || m == U32) {
+                if (m == I8) {
+                    e("movsx rcx, al")
+                } else if (m == I16) {
+                    e("movsx rcx, ax")
+                } else if (m == I32) {
+                    e("movsxd rcx, eax")
+                } else {
+                    e("mov ecx, eax")
+                }
+                e("cmp rcx, rax")
+                e("jne ${bad}")
+            }
+            cold += "${bad}:\n    mov rdi, rax\n    mov esi, ${x.v}\n    mov edx, ${x.d}\n    and rsp, -16\n    ${callRt("NumConv")}\n    ud2\n"
+        } else if (f == "Unwrap") {
+            var none = coldLabel()
+            e("test rax, rax")
+            e("jz ${none}")
+            cold += "${none}:\n    xor edi, edi\n    mov esi, ${x.v}\n    mov edx, ${x.d}\n    and rsp, -16\n    ${callRt("Unwrap")}\n    ud2\n"
+            if (x.e == 1) {
+                e("mov rax, qword ptr [rax + 16]")
+            } else {
+                var done = coldLabel()
+                var slow = coldLabel()
+                e("test byte ptr [rax + 2], 1")
+                e("jnz ${done}")
+                e("cmp byte ptr [rip + ${sym("burn_rc_mt")}], 0")
+                e("jne ${slow}")
+                e("inc dword ptr [rax + 12]")
+                out += "${done}:\n"
+                keepRegs(false)
+                cold += "${slow}:\n${keepSave}    push rax\n    push rax\n    ${stubCall("Retain")}\n    pop rax\n    pop rax\n${keepRestore}    jmp ${done}\n"
+            }
+        }
+        movTo(loc(x.a), "rax")
+    }
+
+    fun udiv(x: RxIns, mod: bool) {
+        var d = x.v
+        if (x.c < 0) {
+            if (d == 1) {
+                if (mod) {
+                    e("xor eax, eax")
+                }
+                return
+            }
+            var k = log2Exact(d)
+            if (k > 0) {
+                if (!mod) {
+                    e("shr rax, ${k}")
+                } else if (d - 1 <= 2147483647) {
+                    e("and rax, ${d - 1}")
+                } else {
+                    e("movabs rcx, ${d - 1}")
+                    e("and rax, rcx")
+                }
+                return
+            }
+            var sm = shortMagic(d, 64)
+            if (len(sm) == 3) {
+                if (mod) {
+                    e("mov rcx, rax")
+                }
+                if (sm[0] > 0) {
+                    e("shr rax, ${sm[0]}")
+                }
+                e("movabs rdx, ${sm[1]}")
+                e("mul rdx")
+                if (sm[2] > 0) {
+                    e("shr rdx, ${sm[2]}")
+                }
+                if (mod) {
+                    if (d <= 2147483647) {
+                        e("imul rdx, rdx, ${d}")
+                    } else {
+                        e("movabs rax, ${d}")
+                        e("imul rdx, rax")
+                    }
+                    e("sub rcx, rdx")
+                    e("mov rax, rcx")
+                } else {
+                    e("mov rax, rdx")
+                }
+                return
+            }
+            var mg = unsignedMagic(d)
+            e("mov rcx, rax")
+            e("movabs rdx, ${mg[0]}")
+            e("mul rdx")
+            e("mov rax, rcx")
+            e("sub rax, rdx")
+            e("shr rax, 1")
+            e("add rax, rdx")
+            e("shr rax, ${mg[1] - 1}")
+            if (mod) {
+                if (d <= 2147483647) {
+                    e("imul rax, rax, ${d}")
+                } else {
+                    e("movabs rdx, ${d}")
+                    e("imul rax, rdx")
+                }
+                e("sub rcx, rax")
+                e("mov rax, rcx")
+            }
+            return
+        }
+        var dz = coldLabel()
+        e("test rcx, rcx")
+        e("jz ${dz}")
+        e("xor edx, edx")
+        e("div rcx")
+        if (mod) {
+            e("mov rax, rdx")
+        }
+        cold += "${dz}:\n    mov edi, ${x.d}\n    and rsp, -16\n    ${callRt("ErrDivZero")}\n    ud2\n"
+    }
+
+    /** Puts the arguments of call `x` in the argument registers: moves first, then the constants. */
+    fun callArgs(x: RxIns) {
+        var clash = false
+        for i in 0..nArgs(x) {
+            var v = argV(x, i)
+            if (v >= 0) {
+                var l = loc(v)
+                for j in 0..nArgs(x) {
+                    if (j != i && l == RX_ARGS[j]) {
+                        clash = true
+                    }
+                }
+            }
+        }
+        if (!clash) {
+            for i in 0..nArgs(x) {
+                var v = argV(x, i)
+                if (v >= 0) {
+                    movTo(RX_ARGS[i], loc(v))
+                } else {
+                    setImm(RX_ARGS[i], argImm(x, i))
+                }
+            }
+            return
+        }
+        [string] tos = []
+        [string] froms = []
+        for i in 0..nArgs(x) {
+            if (argV(x, i) >= 0) {
+                tos.push(RX_ARGS[i])
+                froms.push(loc(argV(x, i)))
+            }
+        }
+        parallel(tos, froms)
+        for i in 0..nArgs(x) {
+            if (argV(x, i) < 0) {
+                setImm(RX_ARGS[i], argImm(x, i))
+            }
+        }
+    }
+
+    fun regOr(d: string): string {
+        if (isReg(d) && d != "") {
+            return d
+        }
+        return "rax"
+    }
+
+    fun loadAs(r: string, m: string, code: int) {
+        if (code < 0 || code == U64) {
+            e("mov ${r}, qword ptr ${m}")
+        } else if (code == I8) {
+            e("movsx ${r}, byte ptr ${m}")
+        } else if (code == U8) {
+            e("movzx ${sub32(r)}, byte ptr ${m}")
+        } else if (code == I16) {
+            e("movsx ${r}, word ptr ${m}")
+        } else if (code == U16) {
+            e("movzx ${sub32(r)}, word ptr ${m}")
+        } else if (code == I32) {
+            e("movsxd ${r}, dword ptr ${m}")
+        } else {
+            e("mov ${sub32(r)}, dword ptr ${m}")
+        }
+    }
+
+    fun stubCall(name: string): string {
+        if (!contains(stubsUsed, name)) {
+            stubsUsed.push(name)
+        }
+        return "call burn_cs_${name}"
+    }
+
+    /**
+     * Code that saves and restores the registers calls change that hold live values at the current instruction (also
+     * those last used by it, with `inclusive`), keeping the stack aligned to 16 bytes.
+     */
+    /** Sets `keepSave` and `keepRestore` to the code that saves and restores the live registers calls change (see `keepRegs`). */
+    fun keepRegs(inclusive: bool) {
+        if (len(onReg) == 0) {
+            for r in RX_CALLER {
+                onReg.push([])
+            }
+            for v in order {
+                var ri = indexOf(RX_CALLER, where[v])
+                if (ri >= 0) {
+                    onReg[ri].push(v)
+                }
+            }
+        }
+        [string] regs = []
+        for ri in 0..len(RX_CALLER) {
+            var l = onReg[ri]
+            var lo = 0
+            var hi = len(l)
+            while (lo < hi) {
+                var mid = (lo + hi) / 2
+                if (start[l[mid]] <= at) {
+                    lo = mid + 1
+                } else {
+                    hi = mid
+                }
+            }
+            var j = lo - 1
+            while (j >= 0 && j >= lo - 3) {
+                var v = l[j]
+                if (end[v] > at || inclusive && end[v] == at) {
+                    regs.push(RX_CALLER[ri])
+                    break
+                }
+                j -= 1
+            }
+        }
+        var save = ""
+        var restore = ""
+        if (len(regs) % 2 == 1) {
+            save = "    sub rsp, 8\n"
+            restore = "    add rsp, 8\n"
+        }
+        for r in regs {
+            save += "    push ${r}\n"
+            restore = "    pop ${r}\n" + restore
+        }
+        keepSave = save
+        keepRestore = restore
+    }
+
+    fun retain(x: RxIns) {
+        var r = inReg(x.b, "rax")
+        var done = coldLabel()
+        var slow = coldLabel()
+        e("test ${r}, ${r}")
+        e("jz ${done}")
+        e("test byte ptr [${r} + 2], 1")
+        e("jnz ${done}")
+        e("cmp byte ptr [rip + ${sym("burn_rc_mt")}], 0")
+        e("jne ${slow}")
+        e("inc dword ptr [${r} + 12]")
+        out += "${done}:\n"
+        keepRegs(false)
+        cold += "${slow}:\n${keepSave}    mov rax, ${r}\n    ${stubCall("Retain")}\n${keepRestore}    jmp ${done}\n"
+    }
+
+    fun release(x: RxIns) {
+        var r = inReg(x.b, "rax")
+        var done = coldLabel()
+        var mtL = coldLabel()
+        var zero = coldLabel()
+        var root = coldLabel()
+        e("test ${r}, ${r}")
+        e("jz ${done}")
+        e("test byte ptr [${r} + 2], 1")
+        e("jnz ${done}")
+        e("cmp byte ptr [rip + ${sym("burn_rc_mt")}], 0")
+        e("jne ${mtL}")
+        e("dec dword ptr [${r} + 12]")
+        e("jz ${zero}")
+        e("test byte ptr [${r} + 2], 4")
+        e("jnz ${root}")
+        out += "${done}:\n"
+        keepRegs(false)
+        var common = coldLabel()
+        stubCall("Release")
+        stubCall("ReleaseZero")
+        stubCall("PossibleRoot")
+        cold += "${mtL}:\n    lea rdx, [rip + burn_cs_Release]\n    jmp ${common}\n${zero}:\n    lea rdx, [rip + burn_cs_ReleaseZero]\n    jmp ${common}\n${root}:\n    test byte ptr [${r} + 2], 8\n    jnz ${done}\n    lea rdx, [rip + burn_cs_PossibleRoot]\n${common}:\n${keepSave}    mov rax, ${r}\n    call rdx\n${keepRestore}    jmp ${done}\n"
+    }
+
+    fun newStruct(x: RxIns) {
+        var tid = x.d
+        var n = x.w
+        var used = x.v
+        var sz = (used + 15) & -16
+        var done = coldLabel()
+        var slow = coldLabel()
+        if (inlineAlloc && sz <= 256) {
+            var bump = coldLabel()
+            var got = coldLabel()
+            var budget = sym("burn_alloc_budget")
+            var next = sym("burn_slab_next")
+            e("cmp qword ptr [rip + ${budget}], ${sz}")
+            e("jl ${slow}")
+            e("mov rcx, qword ptr [rip + ${sym("burn_free_lists")}]")
+            e("mov rax, qword ptr [rcx + ${(sz >> 4) * 8}]")
+            e("test rax, rax")
+            e("jz ${bump}")
+            e("mov rdx, qword ptr [rax]")
+            e("mov qword ptr [rcx + ${(sz >> 4) * 8}], rdx")
+            e("jmp ${got}")
+            out += "${bump}:\n"
+            e("mov rax, qword ptr [rip + ${next}]")
+            e("lea rdx, [rax + ${sz}]")
+            e("cmp rdx, qword ptr [rip + ${sym("burn_slab_end")}]")
+            e("ja ${slow}")
+            e("mov qword ptr [rip + ${next}], rdx")
+            out += "${got}:\n"
+            e("sub qword ptr [rip + ${budget}], ${sz}")
+            e("movabs rcx, ${3 + (tid << 32)}")
+            e("mov qword ptr [rax], rcx")
+            e("movabs rcx, ${sz + (1 << 32)}")
+            e("mov qword ptr [rax + 8], rcx")
+            if ((x.e & 2) != 0) {
+                e("mov byte ptr [rax + 2], 4")
+            }
+            if ((x.e & 1) != 0) {
+                var z = 16
+                while (z < sz) {
+                    e("mov qword ptr [rax + ${z}], 0")
+                    z += 8
+                }
+            } else {
+                if (n == 0) {
+                    e("mov qword ptr [rax + 16], 0")
+                }
+                if (used < sz) {
+                    e("mov qword ptr [rax + ${used}], 0")
+                }
+            }
+        } else {
+            e("jmp ${slow}")
+        }
+        out += "${done}:\n"
+        keepRegs(true)
+        cold += "${slow}:\n${keepSave}    mov edi, ${tid}\n    mov esi, ${n}\n    call ${sym("burn_" + (symbols["StructNew"] ?? "StructNew") + "__b")}${plt()}\n${keepRestore}    jmp ${done}\n"
+        for i in 0..n {
+            var m = "[rax + ${argAt(x, i)}]"
+            var code = argCode(x, i)
+            if (argV(x, i) < 0) {
+                storeImm(m, code, argImm(x, i))
+            } else {
+                storeAs(m, code, inReg(argV(x, i), "rcx"))
+            }
+        }
+        movTo(loc(x.a), "rax")
+    }
+
+    fun storeImm(m: string, code: int, v: int) {
+        if (code < 0 || code == U64) {
+            e("mov qword ptr ${m}, ${v}")
+        } else if (code == I8 || code == U8) {
+            e("mov byte ptr ${m}, ${v & 255}")
+        } else if (code == I16 || code == U16) {
+            e("mov word ptr ${m}, ${v & 65535}")
+        } else {
+            e("mov dword ptr ${m}, ${v}")
+        }
+    }
+
+    fun newArr(x: RxIns) {
+        var n = nArgs(x)
+        keepRegs(true)
+        out += keepSave
+        e("mov edi, ${x.d}")
+        e("mov esi, ${n}")
+        e("call ${sym("burn_" + (symbols["ArrNew"] ?? "ArrNew") + "__b")}${plt()}")
+        out += keepRestore
+        if (n > 0) {
+            e("mov rdx, qword ptr [rax + 32]")
+            var w = 8
+            if (x.e >= 0) {
+                w = NUM_WIDTH[x.e]
+            }
+            for i in 0..n {
+                storeAs("[rdx + ${w * i}]", x.e, inReg(argV(x, i), "rcx"))
+            }
+        }
+        movTo(loc(x.a), "rax")
+    }
+
+    fun elem(x: RxIns) {
+        var a = inReg(x.b, "rdx")
+        var i = inReg(x.c, "rcx")
+        if (x.d < IN_BOUNDS) {
+            var bad = coldLabel()
+            e("cmp ${i}, qword ptr [${a} + 16]")
+            e("jae ${bad}")
+            cold += "${bad}:\n    mov rsi, ${i}\n    mov rdx, qword ptr [${a} + 16]\n    mov edi, ${x.d}\n    and rsp, -16\n    ${callRt("ErrIndex")}\n    ud2\n"
+        }
+        e("mov rax, qword ptr [${a} + 32]")
+        var d = loc(x.a)
+        var r = "rax"
+        if (isReg(d)) {
+            r = d
+        }
+        if (x.w == 1 || x.w == 2 || x.w == 4 || x.w == 8) {
+            e("lea ${r}, [rax + ${i}*${x.w}]")
+        } else {
+            e("imul rcx, ${i}, ${x.w}")
+            e("lea ${r}, [rax + rcx]")
+        }
+        movTo(d, r)
+    }
+
+    fun vpush(x: RxIns) {
+        var retry = coldLabel()
+        var slow = coldLabel()
+        out += "${retry}:\n"
+        var a = inReg(x.b, "rax")
+        e("mov rcx, qword ptr [${a} + 16]")
+        e("cmp rcx, qword ptr [${a} + 24]")
+        e("jae ${slow}")
+        e("mov rdx, qword ptr [${a} + 32]")
+        if (x.w == 8 || x.w == 4 || x.w == 2 || x.w == 1) {
+            e("lea rdx, [rdx + rcx*${x.w}]")
+        } else {
+            e("imul rcx, rcx, ${x.w}")
+            e("add rdx, rcx")
+            e("mov rcx, qword ptr [${a} + 16]")
+        }
+        e("inc rcx")
+        e("mov qword ptr [${a} + 16], rcx")
+        for i in 0..nArgs(x) {
+            var m = "[rdx + ${argAt(x, i)}]"
+            if (argV(x, i) < 0) {
+                var v = argImm(x, i)
+                var code = argCode(x, i)
+                if (code < 0) {
+                    e("mov qword ptr ${m}, ${v}")
+                } else if (code == I8 || code == U8) {
+                    e("mov byte ptr ${m}, ${v & 255}")
+                } else if (code == I16 || code == U16) {
+                    e("mov word ptr ${m}, ${v & 65535}")
+                } else {
+                    e("mov dword ptr ${m}, ${v}")
+                }
+            } else {
+                storeAs(m, argCode(x, i), inReg(argV(x, i), "rcx"))
+            }
+        }
+        var save = "    push rsi\n    push rdi\n    push r8\n    push r9\n    push r10\n    push r11\n"
+        var restore = "    pop r11\n    pop r10\n    pop r9\n    pop r8\n    pop rdi\n    pop rsi\n"
+        cold += "${slow}:\n${save}    mov rax, ${a}\n    inc rcx\n    call burn_cs_ArrReserve\n${restore}    jmp ${retry}\n"
+    }
+}
+
+/**
+ * The x86-64 assembly of function `f`, number `fid`, through the register-allocating generator, from its label on;
+ * null when the function uses something it does not handle (then `x86.bn` generates it). `stubs` collects the
+ * runtime entry stubs the code calls.
+ */
+pub fun rxFunction(c: Checker, f: HFunc, fid: int, t: AsmTarget, symbols: {string: string}, stubs: {string: bool}, globals: string, inlineAlloc: bool): string? {
+    if (f.params > len(RX_ARGS) || f.external != null || f.isAsync || t.windows) {
+        return null
+    }
+    if (rxLo < -1) {
+        rxLo = -1
+        rxHi = -1
+        var lo = env("BURN_RX_LO")
+        var hi = env("BURN_RX_HI")
+        if (lo != "") {
+            rxLo = parseInt(lo)
+        }
+        if (hi != "") {
+            rxHi = parseInt(hi)
+        }
+        rxWhy = env("BURN_RX_WHY") == "1"
+    }
+    if (rxLo >= 0 && fid < rxLo || rxHi >= 0 && fid > rxHi) {
+        return null
+    }
+    if (!hot(f.body, fid)) {
+        return null
+    }
+    var lw = new RxLower(c, f)
+    lw.start()
+    lw.stmts(f.body)
+    if (!lw.ok) {
+        if (rxWhy) {
+            eprint("rx: ${f.name}: ${lw.why}")
+        }
+        return null
+    }
+    var cse = shareElems(lw.code, lw.nv)
+    var x = new RxEmit(cse.code, cse.nv, f.params, fid, t, symbols)
+    x.globals = globals
+    x.inlineAlloc = inlineAlloc
+    x.ranges()
+    x.allocate()
+    x.emit(f.name)
+    for ins in lw.code {
+        if (ins.op == X_VPUSH) {
+            stubs["ArrReserve"] = true
+        }
+    }
+    for s in x.stubsUsed {
+        stubs[s] = true
+    }
+    rxLines = x.lines + x.coldN * 4
+    return x.out + x.cold
+}
+
+priv var rxLo = -2
+/** About how many lines of assembly the last `rxFunction` made, for cutting the assembly into pieces. */
+pub var rxLines = 0
+priv var rxHi = -1
+priv var rxWhy = false
+
+/**
+ * Whether code `l` of function `fid` is worth this generator, which costs more compile time than `x86.bn`: when it has
+ * a loop or calls itself.
+ */
+priv fun hot(l: [HStmt], fid: int): bool {
+    for st in l {
+        if (st is HStmt.Loop) {
+            return true
+        }
+        for x in stmtExprs(st) {
+            if (callsFunc(x, fid)) {
+                return true
+            }
+        }
+        for sub in subStmts(st) {
+            if (hot(sub, fid)) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+priv fun callsFunc(x: HExpr, fid: int): bool {
+    var k = x.kind
+    if (k is HKind.Call && k.func == fid) {
+        return true
+    }
+    if (k is HKind.Seq && hot(k.stmts, fid)) {
+        return true
+    }
+    for i in 0..kidCount(x) {
+        if (callsFunc(kidAt(x, i), fid)) {
+            return true
+        }
+    }
+    return false
+}
+
+/** Whether functions go through this generator: on unless the environment sets `BURN_RX=0`. */
+pub fun rxEnabled(): bool {
+    return env("BURN_RX") != "0"
+}
