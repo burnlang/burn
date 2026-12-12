@@ -40,7 +40,7 @@ priv const WHITE = 2
 priv const PURPLE = 3
 
 priv const DEFAULT_THRESHOLD = 33554432
-priv const ROOTS_LIMIT = 20000
+priv const ROOTS_LIMIT = 50000
 
 /** Whether more than one thread runs Burn code; compiled code reads it before changing a reference count. */
 @Extern("burn_rc_mt")
@@ -1964,8 +1964,8 @@ pub unsafe fun collectCycles() {
     garbageCount = 0
     collectionCount += 1
     if (freed == 0) {
-        if (backoff < 65536) {
-            backoff *= 2
+        if (backoff < 64) {
+            backoff *= 4
         }
         skips = backoff - 1
     } else {
