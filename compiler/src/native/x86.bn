@@ -887,21 +887,26 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         }
     }
 
+    /** A loop that tests its condition once before the first iteration and then at the bottom, so each iteration takes one jump. */
     fun plainLoop(s: HStmt.Loop) {
         var top = l()
         var cont = l()
         var end = l()
-        lbl(top)
         var c = s.cond
         if (c != null) {
             jumpFalse(c, end)
         }
+        lbl(top)
         loops.push(LoopLabels { cont: cont, end: end })
         stmts(s.body)
         pop(loops)
         lbl(cont)
         stmts(s.step)
-        e("jmp ${top}")
+        if (c != null) {
+            jumpTrue(c, top)
+        } else {
+            e("jmp ${top}")
+        }
         lbl(end)
     }
 

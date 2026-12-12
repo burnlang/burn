@@ -748,17 +748,25 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
             var top = l()
             var cont = l()
             var end = l()
-            lbl(top)
             var c = s.cond
             if (c != null) {
                 jumpFalse(c, end)
             }
+            lbl(top)
+            var from = emitted
             loops.push(LoopLabels { cont: cont, end: end })
             stmts(s.body)
             pop(loops)
             lbl(cont)
             stmts(s.step)
-            e("b ${top}")
+            if (c == null) {
+                e("b ${top}")
+            } else if (emitted - from < 100000) {
+                jumpTrue(c, top)
+            } else {
+                jumpFalse(c, end)
+                e("b ${top}")
+            }
             lbl(end)
         } else if (s is HStmt.Return) {
             var v = s.value
