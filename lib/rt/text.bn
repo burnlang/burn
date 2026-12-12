@@ -173,6 +173,84 @@ pub unsafe fun strConcat(a: int, b: int): int {
 
 @Extern("burn_str_append")
 pub unsafe fun strAppend(a: int, c: int): int {
+    var done = 0
+    var mt = rcMt
+    unsafe {
+        asm {
+            x86_64 {
+                mov {done}, 0
+                mov r8, {a}
+                mov r9, {c}
+                cmp r8, r9
+                je 99f
+                test r8, r8
+                jz 99f
+                cmp {mt}, 0
+                jne 99f
+                test byte ptr [r8 + 2], 1
+                jnz 99f
+                cmp byte ptr [r8], 238
+                je 99f
+                cmp dword ptr [r8 + 12], 1
+                jne 99f
+                mov rcx, qword ptr [r9 + 16]
+                test rcx, rcx
+                jz 98f
+                mov rdx, qword ptr [r8 + 16]
+                lea r10, [rdx + rcx + 25]
+                mov r11d, dword ptr [r8 + 8]
+                cmp r10, r11
+                ja 99f
+                lea rdi, [r8 + rdx + 24]
+                lea rsi, [r9 + 24]
+                lea r10, [rdx + rcx]
+                mov qword ptr [r8 + 16], r10
+                mov byte ptr [rdi + rcx], 0
+                cmp rcx, 16
+                ja 95f
+                cmp rcx, 8
+                jb 93f
+                mov rax, qword ptr [rsi]
+                mov rdx, qword ptr [rsi + rcx - 8]
+                mov qword ptr [rdi], rax
+                mov qword ptr [rdi + rcx - 8], rdx
+                jmp 97f
+            93:
+                cmp rcx, 4
+                jb 94f
+                mov eax, dword ptr [rsi]
+                mov edx, dword ptr [rsi + rcx - 4]
+                mov dword ptr [rdi], eax
+                mov dword ptr [rdi + rcx - 4], edx
+                jmp 97f
+            94:
+                movzx eax, byte ptr [rsi]
+                mov byte ptr [rdi], al
+                movzx eax, byte ptr [rsi + rcx - 1]
+                mov byte ptr [rdi + rcx - 1], al
+                cmp rcx, 3
+                jne 97f
+                movzx eax, byte ptr [rsi + 1]
+                mov byte ptr [rdi + 1], al
+                jmp 97f
+            95:
+                rep movsb
+            97:
+                test byte ptr [r9 + 2], 2
+                jnz 98f
+                and byte ptr [r8 + 2], 253
+            98:
+                mov {done}, 1
+            99:
+            }
+            else {
+                done = 0
+            }
+        }
+    }
+    if (done != 0) {
+        return a
+    }
     if (a == c || !unique(a)) {
         var r = strConcat(a, c)
         release(a)
