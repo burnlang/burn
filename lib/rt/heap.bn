@@ -1366,7 +1366,7 @@ var kidCap = 0
  * The managed objects that `p` refers to, like `children`, but in a buffer the cycle collector reuses instead of new
  * memory: valid until the next call. Only the collector, which runs on the main thread, uses it.
  */
-unsafe fun kidsOf(p: int): int {
+unsafe fun kidsOf(p: int, tracked: bool): int {
     var k = ld8(p)
     if (k == K_STR) {
         return 0
@@ -1382,7 +1382,7 @@ unsafe fun kidsOf(p: int): int {
         var c = 0
         for i in 0..n {
             var w = ld64(data + 8 * i)
-            if (w != 0) {
+            if (w != 0 && kidWanted(w, tracked)) {
                 st64(kidBuf + 8 + 8 * c, w)
                 c += 1
             }
@@ -1406,7 +1406,7 @@ unsafe fun kidsOf(p: int): int {
             while (mask != 0) {
                 if ((mask & 1) != 0) {
                     var w = ld64(at)
-                    if (w != 0) {
+                    if (w != 0 && kidWanted(w, tracked)) {
                         st64(kidBuf + 8 + 8 * c, w)
                         c += 1
                     }
@@ -1426,7 +1426,7 @@ unsafe fun kidsOf(p: int): int {
         for i in 0..n {
             if (managed(fieldType(t, i))) {
                 var w = ld64(p + (fieldSlot(t, i) & 4294967295))
-                if (w != 0) {
+                if (w != 0 && kidWanted(w, tracked)) {
                     st64(kidBuf + 8 + 8 * c, w)
                     c += 1
                 }
@@ -1441,11 +1441,52 @@ unsafe fun kidsOf(p: int): int {
     }
     var n = ld64(list)
     kidRoom(n)
-    for i in 0..n + 1 {
-        st64(kidBuf + 8 * i, ld64(list + 8 * i))
+    var c = 0
+    for i in 0..n {
+        var w = ld64(list + 8 + 8 * i)
+        if (w != 0 && kidWanted(w, tracked)) {
+            st64(kidBuf + 8 + 8 * c, w)
+            c += 1
+        }
     }
+    st64(kidBuf, c)
     cFree(list)
     return kidBuf
+}
+
+/** Whether `kidsOf` lists child `w`: with `tracked`, only objects that can be part of a cycle; otherwise only the others. */
+unsafe fun kidWanted(w: int, tracked: bool): bool {
+    return ((ld8(w + 2) & F_TRACK) != 0) == tracked
+}
+
+/**
+ * Releases the children of garbage object `g` that cannot be part of a cycle. The collector neither marks nor
+ * counts them, so they are released like the children of any freed object; none of them can lead back to garbage.
+ */
+unsafe fun releaseUntracked(g: int) {
+    var kids = kidsOf(g, false)
+    if (kids == 0) {
+        return
+    }
+    var n = ld64(kids)
+    if (n == 0) {
+        return
+    }
+    var list = zalloc(8 * n)
+    for i in 0..n {
+        st64(list + 8 * i, ld64(kids + 8 + 8 * i))
+    }
+    for i in 0..n {
+        var c = ld64(list + 8 * i)
+        if (!isStatic(c)) {
+            var rc = rcOf(c) - 1
+            setRc(c, rc)
+            if (rc == 0) {
+                releaseAny(c)
+            }
+        }
+    }
+    cFree(list)
 }
 
 unsafe fun kidRoom(n: int) {
@@ -1504,7 +1545,7 @@ unsafe fun markGray(p: int) {
             continue
         }
         setMark(s, GRAY)
-        var kids = kidsOf(s)
+        var kids = kidsOf(s, true)
         if (kids != 0) {
             for i in 0..ld64(kids) {
                 var c = ld64(kids + 8 + 8 * i)
@@ -1535,7 +1576,7 @@ unsafe fun scanBlack(p: int) {
     while (n > 0) {
         n -= 1
         var s = ld64(stack + 8 * n)
-        var kids = kidsOf(s)
+        var kids = kidsOf(s, true)
         if (kids != 0) {
             for i in 0..ld64(kids) {
                 var c = ld64(kids + 8 + 8 * i)
@@ -1573,7 +1614,7 @@ unsafe fun scan(p: int) {
             scanBlack(s)
         } else {
             setMark(s, WHITE)
-            var kids = kidsOf(s)
+            var kids = kidsOf(s, true)
             if (kids != 0) {
                 for i in 0..ld64(kids) {
                     var c = ld64(kids + 8 + 8 * i)
@@ -1608,7 +1649,7 @@ unsafe fun collectWhite(p: int) {
             continue
         }
         setMark(s, BLACK)
-        var kids = kidsOf(s)
+        var kids = kidsOf(s, true)
         if (kids != 0) {
             for i in 0..ld64(kids) {
                 var c = ld64(kids + 8 + 8 * i)
@@ -1674,6 +1715,9 @@ pub unsafe fun collectCycles() {
     }
     cFree(kept)
     var freed = garbageCount
+    for i in 0..garbageCount {
+        releaseUntracked(ld64(garbage + 8 * i))
+    }
     for i in 0..garbageCount {
         freeObj(ld64(garbage + 8 * i))
     }
