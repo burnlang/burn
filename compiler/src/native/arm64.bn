@@ -81,6 +81,8 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
     int fid = 0
     int frame = 0
     [string] regs = []
+    [HStmt] funcBody = []
+    [int] nnCache = []
     [string] saved = []
     bool split = !t.macos && !p.library
     int lines = 0
@@ -549,6 +551,8 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
             n = f.params
         }
         params = f.params
+        funcBody = f.body
+        nnCache = []
         dropNullReleases(f)
         dropDeadInits(f)
         returnTemps(p.checker, f)
@@ -1216,6 +1220,30 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
         return true
     }
 
+    /** Whether integer expression `x` is never negative: a constant, an array length, or a local that `nonNegLocal` clears. */
+    fun nonNeg(x: HExpr): bool {
+        var k = x.kind
+        if (k is HKind.Int) {
+            return k.value >= 0
+        }
+        if (k is HKind.ArrLen) {
+            return true
+        }
+        if (!(k is HKind.Local) || k.slot < params) {
+            return false
+        }
+        while (len(nnCache) <= k.slot) {
+            nnCache.push(0)
+        }
+        if (nnCache[k.slot] == 0) {
+            nnCache[k.slot] = 2
+            if (nonNegLocal(funcBody, k.slot)) {
+                nnCache[k.slot] = 1
+            }
+        }
+        return nnCache[k.slot] == 1
+    }
+
     /** `x0 / d` or `x0 % d` for a constant `d` from 2 to 2^31-1, with shifts or a multiplication instead of `sdiv`. */
     fun divConst(d: int, isMod: bool) {
         e("mov x10, x0")
@@ -1281,6 +1309,10 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
             return
         }
         var bk = b.kind
+        if ((op is HBinOp.IDiv || op is HBinOp.IMod) && bk is HKind.Int && bk.value >= 2 && bk.value <= 2147483647 && nonNeg(a)) {
+            unsignedDiv(op is HBinOp.IMod, [a, b])
+            return
+        }
         if ((op is HBinOp.IDiv || op is HBinOp.IMod) && bk is HKind.Int && bk.value >= 2 && bk.value <= 2147483647) {
             expr(a)
             divConst(bk.value, op is HBinOp.IMod)

@@ -1420,6 +1420,64 @@ fun nullWritesE(c: NullFlow, e: HExpr): int {
     return m | nullWrites(c, seqStmts(e))
 }
 
+/**
+ * Whether local `slot`, which is not a parameter, is never negative in a function with body `body`: every assignment
+ * to it is a constant that is not negative, the length of an array, or the local itself plus such a constant (an
+ * overflow there stops the program instead).
+ */
+pub fun nonNegLocal(body: [HStmt], slot: int): bool {
+    for s in body {
+        if (!nonNegStmt(s, slot)) {
+            return false
+        }
+    }
+    return true
+}
+
+fun nonNegStmt(s: HStmt, slot: int): bool {
+    if (s is HStmt.Asm) {
+        return false
+    }
+    for e in stmtExprs(s) {
+        if (!nonNegSets(e, slot)) {
+            return false
+        }
+    }
+    for l in subStmts(s) {
+        if (!nonNegLocal(l, slot)) {
+            return false
+        }
+    }
+    return true
+}
+
+fun nonNegSets(e: HExpr, slot: int): bool {
+    var k = e.kind
+    if (k is HKind.SetLocal && k.slot == slot) {
+        var v = k.value.kind
+        var ok = v is HKind.Int && v.value >= 0 || v is HKind.ArrLen
+        if (v is HKind.Binary && (v.op is HBinOp.IAdd || v.op is HBinOp.WAdd)) {
+            var l = v.left.kind
+            var r = v.right.kind
+            ok = v.op is HBinOp.IAdd && l is HKind.Local && l.slot == slot && r is HKind.Int && r.value >= 0
+        }
+        if (!ok) {
+            return false
+        }
+    }
+    for kn in 0..kidCount(e) {
+        if (!nonNegSets(kidAt(e, kn), slot)) {
+            return false
+        }
+    }
+    for t in seqStmts(e) {
+        if (!nonNegStmt(t, slot)) {
+            return false
+        }
+    }
+    return true
+}
+
 /** The smallest and largest value of each sized integer type by its code, from int8 to uint32. */
 const NUM_LO = [-128, 0, -32768, 0, -2147483648, 0]
 
@@ -1469,6 +1527,10 @@ pub fun rangeOf(c: Checker, e: HExpr, d: int): [int]? {
     }
     if (k is HKind.Binary) {
         var op = k.op
+        var rk = k.right.kind
+        if (op is HBinOp.IMod && rk is HKind.Int && rk.value > 0 && rk.value <= RANGE_LIMIT) {
+            return [1 - rk.value, rk.value - 1]
+        }
         if (!(op is HBinOp.IAdd || op is HBinOp.ISub || op is HBinOp.IMul || op is HBinOp.WAdd || op is HBinOp.WSub || op is HBinOp.WMul || op is HBinOp.BitAnd)) {
             return null
         }

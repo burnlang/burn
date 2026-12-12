@@ -98,6 +98,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     [string] fcKeys = []
     int fcNext = 0
     [HStmt] funcBody = []
+    [int] nnCache = []
     [int] funcReads = []
     [bool] funcWrites = []
     string nullStore = ""
@@ -573,6 +574,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         returnTemps(p.checker, f)
         funcBody = f.body
         funcReads = []
+        nnCache = []
         localTys = f.locals
         regs = []
         for i in 0..n {
@@ -2084,6 +2086,30 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         e("cmp rax, rcx")
     }
 
+    /** Whether integer expression `x` is never negative: a constant, an array length, or a local that `nonNegLocal` clears. */
+    fun nonNeg(x: HExpr): bool {
+        var k = x.kind
+        if (k is HKind.Int) {
+            return k.value >= 0
+        }
+        if (k is HKind.ArrLen) {
+            return true
+        }
+        if (!(k is HKind.Local) || k.slot < params) {
+            return false
+        }
+        while (len(nnCache) <= k.slot) {
+            nnCache.push(0)
+        }
+        if (nnCache[k.slot] == 0) {
+            nnCache[k.slot] = 2
+            if (nonNegLocal(funcBody, k.slot)) {
+                nnCache[k.slot] = 1
+            }
+        }
+        return nnCache[k.slot] == 1
+    }
+
     /** `rax / d` or `rax % d` for a constant `d` from 2 to 2^31-1, with shifts or a multiplication instead of `idiv`. */
     fun divConst(d: int, isMod: bool) {
         e("mov rcx, rax")
@@ -2286,6 +2312,10 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         }
         var bk = b.kind
         if ((op is HBinOp.IDiv || op is HBinOp.IMod) && bk is HKind.Int && bk.value >= 2 && bk.value <= I32_MAX) {
+            if (nonNeg(a)) {
+                unsignedDiv(op is HBinOp.IMod, [a, b])
+                return
+            }
             expr(a)
             divConst(bk.value, op is HBinOp.IMod)
             return

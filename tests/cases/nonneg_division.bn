@@ -1,0 +1,29 @@
+fun main() {
+    var t = 0
+    for i in 0..300 {
+        t += (i % 97) + (i / 7) + (i % 64) + (i / 16)
+    }
+    var j = -50
+    while (j < 50) {
+        t += (j % 7) + (j / 3)
+        j += 1
+    }
+    var k = 0
+    k = 5
+    k = k + 3
+    t += k % 3
+    var m = 10
+    m = m - 20
+    t += m % 7 + m / 4
+    [int] a = [1, 2, 3]
+    var n = len(a)
+    t += n % 2
+    print(t)
+    var c = 0
+    for i in 0..20 {
+        c += ((i * 37) % 101) as int8
+    }
+    print(c)
+    print((-7) % 3)
+    print((-7) / 3)
+}
