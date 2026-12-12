@@ -108,6 +108,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     int fcNext = 0
     [HStmt] funcBody = []
     [int] nnCache = []
+    [int] ccCache = []
     [int] funcReads = []
     [bool] funcWrites = []
     string nullStore = ""
@@ -629,6 +630,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         funcBody = f.body
         funcReads = []
         nnCache = []
+        ccCache = []
         localTys = f.locals
         regs = []
         for i in 0..n {
@@ -2384,6 +2386,13 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             return
         }
         var bk = b.kind
+        if ((op is HBinOp.IDiv || op is HBinOp.IMod) && bk is HKind.Local) {
+            var cd = constLocal(bk.slot, 0)
+            if (cd >= 2 && cd <= I32_MAX) {
+                binary(op, a, hexpr(HKind.Int(cd), b.ty))
+                return
+            }
+        }
         if ((op is HBinOp.IDiv || op is HBinOp.IMod) && bk is HKind.Int && bk.value >= 2 && bk.value <= I32_MAX) {
             if (nonNeg(a)) {
                 unsignedDiv(op is HBinOp.IMod, [a, b], 63)
@@ -4066,12 +4075,96 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     }
 
     /**
+     * The constant that integer local `slot` holds when `soleSet` finds the one statement that sets it and its value is
+     * a constant, or a sum, difference, product or quotient of constants and such locals; otherwise -1. Only constants
+     * from 1 to 2^31 are given, which is what dividing by them needs. Looked up only for divisors, and kept per
+     * function.
+     */
+    fun constLocal(slot: int, d: int): int {
+        if (slot < params || d > 4 || slot >= len(localTys) || !(p.checker.types.kindOf(localTys[slot]) is Ty.Int)) {
+            return -1
+        }
+        while (len(ccCache) <= slot) {
+            ccCache.push(-2)
+        }
+        if (ccCache[slot] != -2) {
+            return ccCache[slot]
+        }
+        ccCache[slot] = -1
+        var v = soleSet(funcBody, slot)
+        var r = -1
+        if (v != null) {
+            r = constFold(v, d + 1)
+        }
+        if (r < 1 || r > 2147483648) {
+            r = -1
+        }
+        ccCache[slot] = r
+        return r
+    }
+
+    fun constFold(x: HExpr, d: int): int {
+        var k = x.kind
+        if (k is HKind.Int) {
+            if (k.value < 0 || k.value > 2147483648) {
+                return -1
+            }
+            return k.value
+        }
+        if (k is HKind.Local) {
+            return constLocal(k.slot, d)
+        }
+        if (!(k is HKind.Binary) || d > 6) {
+            return -1
+        }
+        var a = constFold(k.left, d + 1)
+        var b = constFold(k.right, d + 1)
+        if (a < 0 || b < 0) {
+            return -1
+        }
+        var op = k.op
+        if (op is HBinOp.IAdd || op is HBinOp.WAdd) {
+            return a + b
+        }
+        if (op is HBinOp.ISub || op is HBinOp.WSub) {
+            return a - b
+        }
+        if (op is HBinOp.IMul || op is HBinOp.WMul) {
+            return a * b
+        }
+        if (op is HBinOp.IDiv && b > 0) {
+            return a / b
+        }
+        return -1
+    }
+
+    /** The divisor `x` as a constant: itself, or a local that `constLocal` knows, also converted to `uint64`; or -1. */
+    fun constDivisor(x: HExpr): int {
+        var c = constUnsigned(x)
+        if (c >= 0) {
+            return c
+        }
+        var k = x.kind
+        if (k is HKind.Rt && k.name == "NumConv" && len(k.args) >= 2) {
+            var ck = k.args[1].kind
+            if (ck is HKind.Int && ck.value == U64 + 1) {
+                return constDivisor(k.args[0])
+            }
+            return -1
+        }
+        if (k is HKind.Local) {
+            return constLocal(k.slot, 0)
+        }
+        return -1
+    }
+
+    /**
      * `uint64` division or remainder. By a constant: a shift or mask for a power of two, otherwise a multiplication by a
      * precomputed number and shifts (see `unsignedMagic`), so no divide instruction. Otherwise `div`, after a check
      * for zero.
      */
     fun unsignedDiv(mod: bool, args: [HExpr], bits: int) {
-        var d = constUnsigned(args[1])
+        var d = constDivisor(args[1])
         if (d > 0 && d < 4611686018427387904) {
             expr(args[0])
             if (d == 1) {

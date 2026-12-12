@@ -26,4 +26,25 @@ fun main() {
     print(c)
     print((-7) % 3)
     print((-7) / 3)
+    var kk = 7
+    var mm = kk * 3 + 1
+    var big = 100000 / kk + mm
+    var neg = 0 - 9
+    var acc = 0
+    for i in -30..30 {
+        acc += i / kk + i % kk + i / mm + i % mm + i / big + i % big + i / neg + i % neg
+    }
+    print(acc)
+    var changing = 5
+    var sum2 = 0
+    for i in 0..40 {
+        sum2 += 1000 / changing + 1000 % changing
+        changing += 1
+    }
+    print(sum2)
+    var branchy = 3
+    if (acc > 1000000) {
+        branchy = 4
+    }
+    print(77 / branchy, 77 % branchy)
 }
