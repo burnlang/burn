@@ -1578,6 +1578,20 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     }
 
     fun compare(a: HExpr, b: HExpr): void {
+        var zk = b.kind
+        if (zk is HKind.Null || zk is HKind.Int && zk.value == 0) {
+            var zr = regLocal(a)
+            var za = a.kind
+            if (zr != "") {
+                e("test ${zr}, ${zr}")
+            } else if (za is HKind.Local) {
+                e("cmp ${loc(za.slot)}, 0")
+            } else {
+                expr(a)
+                e("test rax, rax")
+            }
+            return
+        }
         var v = imm(b)
         if (v != null) {
             expr(a)

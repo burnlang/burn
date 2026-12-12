@@ -1,0 +1,70 @@
+/** Comparisons against 0 and null, signed and unsigned, of locals in registers, in memory and of expressions. */
+def struct Node(next: Node?) {}
+
+fun signs(xs: [int]): string {
+    var out = ""
+    for x in xs {
+        var s = ""
+        if (x < 0) {
+            s += "<"
+        }
+        if (x <= 0) {
+            s += "<="
+        }
+        if (x == 0) {
+            s += "=="
+        }
+        if (x != 0) {
+            s += "!="
+        }
+        if (x >= 0) {
+            s += ">="
+        }
+        if (x > 0) {
+            s += ">"
+        }
+        if (x / 2 > 0) {
+            s += "+"
+        }
+        var neg = x < 0
+        out += "${x}:${s}:${neg} "
+    }
+    return out
+}
+
+fun unsigned(xs: [uint32]): string {
+    var out = ""
+    for x in xs {
+        out += "${x > 0}${x == 0}${x >= 0} "
+    }
+    return out
+}
+
+fun length(n: Node?): int {
+    var count = 0
+    var cur = n
+    while (cur != null) {
+        count += 1
+        cur = cur.next
+    }
+    if (n == null) {
+        return -1
+    }
+    return count
+}
+
+var big = 1099511627776
+var small = -1099511627776
+print(signs([-3, -1, 0, 1, 7, big, small]))
+print(unsigned([0 as uint32, 1 as uint32, 4294967295 as uint32]))
+print(length(null), length(new Node(null)), length(new Node(new Node(new Node(null)))))
+var many = 0
+for i in -50..50 {
+    if (i % 7 > 0) {
+        many += 1
+    }
+    if (i * i - 100 <= 0) {
+        many += 1000
+    }
+}
+print(many)
