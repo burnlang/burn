@@ -110,7 +110,7 @@ parallel; Go uses its own toolchain; Rust and Goose hand their code to LLVM or a
 quick (62 ms to turn all six into C), and most of its time is spent in clang.
 
 The compiler (59,000 lines of Burn) builds itself into a native executable in about 1.4 seconds and type-checks itself
-in 0.45 seconds.
+in 0.41 seconds.
 
 Burn is faster than Go on four of the six programs, and faster than Rust on two: splitting text and building and
 dropping trees. It is still behind Goose, which compiles through clang, on all six. Each program does the same work in
