@@ -2189,6 +2189,26 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
                 }
                 return
             }
+            var sm = shortMagic(d)
+            if (len(sm) == 3) {
+                imm("x9", sm[1])
+                if (sm[0] > 0) {
+                    e("lsr x10, x0, #${sm[0]}")
+                    e("umulh x10, x10, x9")
+                } else {
+                    e("umulh x10, x0, x9")
+                }
+                if (sm[2] > 0) {
+                    e("lsr x10, x10, #${sm[2]}")
+                }
+                if (mod) {
+                    imm("x9", d)
+                    e("msub x0, x10, x9, x0")
+                } else {
+                    e("mov x0, x10")
+                }
+                return
+            }
             var mg = unsignedMagic(d)
             imm("x9", mg[0])
             e("umulh x10, x0, x9")

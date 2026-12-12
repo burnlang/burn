@@ -1668,6 +1668,54 @@ pub fun unsignedMagic(d: int): [int] {
     return [q.wrappingAdd(1), l]
 }
 
+/**
+ * For unsigned division of any 64-bit `n` by `d` (below 2^62, not a power of two): `[z, m, s]` such that
+ * n / d = (((n >> z) * m) >> 64) >> s, or `[]` when there is none and `unsignedMagic` is needed. `z` is the number of
+ * factors of two in `d`; `m` = ceil(2^(64+s) / (d >> z)), which must fit in 64 bits, and its error
+ * e = m * (d >> z) - 2^(64+s) must be at most 2^(s+z), since n >> z is below 2^(64-z). The smallest such `s` is used.
+ */
+pub fun shortMagic(d: int): [int] {
+    var z = 0
+    var dp = d
+    while ((dp & 1) == 0) {
+        dp = dp >> 1
+        z += 1
+    }
+    if (dp == 1) {
+        return []
+    }
+    for s in 0..64 {
+        var k = 64 + s
+        var r = 0
+        var q = 0
+        var over = false
+        var i = k
+        while (i >= 0) {
+            r = r * 2
+            if (i == k) {
+                r += 1
+            }
+            if (q < 0) {
+                over = true
+            }
+            q = q.wrappingAdd(q)
+            if (r >= dp) {
+                r -= dp
+                q = q | 1
+            }
+            i -= 1
+        }
+        if (over || q == -1) {
+            return []
+        }
+        var e = dp - r
+        if (s + z >= 62 || e <= (1 << (s + z))) {
+            return [z, q.wrappingAdd(1), s]
+        }
+    }
+    return []
+}
+
 /** `k` when `d` is `2^k` with `k` at least 1, otherwise 0. */
 pub fun log2Exact(d: int): int {
     if (d < 2 || (d & (d - 1)) != 0) {
