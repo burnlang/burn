@@ -14,6 +14,64 @@ def value Mixed {
     float32 h
 }
 
+def value V3 {
+    float32 x
+    float32 y
+    float32 z
+}
+
+def value V5 {
+    int32 a
+    int32 b
+    int32 c
+    int32 d
+    int32 e
+}
+
+def value V7 {
+    int a
+    int b
+    int c
+    int d
+    int e
+    int f
+    int g
+}
+
+fun sizes() {
+    [V3] v3 = []
+    [V5] v5 = []
+    [V7] v7 = []
+    for i in 0..9 {
+        v3.push(V3 { x: i as float32, y: 0.5, z: -1.0 })
+        v5.push(V5 { a: i as int32, b: 1, c: 2, d: 3, e: 4 })
+        v7.push(V7 { a: i, b: 1, c: 2, d: 3, e: 4, f: 5, g: 6 })
+    }
+    for &v in v3 {
+        v.y = v.y + v.x
+        v.z = v.z * v.x
+    }
+    for &v in v5 {
+        v.e = v.e + v.a
+        v.c = v.b - v.a
+    }
+    for &v in v7 {
+        v.g = v.g + v.a
+        v.f = v.a * v.a
+    }
+    var t = 0.0
+    var u = 0
+    for i in 0..9 {
+        t += (v3[i].y + v3[i].z) as float
+        u += (v5[i].e + v5[i].c) as int + v7[i].g + v7[i].f
+    }
+    print(t)
+    print(u)
+    print(v3[8].y)
+    print(v5[8].c)
+    print(v7[8].f)
+}
+
 fun leaf(pool: [Node]): int {
     pool.push(Node { l: -1, r: -1 })
     return len(pool) - 1
@@ -87,4 +145,5 @@ fun main() {
     print(lastIndex(empty))
     print(lastIndex([4, 5, 6]))
     print(bump(9))
+    sizes()
 }

@@ -1,0 +1,61 @@
+def value P {
+    float32 x
+    float32 y
+    float32 vy
+}
+
+fun step(ps: [P], g: float32) {
+    for &p in ps {
+        p.vy = p.vy + g
+        p.y = p.y + p.vy
+        p.x = p.x + p.y
+        if (p.y < 0.0) {
+            p.y = -p.y
+            p.vy = - (p.vy * 0.5)
+            p.x = p.x + p.vy
+        } else {
+            p.x = p.x - p.y
+        }
+        p.x = p.x + p.vy
+    }
+}
+
+fun aliases(ps: [P]) {
+    for &p in ps {
+        for &q in ps {
+            p.x = 1.0
+            q.x = q.x + 2.0
+            p.y = p.x
+            q.vy = p.y + q.x
+        }
+    }
+}
+
+fun twoArrays(a: [P], b: [P]) {
+    for i in 0..len(a) {
+        a[i].x = a[i].x + 1.0
+        b[i].x = b[i].x * 2.0
+        a[i].y = a[i].x + b[i].x
+    }
+}
+
+fun main() {
+    [P] ps = []
+    for i in 0..7 {
+        ps.push(P { x: i as float32, y: (i * 3 - 9) as float32, vy: 0.25 * (i as float32) })
+    }
+    for s in 0..25 {
+        step(ps, -0.0625)
+    }
+    for p in ps {
+        print("${p.x} ${p.y} ${p.vy}")
+    }
+    aliases(ps)
+    for p in ps {
+        print("${p.x} ${p.y} ${p.vy}")
+    }
+    twoArrays(ps, ps)
+    for p in ps {
+        print("${p.x} ${p.y} ${p.vy}")
+    }
+}
