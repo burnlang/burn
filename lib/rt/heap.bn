@@ -790,6 +790,15 @@ unsafe fun freeStructs(p: int) {
         unsafe {
             asm {
                 x86_64 {
+                    push rbx
+                    push r13
+                    push r14
+                    push r15
+                    mov rbx, {mt}
+                    mov r12, {fl}
+                    mov r13, {cnt}
+                    mov r14, {cap}
+                    mov r15, {mc}
                     mov r8, {o}
                     mov r9, {sp}
                     mov r10, {stack}
@@ -804,17 +813,19 @@ unsafe fun freeStructs(p: int) {
                     test byte ptr [r8 + 2], 8
                     jnz 16f
                     mov eax, dword ptr [r8 + 4]
-                    cmp rax, {mc}
+                    cmp rax, r15
                     jae 16f
-                    mov rcx, {mt}
-                    mov rax, qword ptr [rcx + rax*8]
-                    test rax, rax
-                    jz 16f
+                    mov rax, qword ptr [rbx + rax*8]
                     sar rax, 1
+                    jnc 16f
                     js 16f
                     mov r11d, dword ptr [r8 + 8]
                     test rax, rax
                     jz 13f
+                    bsr rcx, rax
+                    lea rcx, [rcx*8 + 24]
+                    cmp rcx, r11
+                    jbe 11f
                     lea rcx, [r11 - 16]
                     shr rcx, 3
                     cmp rcx, 62
@@ -825,51 +836,42 @@ unsafe fun freeStructs(p: int) {
                     and rax, rdx
                 11:
                     lea rdx, [r9 + 64]
-                    cmp rdx, {cap}
+                    cmp rdx, r14
                     jg 17f
                     lea rdx, [r8 + 16]
                 12:
-                    test rax, rax
+                    bsf rcx, rax
                     jz 13f
-                    test al, 1
-                    jz 21f
-                    mov rcx, qword ptr [rdx]
+                    btr rax, rcx
+                    mov rcx, qword ptr [rdx + rcx*8]
                     test rcx, rcx
-                    jz 21f
+                    jz 12b
                     test byte ptr [rcx + 2], 1
-                    jnz 21f
+                    jnz 12b
                     sub dword ptr [rcx + 12], 1
                     jnz 20f
                     mov qword ptr [r10 + r9*8], rcx
                     inc r9
-                    jmp 21f
+                    jmp 12b
                 20:
                     test byte ptr [rcx + 2], 4
-                    jz 21f
+                    jz 12b
                     test byte ptr [rcx + 2], 8
-                    jnz 21f
-                    shr rax, 1
-                    add rdx, 8
+                    jnz 12b
                     mov {mask}, rax
                     mov {at}, rdx
                     mov {size}, r11
                     mov {c}, rcx
                     mov {status}, 2
                     jmp 19f
-                21:
-                    shr rax, 1
-                    add rdx, 8
-                    jmp 12b
                 13:
                     mov byte ptr [r8 + 1], 0
-                    mov rcx, {cnt}
-                    sub qword ptr [rcx + 8], r11
+                    sub qword ptr [r13 + 8], r11
                     cmp r11, 256
                     jg 18f
-                    mov rcx, {fl}
                     mov rax, r11
                     shr rax, 4
-                    lea rcx, [rcx + rax*8]
+                    lea rcx, [r12 + rax*8]
                     mov rax, qword ptr [rcx]
                     mov qword ptr [r8], rax
                     mov qword ptr [rcx], r8
@@ -893,6 +895,10 @@ unsafe fun freeStructs(p: int) {
                 19:
                     mov {o}, r8
                     mov {sp}, r9
+                    pop r15
+                    pop r14
+                    pop r13
+                    pop rbx
                 }
                 else {
                     status = 1
