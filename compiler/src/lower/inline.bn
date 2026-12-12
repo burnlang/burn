@@ -531,6 +531,7 @@ def type Inliner {
     [int] locals
     int self
     bool selfOk
+    int assignTo
 }
 
 fun callSite(n: Inliner, e: HExpr, fid: int, args: [HExpr]): HExpr? {
@@ -542,7 +543,7 @@ fun callSite(n: Inliner, e: HExpr, fid: int, args: [HExpr]): HExpr? {
         return null
     }
     if (b.block) {
-        return blockSite(n, e, b, args)
+        return blockSite(n, e, b, args, n.assignTo)
     }
     var simple = true
     for a in args {
@@ -581,7 +582,7 @@ fun callSite(n: Inliner, e: HExpr, fid: int, args: [HExpr]): HExpr? {
 }
 
 /** A call to a function made of statements: its arguments, then its statements with renamed locals, then its result. */
-fun blockSite(n: Inliner, e: HExpr, b: Body, args: [HExpr]): HExpr? {
+fun blockSite(n: Inliner, e: HExpr, b: Body, args: [HExpr], target: int): HExpr? {
     var tidy = true
     for a in args {
         if (!(isConstant(a) || a.kind is HKind.Local) && !noWrites(a)) {
@@ -594,6 +595,10 @@ fun blockSite(n: Inliner, e: HExpr, b: Body, args: [HExpr]): HExpr? {
     for i in 0..len(b.locals) {
         map.push(0)
         reps.push(hexpr(HKind.Null, b.locals[i]))
+    }
+    var alias = -1
+    if (target >= 0 && tidy) {
+        alias = aliasedCopy(n, b, args, target)
     }
     for i in 0..b.params {
         if (i >= len(args)) {
@@ -614,10 +619,18 @@ fun blockSite(n: Inliner, e: HExpr, b: Body, args: [HExpr]): HExpr? {
         }
     }
     for i in b.params..len(b.locals) {
-        map[i] = len(n.locals)
-        n.locals.push(b.locals[i])
+        if (i == alias) {
+            map[i] = target
+        } else {
+            map[i] = len(n.locals)
+            n.locals.push(b.locals[i])
+        }
     }
-    for s in renamedStmts(b.stmts, map, reps) {
+    var body = b.stmts
+    if (alias >= 0) {
+        body = slice(body, 1, len(body))
+    }
+    for s in renamedStmts(body, map, reps) {
         pre.push(s)
     }
     if (b.void) {
@@ -639,6 +652,72 @@ fun blockSite(n: Inliner, e: HExpr, b: Body, args: [HExpr]): HExpr? {
     return hexpr(HKind.Seq(pre, local(slot, res)), res)
 }
 
+/**
+ * For `x = f(..., x, ...)` where `f` starts by copying the parameter that gets `x` into a local of the same number
+ * type and never reads the parameter again: that local, which can then live in `x` itself, since `x` is overwritten
+ * with the result anyway; otherwise -1. `var v = x; ...; return v` then needs no copy in and no copy out.
+ */
+fun aliasedCopy(n: Inliner, b: Body, args: [HExpr], target: int): int {
+    if (len(b.stmts) == 0) {
+        return -1
+    }
+    var first = b.stmts[0]
+    if (!(first is HStmt.Eval)) {
+        return -1
+    }
+    var fk = first.value.kind
+    if (!(fk is HKind.SetLocal) || !(fk.value.kind is HKind.Local)) {
+        return -1
+    }
+    var v = fk.slot
+    var p = (fk.value.kind as HKind.Local).slot
+    if (p >= b.params || v < b.params || v == len(b.locals) - 1 || p >= len(args)) {
+        return -1
+    }
+    var a = args[p].kind
+    if (!(a is HKind.Local) || a.slot != target || b.locals[v] != b.locals[p] || managedTy(n.types, b.locals[v])) {
+        return -1
+    }
+    var uses = 0
+    for s in b.stmts {
+        uses += stmtReads(s, p)
+    }
+    if (uses != 1 || writesSlot(b.stmts, p)) {
+        return -1
+    }
+    for i in 0..len(args) {
+        var ak = args[i].kind
+        if (i != p && ak is HKind.Local && ak.slot == target) {
+            return -1
+        }
+    }
+    return v
+}
+
+/** How many times statement `s` (of an inlinable body: expressions and `if`s) reads local `slot`. */
+fun stmtReads(s: HStmt, slot: int): int {
+    if (s is HStmt.Eval) {
+        return uses(s.value, slot)
+    }
+    if (s is HStmt.If) {
+        var c = uses(s.cond, slot)
+        for t in s.then {
+            c += stmtReads(t, slot)
+        }
+        for t in s.els {
+            c += stmtReads(t, slot)
+        }
+        return c
+    }
+    if (s is HStmt.Return) {
+        var v = s.value
+        if (v != null) {
+            return uses(v, slot)
+        }
+    }
+    return 0
+}
+
 fun rewriteAll(n: Inliner, xs: [HExpr]): [HExpr] {
     [HExpr] out = []
     for x in xs {
@@ -651,15 +730,24 @@ fun rewrite(n: Inliner, e: HExpr): HExpr {
     var k = e.kind
     var t = e.ty
     if (k is HKind.Call) {
+        var target = n.assignTo
+        n.assignTo = -1
         var args = rewriteAll(n, k.args)
+        n.assignTo = target
         var r = callSite(n, e, k.func, args)
+        n.assignTo = -1
         if (r != null) {
             return r
         }
         return hexpr(HKind.Call(k.func, args), t)
     }
     if (k is HKind.SetLocal) {
-        return hexpr(HKind.SetLocal(k.slot, rewrite(n, k.value)), t)
+        if (k.value.kind is HKind.Call) {
+            n.assignTo = k.slot
+        }
+        var v = rewrite(n, k.value)
+        n.assignTo = -1
+        return hexpr(HKind.SetLocal(k.slot, v), t)
     }
     if (k is HKind.SetGlobal) {
         return hexpr(HKind.SetGlobal(k.id, rewrite(n, k.value)), t)
@@ -769,7 +857,7 @@ fun inlineOnce(types: Types, funcs: [HFunc], selfOk: bool): [HFunc] {
             out.push(f)
             continue
         }
-        var n = Inliner { types: types, bodies: bodies, locals: slice(f.locals, 0, len(f.locals)), self: i, selfOk: selfOk }
+        var n = Inliner { types: types, bodies: bodies, locals: slice(f.locals, 0, len(f.locals)), self: i, selfOk: selfOk, assignTo: -1 }
         var body = rewriteStmts(n, f.body)
         out.push(HFunc { name: f.name, params: f.params, locals: n.locals, ret: f.ret, body: body, isAsync: f.isAsync, span: f.span, endLoc: f.endLoc, annotations: f.annotations, external: f.external })
     }

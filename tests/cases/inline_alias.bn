@@ -1,0 +1,60 @@
+fun step(x: int): int {
+    var v = x
+    v = v * 3 + 1
+    v = v ^ (v >> 2)
+    return v
+}
+
+fun stepKeep(x: int): int {
+    var v = x
+    v = v + 7
+    return v + x
+}
+
+fun pair(x: int, y: int): int {
+    var v = x
+    v = v * 2
+    return v + y
+}
+
+fun twice(x: int): int {
+    var v = x
+    if (v > 100) {
+        v = v - 100
+    } else {
+        v = v + 50
+    }
+    return v
+}
+
+fun main() {
+    var a = 5
+    a = step(a)
+    print(a)
+    var b = 5
+    var c = step(b)
+    print(b, c)
+    var d = 9
+    d = stepKeep(d)
+    print(d)
+    var e = 4
+    e = pair(e, e)
+    print(e)
+    var f = 4
+    var g = 10
+    f = pair(f, g)
+    print(f, g)
+    var h = 3
+    h = step(step(h))
+    print(h)
+    var t = 0
+    var z = 1
+    for i in 0..50 {
+        z = twice(z)
+        t += z
+    }
+    print(z, t)
+    var w = 2
+    w = pair(step(w), w)
+    print(w)
+}

@@ -1006,6 +1006,10 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             return false
         }
         var v = k.value.kind
+        if (v is HKind.Seq && v.value.kind is HKind.Local && (v.value.kind as HKind.Local).slot == k.slot) {
+            stmts(v.stmts)
+            return true
+        }
         if (v is HKind.Local && k.slot != nullSlot) {
             var src = loc(v.slot)
             if (!startsWith(src, "qword") && x.ty != T_FLOAT) {
