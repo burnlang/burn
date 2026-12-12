@@ -1544,6 +1544,12 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
     [int] weight = []
     int at = 0
     string globals = ""
+    string raxFor = ""
+    bool inRax = false
+    bool retInRax = false
+    bool wrapped = false
+    [bool] early = []
+    [bool] saveHere = []
     int lines = 0
     string keepSave = ""
     string keepRestore = ""
@@ -1778,15 +1784,41 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             cover(v, 0)
         }
         if (calls > 0) {
-            for v in 0..nv {
-                if (start[v] >= 0 && end[v] > start[v]) {
-                    var from = start[v] + 1
-                    if (v < params) {
-                        from = start[v]
+            [int] live = rxZeros(words)
+            for b in 0..nb {
+                if (callsBefore[bend[b] + 1] == callsBefore[bstart[b]]) {
+                    continue
+                }
+                var base = b * words
+                for w in 0..words {
+                    live[w] = liveOut[base + w]
+                }
+                var i = bend[b]
+                while (i >= bstart[b]) {
+                    var x = code[i]
+                    var dv = defOf(x)
+                    if (dv >= 0) {
+                        live[dv >> 6] = live[dv >> 6] & ~(1 << (dv & 63))
                     }
-                    if (callsBefore[end[v]] - callsBefore[from] > 0) {
-                        crosses[v] = true
+                    if (x.op == X_CALL || x.op == X_RT) {
+                        for w in 0..words {
+                            var bits = live[w]
+                            if (bits != 0) {
+                                for k in 0..64 {
+                                    if ((bits & (1 << k)) != 0 && w * 64 + k < nv) {
+                                        crosses[w * 64 + k] = true
+                                    }
+                                }
+                            }
+                        }
                     }
+                    for k in 0..nUses(x) {
+                        var v = useAt(x, k)
+                        if (v >= 0) {
+                            live[v >> 6] = live[v >> 6] | (1 << (v & 63))
+                        }
+                    }
+                    i -= 1
                 }
             }
         }
@@ -1935,6 +1967,10 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
         if (to == from || to == "") {
             return
         }
+        if (from == "rax" && to == raxFor) {
+            inRax = true
+            return
+        }
         if (len(out) == lastMovEnd && lastMovTo == from && lastMovFrom == to) {
             return
         }
@@ -2007,8 +2043,11 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
         if (frame > 0) {
             e("sub rsp, ${frame}")
         }
-        for i in 0..len(used) {
-            e("mov qword ptr [rbp - ${8 * (slots + 1 + i)}], ${used[i]}")
+        if (wrapped) {
+            wrapped = wrapOk()
+        }
+        if (!wrapped) {
+            saveRegs()
         }
         [string] tos = []
         [string] froms = []
@@ -2021,11 +2060,288 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
         parallel(tos, froms)
         for i in 0..len(code) {
             at = i
-            one(code[i])
+            raxFor = ""
+            retInRax = inRax
+            inRax = false
+            var x = code[i]
+            if (i + 1 < len(code)) {
+                var nx = code[i + 1]
+                if (nx.op == X_RET && nx.b >= 0 && defOf(x) == nx.b && end[nx.b] == i + 1) {
+                    raxFor = loc(nx.b)
+                }
+            }
+            if (wrapped && saveHere[i]) {
+                saveRegs()
+            }
+            one(x)
         }
         if (len(code) == 0 || code[len(code) - 1].op != X_RET) {
             e("xor eax, eax")
             leave()
+        }
+    }
+
+    fun saveRegs() {
+        for i in 0..len(used) {
+            e("mov qword ptr [rbp - ${8 * (slots + 1 + i)}], ${used[i]}")
+        }
+    }
+
+    /** Whether no instruction before the saves (see `shrink`) touches a register that calls keep. */
+    fun wrapOk(): bool {
+        if (len(used) == 0) {
+            return false
+        }
+        for i in 0..len(code) {
+            if (early[i]) {
+                var x = code[i]
+                var dv = defOf(x)
+                if (dv >= 0 && contains(RX_CALLEE, where[dv])) {
+                    return false
+                }
+                for k in 0..nUses(x) {
+                    var v = useAt(x, k)
+                    if (v >= 0 && contains(RX_CALLEE, where[v])) {
+                        return false
+                    }
+                }
+            }
+        }
+        for v in 0..params {
+            if (v < nv && start[v] >= 0 && contains(RX_CALLEE, where[v])) {
+                return false
+            }
+        }
+        return true
+    }
+
+    /**
+     * Shrink-wrapping: when the function can return on a path from its start that calls nothing (`if (n == 0) { return
+     * 1 }`), the registers that calls keep are saved only where that path ends, at the start of every block the path
+     * leads to. Parameters used after that point get a copy there, so that they can stay in their argument registers
+     * on the early path. `wrapOk` checks after allocation that the early path touches no saved register.
+     */
+    fun shrink() {
+        var n = len(code)
+        if (n == 0) {
+            return
+        }
+        [int] labelAt = []
+        for i in 0..n {
+            var x = code[i]
+            if (x.op == X_LABEL) {
+                while (len(labelAt) <= x.d) {
+                    labelAt.push(-1)
+                }
+                labelAt[x.d] = i
+            }
+        }
+        [int] bstart = []
+        [int] blockOf = []
+        for i in 0..n {
+            var op = code[i].op
+            var lead = i == 0 || op == X_LABEL
+            if (i > 0) {
+                var pop = code[i - 1].op
+                if (pop == X_JMP || pop == X_CBR || pop == X_BRZ || pop == X_RET) {
+                    lead = true
+                }
+            }
+            if (lead) {
+                bstart.push(i)
+            }
+            blockOf.push(len(bstart) - 1)
+        }
+        var nb = len(bstart)
+        [bool] calls = []
+        [bool] rets = []
+        for b in 0..nb {
+            calls.push(false)
+            rets.push(false)
+        }
+        for i in 0..n {
+            var op = code[i].op
+            if (op == X_CALL || op == X_RT) {
+                calls[blockOf[i]] = true
+            }
+            if (op == X_RET) {
+                rets[blockOf[i]] = true
+            }
+        }
+        if (calls[0]) {
+            return
+        }
+        [int] succA = []
+        [int] succB = []
+        for b in 0..nb {
+            var lastI = n - 1
+            if (b + 1 < nb) {
+                lastI = bstart[b + 1] - 1
+            }
+            var last = code[lastI]
+            var sa = -1
+            var sb = -1
+            if (last.op == X_JMP) {
+                sa = blockOf[labelAt[last.d]]
+            } else if (last.op == X_CBR || last.op == X_BRZ) {
+                sa = blockOf[labelAt[last.d]]
+                if (b + 1 < nb) {
+                    sb = b + 1
+                }
+            } else if (last.op != X_RET && b + 1 < nb) {
+                sa = b + 1
+            }
+            succA.push(sa)
+            succB.push(sb)
+        }
+        [bool] isEarly = []
+        for b in 0..nb {
+            isEarly.push(false)
+        }
+        [int] work = [0]
+        isEarly[0] = true
+        var earlyRet = false
+        while (len(work) > 0) {
+            var b = work[len(work) - 1]
+            pop(work)
+            if (rets[b]) {
+                earlyRet = true
+            }
+            for si in 0..2 {
+                var sx = succA[b]
+                if (si == 1) {
+                    sx = succB[b]
+                }
+                if (sx >= 0 && !isEarly[sx] && !calls[sx]) {
+                    isEarly[sx] = true
+                    work.push(sx)
+                }
+            }
+        }
+        if (!earlyRet) {
+            return
+        }
+        [bool] boundary = []
+        for b in 0..nb {
+            boundary.push(false)
+        }
+        var any = false
+        for b in 0..nb {
+            if (isEarly[b]) {
+                for si in 0..2 {
+                    var sx = succA[b]
+                    if (si == 1) {
+                        sx = succB[b]
+                    }
+                    if (sx >= 0 && !isEarly[sx]) {
+                        boundary[sx] = true
+                        any = true
+                    }
+                }
+            }
+        }
+        if (!any) {
+            return
+        }
+        for b in 0..nb {
+            if (!isEarly[b] && !boundary[b]) {
+                for si in 0..2 {
+                    var sx = succA[b]
+                    if (si == 1) {
+                        sx = succB[b]
+                    }
+                    if (sx >= 0 && boundary[sx]) {
+                        return
+                    }
+                }
+            }
+        }
+        [int] late = []
+        for v in 0..params {
+            late.push(-1)
+        }
+        for i in 0..n {
+            if (!isEarly[blockOf[i]]) {
+                var x = code[i]
+                for k in 0..nUses(x) {
+                    var v = useAt(x, k)
+                    if (v >= 0 && v < params && late[v] < 0) {
+                        late[v] = nv
+                        nv += 1
+                    }
+                }
+                var dv = defOf(x)
+                if (dv >= 0 && dv < params && late[dv] < 0) {
+                    late[dv] = nv
+                    nv += 1
+                }
+            }
+        }
+        [RxIns] out = []
+        early = []
+        saveHere = []
+        for i in 0..n {
+            var x = code[i]
+            var b = blockOf[i]
+            if (!isEarly[b]) {
+                renameParams(x, late)
+            }
+            out.push(x)
+            early.push(isEarly[b])
+            saveHere.push(false)
+            if (boundary[b] && i == bstart[b]) {
+                var moved = false
+                if (x.op != X_LABEL) {
+                    pop(out)
+                    pop(early)
+                    pop(saveHere)
+                }
+                var first = true
+                for v in 0..params {
+                    if (late[v] >= 0) {
+                        var m = ins(X_MOV)
+                        m.a = late[v]
+                        m.b = v
+                        out.push(m)
+                        early.push(false)
+                        saveHere.push(first)
+                        first = false
+                        moved = true
+                    }
+                }
+                if (x.op != X_LABEL) {
+                    out.push(x)
+                    early.push(false)
+                    saveHere.push(!moved)
+                } else if (!moved) {
+                    var nop = ins(X_MOVI)
+                    nop.a = nv
+                    nv += 1
+                    out.push(nop)
+                    early.push(false)
+                    saveHere.push(true)
+                }
+            }
+        }
+        code = out
+        wrapped = true
+    }
+
+    fun renameParams(x: RxIns, late: [int]) {
+        if (x.a >= 0 && x.a < len(late) && late[x.a] >= 0) {
+            x.a = late[x.a]
+        }
+        if (x.b >= 0 && x.b < len(late) && late[x.b] >= 0) {
+            x.b = late[x.b]
+        }
+        if (x.c >= 0 && x.c < len(late) && late[x.c] >= 0) {
+            x.c = late[x.c]
+        }
+        for k in 0..nArgs(x) {
+            var v = argV(x, k)
+            if (v >= 0 && v < len(late) && late[v] >= 0) {
+                x.xs[4 * k] = late[v]
+            }
         }
     }
 
@@ -2122,14 +2438,15 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             e("call bf_${x.d}")
             movTo(loc(x.a), "rax")
         } else if (op == X_RET) {
-            var rl = loc(x.b)
-            var tail = "    mov ${rl}, rax\n"
-            if (isReg(rl) && end[x.b] == at && endsWith(out, tail)) {
-                out = slice(out, 0, len(out) - len(tail))
-            } else {
-                movTo("rax", rl)
+            if (!retInRax) {
+                movTo("rax", loc(x.b))
             }
-            leave()
+            if (wrapped && early[at]) {
+                e("leave")
+                e("ret")
+            } else {
+                leave()
+            }
         } else if (op == X_ARRLEN) {
             var a = inReg(x.b, "rax")
             var d = loc(x.a)
@@ -3036,6 +3353,7 @@ pub fun rxFunction(c: Checker, f: HFunc, fid: int, t: AsmTarget, symbols: {strin
     var x = new RxEmit(cse.code, cse.nv, f.params, fid, t, symbols)
     x.globals = globals
     x.inlineAlloc = inlineAlloc
+    x.shrink()
     x.ranges()
     x.allocate()
     x.emit(f.name)
