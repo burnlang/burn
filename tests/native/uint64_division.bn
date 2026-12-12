@@ -53,6 +53,19 @@ for i in 0..300000 {
     counted += i % 12 + i / 1000 + i % 18 + i / 26 + i % 1000000
 }
 print(counted)
+var near = 9223372036854774000
+var nearSum = 0
+for i in 0..1800 {
+    nearSum = nearSum ^ (near / 97) ^ (near % 97) ^ (near / 7) ^ (near % 7) ^ (near / 1000003) ^ (near % 1000003)
+    nearSum = nearSum ^ (near / 2147483647) ^ (near % 2147483647) ^ (near / 3) ^ (near % 3) ^ (near / 641)
+    near += 1
+}
+print(nearSum, near)
+var odd = 0
+for i in 0..200000 {
+    odd += i % 97 + i / 7 + i % 3 + i / 641
+}
+print(odd)
 var small = 200 as uint64
 print(small as uint8, small as int16, (top >> 33) as uint32, (top >> 1) as int)
 var neg = -5

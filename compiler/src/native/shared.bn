@@ -1669,12 +1669,13 @@ pub fun unsignedMagic(d: int): [int] {
 }
 
 /**
- * For unsigned division of any 64-bit `n` by `d` (below 2^62, not a power of two): `[z, m, s]` such that
- * n / d = (((n >> z) * m) >> 64) >> s, or `[]` when there is none and `unsignedMagic` is needed. `z` is the number of
- * factors of two in `d`; `m` = ceil(2^(64+s) / (d >> z)), which must fit in 64 bits, and its error
- * e = m * (d >> z) - 2^(64+s) must be at most 2^(s+z), since n >> z is below 2^(64-z). The smallest such `s` is used.
+ * For unsigned division of any `n` below 2^bits (`bits` is 64, or 63 for an `int` that is never negative) by `d`
+ * (below 2^62, not a power of two): `[z, m, s]` such that n / d = (((n >> z) * m) >> 64) >> s, or `[]` when there is
+ * none and `unsignedMagic` is needed. `z` is the number of factors of two in `d`; `m` = ceil(2^(64+s) / (d >> z)),
+ * which must fit in 64 bits, and its error e = m * (d >> z) - 2^(64+s) must be at most 2^(64+s+z-bits), since n >> z
+ * is below 2^(bits-z). The smallest such `s` is used.
  */
-pub fun shortMagic(d: int): [int] {
+pub fun shortMagic(d: int, bits: int): [int] {
     var z = 0
     var dp = d
     while ((dp & 1) == 0) {
@@ -1709,7 +1710,8 @@ pub fun shortMagic(d: int): [int] {
             return []
         }
         var e = dp - r
-        if (s + z >= 62 || e <= (1 << (s + z))) {
+        var room = 64 + s + z - bits
+        if (room >= 62 || e <= (1 << room)) {
             return [z, q.wrappingAdd(1), s]
         }
     }
