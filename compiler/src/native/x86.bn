@@ -2549,7 +2549,8 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         var j = stIdx + 1
         while (j < len(stList) && fcSafe(stList[j])) {
             var s = stList[j]
-            for x in stmtExprs(s) {
+            for xN in 0..stmtExprCount(s) {
+                var x = stmtExprAt(s, xN)
                 if (fcReads(x, key)) {
                     return true
                 }
@@ -2557,7 +2558,8 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             if (s is HStmt.If) {
                 for l in [s.then, s.els] {
                     for t2 in l {
-                        for x in stmtExprs(t2) {
+                        for xN in 0..stmtExprCount(t2) {
+                            var x = stmtExprAt(t2, xN)
                             if (fcReads(x, key)) {
                                 return true
                             }

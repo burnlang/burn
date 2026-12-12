@@ -73,6 +73,76 @@ pub fun stmtExprs(s: HStmt): [HExpr] {
     return noKids
 }
 
+/** How many expressions `stmtExprs` gives for `s`, without building the list. */
+pub fun stmtExprCount(s: HStmt): int {
+    if (s is HStmt.Eval || s is HStmt.If) {
+        return 1
+    }
+    if (s is HStmt.Return) {
+        if (s.value != null) {
+            return 1
+        }
+        return 0
+    }
+    if (s is HStmt.Loop) {
+        if (s.cond != null) {
+            return 1
+        }
+    }
+    return 0
+}
+
+/** Expression `i` of `stmtExprs(s)`, without building the list. */
+pub fun stmtExprAt(s: HStmt, i: int): HExpr {
+    if (s is HStmt.Eval) {
+        return s.value
+    }
+    if (s is HStmt.If) {
+        return s.cond
+    }
+    if (s is HStmt.Return) {
+        var v = s.value
+        if (v != null) {
+            return v
+        }
+    }
+    if (s is HStmt.Loop) {
+        var c = s.cond
+        if (c != null) {
+            return c
+        }
+    }
+    return stmtExprs(s)[i]
+}
+
+/** How many statement lists `subStmts` gives for `s`, without building the list. */
+pub fun subCount(s: HStmt): int {
+    if (s is HStmt.If || s is HStmt.Loop) {
+        return 2
+    }
+    if (s is HStmt.Asm) {
+        return 3
+    }
+    return 0
+}
+
+/** List `i` of `subStmts(s)`, without building the list. */
+pub fun subAt(s: HStmt, i: int): [HStmt] {
+    if (s is HStmt.If) {
+        if (i == 0) {
+            return s.then
+        }
+        return s.els
+    }
+    if (s is HStmt.Loop) {
+        if (i == 0) {
+            return s.body
+        }
+        return s.step
+    }
+    return subStmts(s)[i]
+}
+
 /** The empty lists that `kids`, `seqStmts`, `stmtExprs` and `subStmts` give, shared so that walking a tree does not allocate for every leaf; never changed. */
 [HExpr] noKids = []
 [HStmt] noStmts = []
@@ -321,12 +391,14 @@ fun mentionsE(e: HExpr, slot: int): bool {
 
 fun mentionsL(l: [HStmt], slot: int): bool {
     for s in l {
-        for x in stmtExprs(s) {
+        for xN in 0..stmtExprCount(s) {
+            var x = stmtExprAt(s, xN)
             if (mentionsE(x, slot)) {
                 return true
             }
         }
-        for sub in subStmts(s) {
+        for subN in 0..subCount(s) {
+            var sub = subAt(s, subN)
             if (mentionsL(sub, slot)) {
                 return true
             }
@@ -422,14 +494,14 @@ fun walkL(w: Walk, l: [HStmt]): void {
             w.asm = true
         }
         w.frames.push(id * 8)
-        for e in stmtExprs(s) {
+        for eN in 0..stmtExprCount(s) {
+            var e = stmtExprAt(s, eN)
             walkE(w, e)
         }
         w.frames.pop()
-        var parts = subStmts(s)
-        for pi in 0..len(parts) {
+        for pi in 0..subCount(s) {
             w.frames.push(id * 8 + pi + 1)
-            walkL(w, parts[pi])
+            walkL(w, subAt(s, pi))
             w.frames.pop()
         }
         w.ends[id] = len(w.byId) - 1
@@ -629,12 +701,14 @@ fun scanL(types: Types, l: [HStmt], calls: [int]): bool {
         if (s is HStmt.Asm) {
             return true
         }
-        for e in stmtExprs(s) {
+        for eN in 0..stmtExprCount(s) {
+            var e = stmtExprAt(s, eN)
             if (scanE(types, e, calls)) {
                 return true
             }
         }
-        for sub in subStmts(s) {
+        for subN in 0..subCount(s) {
+            var sub = subAt(s, subN)
             if (scanL(types, sub, calls)) {
                 return true
             }
