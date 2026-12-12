@@ -731,7 +731,6 @@ pub unsafe fun mapAddInt(m: int, k: int, d: int, e: int, loc: int): int {
                 mov rdx, rax
                 shr rdx, 33
                 xor rax, rdx
-                or rax, 1
                 mov rsi, rax
                 mov rdi, qword ptr [r9 + 40]
                 dec rdi
@@ -842,7 +841,6 @@ pub unsafe fun mapAddInt(m: int, k: int, d: int, e: int, loc: int): int {
                     mov rdx, rax
                     shr rdx, 33
                     xor rax, rdx
-                    and rax, -2
                     mov rsi, rax
                     mov rdi, qword ptr [r9 + 40]
                     dec rdi

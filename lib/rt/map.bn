@@ -181,9 +181,9 @@ unsafe fun hashBits(v: int): int {
 unsafe fun keyHash(mode: int, k: int): int {
     if (keyIsText(mode, k)) {
         var s = keyBits(mode, k)
-        return hashBytes(s + STR_BYTES, ld64(s + STR_LEN)) | 1
+        return hashBytes(s + STR_BYTES, ld64(s + STR_LEN))
     }
-    return hashBits(keyBits(mode, k)) & -2
+    return hashBits(keyBits(mode, k))
 }
 
 unsafe fun keysEqual(mode: int, a: int, b: int): bool {
@@ -325,7 +325,6 @@ unsafe fun findText(d: int, k: int): int {
                 mov rdx, rax
                 shr rdx, 33
                 xor rax, rdx
-                or rax, 1
                 mov {hv}, rax
                 mov r9, {d}
                 mov rdx, qword ptr [r9 + 40]
@@ -439,7 +438,6 @@ unsafe fun findPlain(d: int, k: int): int {
                 mov rdx, rax
                 shr rdx, 33
                 xor rax, rdx
-                and rax, -2
                 mov r9, {d}
                 mov r10, qword ptr [r9 + 40]
                 dec r10
@@ -486,7 +484,7 @@ unsafe fun findTextBurn(d: int, k: int): int {
             return ld64(d + D_LAST_POS)
         }
     }
-    var h = hashBytes(k + STR_BYTES, n) | 1
+    var h = hashBytes(k + STR_BYTES, n)
     var slots = ld64(d + D_SLOTS)
     var table = ld64(d + D_TABLE)
     var i = h & (slots - 1)
