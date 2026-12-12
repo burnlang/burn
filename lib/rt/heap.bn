@@ -639,6 +639,83 @@ unsafe fun children(p: int): int {
     return 0
 }
 
+/**
+ * `dropChild` for each of the `n` elements at `data`. On x86-64 a loop in assembly drops the elements whose count
+ * stays above zero or reaches it while the list of `ws` has room, and hands the others to `dropChild`, or to
+ * `possibleRoot` when only that is left to do.
+ */
+unsafe fun dropElements(ws: int, data: int, n: int) {
+    var i = 0
+    while (i < n) {
+        var status = 0
+        var c = 0
+        var list = ld64(ws)
+        var used = ld64(ws + 8)
+        var cap = ld64(ws + 16)
+        unsafe {
+            asm {
+                x86_64 {
+                    mov r8, {data}
+                    mov rdi, {i}
+                    mov rsi, {n}
+                    mov r9, {list}
+                    mov r10, {used}
+                    mov rcx, {cap}
+                1:
+                    cmp rdi, rsi
+                    jge 5f
+                    mov r11, qword ptr [r8 + rdi*8]
+                    inc rdi
+                    test r11, r11
+                    jz 1b
+                    movzx edx, byte ptr [r11 + 2]
+                    test edx, 1
+                    jnz 1b
+                    cmp byte ptr [r11], 238
+                    je 3f
+                    sub dword ptr [r11 + 12], 1
+                    jnz 2f
+                    cmp r10, rcx
+                    jge 4f
+                    mov qword ptr [r9 + r10*8], r11
+                    inc r10
+                    jmp 1b
+                2:
+                    and edx, 12
+                    cmp edx, 4
+                    jne 1b
+                    mov {status}, 1
+                    jmp 6f
+                4:
+                    add dword ptr [r11 + 12], 1
+                3:
+                    mov {status}, 2
+                    jmp 6f
+                5:
+                    mov {status}, 0
+                6:
+                    mov {c}, r11
+                    mov {i}, rdi
+                    mov {used}, r10
+                }
+                else {
+                    while (i < n) {
+                        dropChild(ws, ld64(data + 8 * i))
+                        i += 1
+                    }
+                    used = ld64(ws + 8)
+                }
+            }
+        }
+        st64(ws + 8, used)
+        if (status == 1) {
+            possibleRoot(c)
+        } else if (status == 2) {
+            dropChild(ws, c)
+        }
+    }
+}
+
 /** Drops one reference to child `c` of an object being freed: frees it next when that was the last one. */
 unsafe fun dropChild(ws: int, c: int) {
     if (c == 0 || isStatic(c)) {
@@ -684,11 +761,7 @@ unsafe fun dropChildren(o: int, ws: int) {
     var t = tidOf(o)
     if (k == K_ARRAY) {
         if (ld8(o + 3) == 0 && managedFields(t) != 0) {
-            var n = ld64(o + ARR_LEN)
-            var data = ld64(o + ARR_DATA)
-            for i in 0..n {
-                dropChild(ws, ld64(data + 8 * i))
-            }
+            dropElements(ws, ld64(o + ARR_DATA), ld64(o + ARR_LEN))
         }
         return
     }
