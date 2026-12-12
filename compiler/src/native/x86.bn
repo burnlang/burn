@@ -3746,13 +3746,26 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         var retry = l()
         var slow = l()
         lbl(retry)
-        expr(args[0])
-        e("mov rcx, qword ptr [rax + 16]")
-        e("cmp rcx, qword ptr [rax + 24]")
+        var base = regLocal(args[0])
+        var toRax = ""
+        if (base == "") {
+            expr(args[0])
+            base = "rax"
+        } else {
+            toRax = "    mov rax, ${base}\n"
+        }
+        e("mov rcx, qword ptr [${base} + 16]")
+        e("cmp rcx, qword ptr [${base} + 24]")
         e("jae ${slow}")
-        valueSlot(w)
+        e("mov rdx, qword ptr [${base} + 32]")
+        if (w == 8 || w == 4 || w == 2 || w == 1) {
+            e("lea rdx, [rdx + rcx*${w}]")
+        } else {
+            e("imul r9, rcx, ${w}")
+            e("add rdx, r9")
+        }
         e("inc rcx")
-        e("mov qword ptr [rax + 16], rcx")
+        e("mov qword ptr [${base} + 16], rcx")
         var i = n - 1
         while (i >= 0) {
             var pl = fieldPlace(p.checker, ak.elem, i)
@@ -3776,9 +3789,9 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             knownNull(temp)
         }
         if (lastComputed >= 0) {
-            addCold("${slow}:\n    push rsi\n    inc rcx\n    call ${stub("ArrReserve")}\n    pop rsi\n    jmp ${retry}\n")
+            addCold("${slow}:\n    push rsi\n${toRax}    inc rcx\n    call ${stub("ArrReserve")}\n    pop rsi\n    jmp ${retry}\n")
         } else {
-            addCold("${slow}:\n    inc rcx\n    call ${stub("ArrReserve")}\n    jmp ${retry}\n")
+            addCold("${slow}:\n${toRax}    inc rcx\n    call ${stub("ArrReserve")}\n    jmp ${retry}\n")
         }
         return true
     }
