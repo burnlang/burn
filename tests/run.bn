@@ -37,7 +37,7 @@ fun tests(): [Test] {
         Test { name: "native_programs_load_shared_libraries", body: nativeProgramsLoadSharedLibraries },
         Test { name: "runtime_libraries_written_in_burn_link_into_native_programs", body: runtimeLibrariesWrittenInBurnLinkIntoNativePrograms },
         Test { name: "uint64_uses_all_64_bits_on_bvm_and_natively", body: uint64UsesAll64BitsOnBvmAndNatively },
-        Test { name: "uint64_division_matches_on_bvm_and_natively", body: uint64DivisionMatchesOnBvmAndNatively },
+        Test { name: "uint64_programs_match_on_bvm_and_natively", body: uint64ProgramsMatchOnBvmAndNatively },
         Test { name: "ember_runs_its_demo", body: emberRunsItsDemo },
         Test { name: "compile_errors_point_at_the_right_line", body: compileErrorsPointAtTheRightLine },
         Test { name: "eval_and_exit_codes", body: evalAndExitCodes },

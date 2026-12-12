@@ -2038,7 +2038,8 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         lbl(slow)
     }
 
-    fun binary(op: HBinOp, a: HExpr, b: HExpr): void {
+    fun binary(o: HBinOp, a: HExpr, b: HExpr): void {
+        var op = uncheckedOp(p.checker, o, a, b)
         if (immBinary(op, a, b)) {
             return
         }
@@ -3450,6 +3451,9 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
                 return false
             }
             expr(args[0])
+            if (convertFits(p.checker, args[0], n)) {
+                return true
+            }
             var bad = l()
             if (n == U8 || n == U16) {
                 var max = 255
@@ -3532,6 +3536,13 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         var sk = args[0].kind
         expr(args[0])
         if (sk is HKind.Int && sk.value >= 0 && (n == 0 || n == U64 + 1)) {
+            return true
+        }
+        var target = n - 1
+        if (n == 0 || n == U64 + 1) {
+            target = -1
+        }
+        if (convertFits(p.checker, args[0], target)) {
             return true
         }
         var bad = l()

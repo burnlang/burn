@@ -1,0 +1,60 @@
+fun next(x: uint64): uint64 {
+    var v = x
+    v = v ^ (v << 13)
+    v = v ^ (v >> 7)
+    v = v ^ (v << 17)
+    return v
+}
+
+fun small(x: uint64, k: int): int {
+    return (x % (k as uint64)) as int
+}
+
+fun byte(r: uint64): uint8 {
+    return (97 + small(r, 26)) as uint8
+}
+
+fun widest(r: uint64): uint8 {
+    return small(r, 256) as uint8
+}
+
+fun signed(r: uint64): int8 {
+    return (small(r, 256) - 128) as int8
+}
+
+fun scaled(a: int16, b: int16): int {
+    return (a as int) * (b as int) + (a as int) - (b as int)
+}
+
+fun lastOf(xs: [int]): int {
+    return xs[len(xs) - 1]
+}
+
+fun narrow(v: int): uint8 {
+    return (v % 300) as uint8
+}
+
+fun main() {
+    uint64 r = 12345
+    var total = 0
+    [uint8] bytes = []
+    for i in 0..2000 {
+        r = next(r)
+        var b = byte(r)
+        bytes.push(b)
+        total += b as int
+        total += widest(r) as int
+        total += signed(r) as int
+        total += small(r, 1000) * 3 + 7
+    }
+    print(total)
+    print(len(bytes))
+    print(substring(fromBytes(bytes), 0, 12))
+    print(scaled(-32768, 32767))
+    print(scaled(32767, -32768))
+    print(lastOf([3, 4, 5]))
+    print(narrow(255))
+    int16 h = 300
+    print(h * 100)
+    print(narrow(299))
+}
