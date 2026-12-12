@@ -43,9 +43,10 @@
 
 ## Next
 
-- Native code as fast as Goose on `bench/run.sh`. Burn is now faster than Go on five of the six and about as fast as Goose on `sum`. What is left:
-  - `words`: string views for `split` and `substring`, so pieces point into the text instead of being copied into new strings.
-  - `bintrees` (about 80 instructions per node against Goose's 40): function calls keep their parameters in the stack frame, and `len(pool) - 1` after a push reloads the length.
+- Native code as fast as Goose on `bench/run.sh`. Burn is now faster than Go on all six, faster than Goose on `push` and about as fast on `sum`. What is left:
+  - `words` and `strlist`: string views for `split` and `substring`, so pieces point into the text instead of being copied into new strings (splitting is most of the gap; the scans after it are bound by memory, so cutting their instructions, for example one ASCII check per statement instead of per operation, did not change the time). Moving values at their last use would also let `for w in split(..) { words.push(w) }` take the pieces over instead of counting each twice.
+  - `bintrees` (about 65 instructions per node against Goose's 40): `check` reaches nodes through the pool and an index with bounds checks where Goose holds a reference, and its second recursive call could become a loop (tail recursion with an accumulator), which needs care so that integer overflow is still reported exactly where it was. Giving the parameters of recursive functions registers cost more in saving them than it saved.
+  - `particles` (about 12% behind): the inner loop is 18 instructions against clang's 16, which adds `x` and `y` with one `addps` and counts by byte offset instead of index.
   - Everywhere: a register allocator that keeps more than five locals in registers and passes values between expressions in registers instead of through `rax` and the stack. Locals of functions without loops still live in memory.
   - SIMD for more loop shapes than integer sums over `int32` and `uint32` arrays (`[int]` sums need an overflow check per lane; float loops and loops that store).
   - Constant locals (`var n = 4000000` never set again): replacing them by their constant is correct but made compiling 2% slower for a 0.3% gain, so it is not done; doing it while lowering, where the tree is rebuilt anyway, would be cheaper.
