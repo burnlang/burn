@@ -104,3 +104,76 @@ pub fun encodeMeta(c: Checker): [int] {
     }
     return out
 }
+
+/** The children of type description `d` that the runtime follows to find cycles: element, key and value, or fields. */
+fun descChildren(d: Desc): [int] {
+    if (d is Desc.Array) {
+        return [d.elem]
+    }
+    if (d is Desc.Optional) {
+        return [d.inner]
+    }
+    if (d is Desc.Future) {
+        return [d.inner]
+    }
+    if (d is Desc.Map) {
+        return [d.key, d.value]
+    }
+    if (d is Desc.Record) {
+        [int] out = []
+        for f in d.fields {
+            out.push(f.ty)
+        }
+        return out
+    }
+    return []
+}
+
+fun descAnyLike(d: Desc): bool {
+    return d is Desc.Any || d is Desc.Interface || d is Desc.Func
+}
+
+/**
+ * Whether objects of type `t` can be part of a cycle, which the runtime notes in their header when they are made: a
+ * record, array, map or future whose fields or elements can lead back to its own type or to `any`, an interface or a
+ * function. It decides exactly as the runtime's `typeInfo` does from the types `encodeMeta` writes.
+ */
+pub fun tracked(c: Checker, t: int): bool {
+    var n = c.types.count()
+    if (t < 0 || t >= n) {
+        return true
+    }
+    var d = descOf(c.types, t)
+    if (!(d is Desc.Array || d is Desc.Map || d is Desc.Record || d is Desc.Future)) {
+        return false
+    }
+    if (descAnyLike(d)) {
+        return true
+    }
+    [bool] seen = []
+    for i in 0..n {
+        seen.push(false)
+    }
+    [int] stack = descChildren(d)
+    while (len(stack) > 0) {
+        var x = pop(stack)
+        if (x < 0 || x >= n) {
+            continue
+        }
+        if (x == t) {
+            return true
+        }
+        if (seen[x]) {
+            continue
+        }
+        seen[x] = true
+        var dx = descOf(c.types, x)
+        if (descAnyLike(dx)) {
+            return true
+        }
+        for y in descChildren(dx) {
+            stack.push(y)
+        }
+    }
+    return false
+}

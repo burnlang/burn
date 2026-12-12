@@ -6,6 +6,7 @@ import "../lower/borrow.bn"
 import "../vm/asm.bn"
 import "../vm/bits.bn"
 import "../vm/runtime.bn"
+import "meta.bn"
 import "shared.bn"
 
 /** The entry point of every native program, from `entry_x86_64.s` of the Rust compiler. */
@@ -91,6 +92,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     int heldSlot = -1
     int nullSlot = -1
     int pushRewrites = 0
+    {int: bool} trackedTys = {}
     int pinSlot = -1
     string nullStore = ""
     string heldStore = ""
@@ -1518,6 +1520,17 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         return 0
     }
 
+    /** `tracked` for type `t`, remembered per type. */
+    fun trackedType(t: int): bool {
+        var have = trackedTys[t]
+        if (have != null) {
+            return have
+        }
+        var v = tracked(p.checker, t)
+        trackedTys[t] = v
+        return v
+    }
+
     /**
      * Whether field value `a` of a new struct can be stored after the struct is allocated instead of being pushed
      * before: null, a bool, a small constant, or, with `locals`, a local.
@@ -1946,7 +1959,6 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         var slow = l()
         var bump = l()
         var got = l()
-        var plain = l()
         var budget = sym("burn_alloc_budget")
         var next = sym("burn_slab_next")
         e("cmp qword ptr [rip + ${budget}], ${sz}")
@@ -1970,11 +1982,9 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         e("mov qword ptr [rax], rcx")
         e("movabs rcx, ${sz + (1 << 32)}")
         e("mov qword ptr [rax + 8], rcx")
-        e("mov rcx, qword ptr [rip + ${sym("burn_type_info")}]")
-        e("test byte ptr [rcx + ${tid}], 2")
-        e("jz ${plain}")
-        e("mov byte ptr [rax + 2], 4")
-        lbl(plain)
+        if (trackedType(tid)) {
+            e("mov byte ptr [rax + 2], 4")
+        }
         if (packed) {
             var z = 16
             while (z < sz) {
