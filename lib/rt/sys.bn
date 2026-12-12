@@ -161,6 +161,28 @@ pub unsafe fun ld32s(a: int): int {
     return v
 }
 
+@Extern("madvise", windows: "burn_rt_unavailable")
+
+fun cMadvise(p: int, n: int, advice: int): Int32
+
+/** Blocks of at least this many bytes are backed by huge pages on Linux (see `hugePages`). */
+pub const HUGE_MIN = 4194304
+
+/**
+ * Asks Linux to back the whole 2 MB pages within the `n` bytes at `p` with huge pages, so that filling fresh memory
+ * takes one page fault per 2 MB instead of one per 4 KB. Elsewhere, and for smaller blocks, it does nothing.
+ */
+pub unsafe fun hugePages(p: int, n: int) {
+    if (n < HUGE_MIN || isMacos() || isWindows()) {
+        return
+    }
+    var from = (p + 2097151) & -2097152
+    var to = (p + n) & -2097152
+    if (to > from) {
+        cMadvise(from, to - from, 14)
+    }
+}
+
 /** Memory for `n` bytes, all zero; stops the program when there is none. */
 pub unsafe fun zalloc(n: int): int {
     var size = n
@@ -170,6 +192,9 @@ pub unsafe fun zalloc(n: int): int {
     var p = cCalloc(1, size)
     if (p == 0) {
         outOfMemory(size)
+    }
+    if (size >= HUGE_MIN) {
+        hugePages(p, size)
     }
     return p
 }

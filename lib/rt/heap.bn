@@ -1351,6 +1351,28 @@ unsafe fun refillBudget(c: int, limit: int, most: int) {
 const FREE_MAX = 256
 const SLAB_SIZE = 262144
 
+/** Slabs after the first few are cut from regions of this size, which get huge pages (see `hugePages`). */
+const SLAB_REGION = 16777216
+
+var slabsMade = 0
+var regionNext = 0
+var regionEnd = 0
+
+/** A new cleared slab: the first few on their own, so small programs stay small, then cut from a larger region. */
+unsafe fun newSlab(): int {
+    slabsMade += 1
+    if (slabsMade <= 8) {
+        return zalloc(SLAB_SIZE)
+    }
+    if (regionNext + SLAB_SIZE > regionEnd) {
+        regionNext = zalloc(SLAB_REGION)
+        regionEnd = regionNext + SLAB_REGION
+    }
+    var p = regionNext
+    regionNext += SLAB_SIZE
+    return p
+}
+
 unsafe fun slabLock(): int {
     return counterBlock() + 32
 }
@@ -1384,7 +1406,7 @@ unsafe fun slabAlloc(sz: int): int {
         return p
     }
     if (slabNext + sz > slabEnd) {
-        slabNext = zalloc(SLAB_SIZE)
+        slabNext = newSlab()
         slabEnd = slabNext + SLAB_SIZE
     }
     p = slabNext
@@ -1421,6 +1443,12 @@ pub unsafe fun dataGrow(p: int, oldBytes: int, newBytes: int): int {
         cMemcpy(q, p, oldBytes)
         slabFree(p, (oldBytes + 15) & -16)
         return q
+    }
+    if (newBytes >= HUGE_MIN) {
+        var big = zalloc(newBytes)
+        cMemcpy(big, p, oldBytes)
+        cFree(p)
+        return big
     }
     var q = grow(p, newBytes)
     cMemset(q + oldBytes, 0, newBytes - oldBytes)
