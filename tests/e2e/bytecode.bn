@@ -281,11 +281,12 @@ pub fun uint64UsesAll64BitsOnBvmAndNatively() {
 
 /**
  * `uint64` division and remainder by constants (shifts, masks and multiplications by precomputed numbers natively)
- * and by variables, conversions to and from `uint64`, and the overflow and conversion checks that native code leaves
- * out where it can prove the value fits, give the same results and errors on bvm and natively.
+ * and by variables, conversions to and from `uint64`, the overflow and conversion checks that native code leaves
+ * out where it can prove the value fits, and sums over `int32` and `uint32` arrays that x86-64 adds four elements at a
+ * time, give the same results and errors on bvm and natively.
  */
 pub fun uint64ProgramsMatchOnBvmAndNatively() {
-    for name in ["uint64_division", "range_checks"] {
+    for name in ["uint64_division", "range_checks", "vector_sums", "vector_start"] {
         var src = "tests/native/${name}.bn"
         var want = readFile("tests/native/${name}.out")
         same(both(burn(".", [src])), want, "${src} (bvm)")

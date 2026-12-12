@@ -1164,8 +1164,13 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
     fun compare(a: HExpr, b: HExpr): void {
         var v = small(b)
         if (v >= 0) {
-            expr(a)
-            e("cmp x0, #${v}")
+            var ar = a.kind
+            if (ar is HKind.Local && regOf(ar.slot) != "") {
+                e("cmp ${regOf(ar.slot)}, #${v}")
+            } else {
+                expr(a)
+                e("cmp x0, #${v}")
+            }
             return
         }
         var ak = a.kind

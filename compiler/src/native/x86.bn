@@ -95,6 +95,9 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     string raxIs = ""
     {int: bool} trackedTys = {}
     int pinSlot = -1
+    [HStmt] funcBody = []
+    [int] funcReads = []
+    [bool] funcWrites = []
     string nullStore = ""
     string heldStore = ""
     int capture = 0
@@ -565,6 +568,8 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         dropNullReleases(f)
         dropDeadInits(f)
         returnTemps(p.checker, f)
+        funcBody = f.body
+        funcReads = []
         localTys = f.locals
         regs = []
         for i in 0..n {
@@ -1012,6 +1017,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
                 lbl(end)
             }
         } else if (s is HStmt.Loop) {
+            reduceLoop(s)
             if (pinSlot < 0 && pinnedLoop(s)) {
                 return
             }
@@ -1150,6 +1156,227 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         buf = ""
         coldBuf = ""
         return ok
+    }
+
+    /**
+     * The start of a reduction `for x in a { acc += e }` over an `int32` or `uint32` array, where `e` is `x` or `x`
+     * combined with `^`, `&` or `|` by one constant or local the loop leaves alone, and `x` is used nowhere else: SSE2
+     * adds the terms four at a time in two 64-bit lanes per register, and the loop itself then runs only for the last
+     * few elements. Before that a check makes sure that no partial sum can overflow, whatever order the terms come in:
+     * fewer than 2^30 elements left, `acc` within 2^62 and the other operand within 2^31, so every term is within 2^32.
+     * When the check fails, the loop runs as it is, with its overflow checks.
+     */
+    fun reduceLoop(s: HStmt.Loop) {
+        var c = s.cond
+        if (c == null || pinSlot >= 0) {
+            return
+        }
+        var step: HStmt? = null
+        if (len(s.body) == 2 && len(s.step) == 1) {
+            step = s.step[0]
+        } else if (len(s.body) == 3 && len(s.step) == 0) {
+            step = s.body[2]
+        }
+        if (step == null) {
+            return
+        }
+        var ck = c.kind
+        if (!(ck is HKind.Binary) || !(ck.op is HBinOp.ICmp) || (ck.op as HBinOp.ICmp).cmp != Cmp.Lt) {
+            return
+        }
+        var ik = ck.left.kind
+        var rk = ck.right.kind
+        if (!(ik is HKind.Local) || !(rk is HKind.ArrLen) || !(rk.value.kind is HKind.Local)) {
+            return
+        }
+        var i = ik.slot
+        var arr = (rk.value.kind as HKind.Local).slot
+        var code = packedElem(rk.value.ty)
+        if (code != I32 && code != U32) {
+            return
+        }
+        var st = step
+        if (!(st is HStmt.Eval) || !isIncrement(st.value, i)) {
+            return
+        }
+        var s0 = s.body[0]
+        var s1 = s.body[1]
+        if (!(s0 is HStmt.Eval) || !(s1 is HStmt.Eval)) {
+            return
+        }
+        var lk = s0.value.kind
+        if (!(lk is HKind.SetLocal) || !(lk.value.kind is HKind.Index)) {
+            return
+        }
+        var x = lk.slot
+        var ix = lk.value.kind as HKind.Index
+        var ixo = ix.obj.kind
+        var ixi = ix.index.kind
+        if (!(ixo is HKind.Local) || ixo.slot != arr || !(ixi is HKind.Local) || ixi.slot != i) {
+            return
+        }
+        var ak = s1.value.kind
+        if (!(ak is HKind.SetLocal) || ak.value.kind is HKind.Seq) {
+            return
+        }
+        var acc = ak.slot
+        var sum = ak.value.kind
+        if (!(sum is HKind.Binary) || !(sum.op is HBinOp.IAdd || sum.op is HBinOp.WAdd) || !(p.checker.types.kindOf(localTys[acc]) is Ty.Int)) {
+            return
+        }
+        var sl = sum.left.kind
+        var term = sum.right
+        if (!(sl is HKind.Local) || sl.slot != acc) {
+            return
+        }
+        var tk = term.kind
+        var op = ""
+        var other: HExpr? = null
+        if (tk is HKind.Local && tk.slot == x) {
+            op = ""
+        } else if (tk is HKind.Binary && (tk.op is HBinOp.BitXor || tk.op is HBinOp.BitAnd || tk.op is HBinOp.BitOr)) {
+            var a = tk.left
+            var b = tk.right
+            var bk0 = b.kind
+            if (bk0 is HKind.Local && bk0.slot == x) {
+                a = tk.right
+                b = tk.left
+            }
+            var ak0 = a.kind
+            if (!(ak0 is HKind.Local) || ak0.slot != x) {
+                return
+            }
+            var bk = b.kind
+            if (bk is HKind.Int) {
+                if (bk.value < I32_MIN || bk.value > I32_MAX) {
+                    return
+                }
+            } else if (!(bk is HKind.Local) || bk.slot == x || bk.slot == i || bk.slot == acc || bk.slot == arr) {
+                return
+            }
+            other = b
+            if (tk.op is HBinOp.BitXor) {
+                op = "pxor"
+            } else if (tk.op is HBinOp.BitAnd) {
+                op = "pand"
+            } else {
+                op = "por"
+            }
+        } else {
+            return
+        }
+        if (len(funcReads) == 0) {
+            for j in 0..len(localTys) {
+                funcReads.push(0)
+                funcWrites.push(false)
+            }
+            slotUses(funcBody, funcReads, funcWrites)
+        }
+        if (x == i || x == acc || x == arr || i == acc || i == arr || acc == arr || funcReads[x] != 1) {
+            return
+        }
+        var o = other
+        if (o != null) {
+            var okk = o.kind
+            if (okk is HKind.Local) {
+                [int] reads = []
+                [bool] writes = []
+                for j in 0..len(localTys) {
+                    reads.push(0)
+                    writes.push(false)
+                }
+                slotUses([HStmt.Loop(s.cond, s.body, s.step)], reads, writes)
+                if (writes[okk.slot] || writes[arr] || !(p.checker.types.kindOf(localTys[okk.slot]) is Ty.Int)) {
+                    return
+                }
+            }
+        }
+        flushPop()
+        dataHeld = -1
+        var skip = l()
+        var top = l()
+        var tail = l()
+        var at = loc(arr)
+        e("mov rax, ${at}")
+        e("mov r11, qword ptr [rax + 16]")
+        e("mov r10, qword ptr [rax + 32]")
+        e("mov rcx, ${loc(i)}")
+        e("test rcx, rcx")
+        e("js ${skip}")
+        e("mov rdx, r11")
+        e("sub rdx, rcx")
+        e("cmp rdx, 1073741824")
+        e("jae ${skip}")
+        e("cmp rdx, 8")
+        e("jl ${skip}")
+        e("mov rax, ${loc(acc)}")
+        e("movabs rdx, 4611686018427387904")
+        e("add rax, rdx")
+        e("shr rax, 63")
+        e("jnz ${skip}")
+        if (o != null) {
+            var okk = o.kind
+            if (okk is HKind.Local) {
+                e("mov rax, ${loc(okk.slot)}")
+                e("mov edx, 2147483648")
+                e("add rdx, rax")
+                e("shr rdx, 32")
+                e("jnz ${skip}")
+            } else {
+                e("mov rax, ${(okk as HKind.Int).value}")
+            }
+            e("movq xmm4, rax")
+            e("punpcklqdq xmm4, xmm4")
+        }
+        e("pxor xmm2, xmm2")
+        e("pxor xmm3, xmm3")
+        e("lea rdx, [rcx + 4]")
+        lbl(top)
+        e("movdqu xmm0, xmmword ptr [r10 + rcx*4]")
+        if (code == I32) {
+            e("movdqa xmm5, xmm0")
+            e("psrad xmm5, 31")
+        } else {
+            e("pxor xmm5, xmm5")
+        }
+        e("movdqa xmm1, xmm0")
+        e("punpckldq xmm0, xmm5")
+        e("punpckhdq xmm1, xmm5")
+        if (op != "") {
+            e("${op} xmm0, xmm4")
+            e("${op} xmm1, xmm4")
+        }
+        e("paddq xmm2, xmm0")
+        e("paddq xmm3, xmm1")
+        e("mov rcx, rdx")
+        e("add rdx, 4")
+        e("cmp rdx, r11")
+        e("jle ${top}")
+        lbl(tail)
+        e("paddq xmm2, xmm3")
+        e("movq rax, xmm2")
+        e("punpckhqdq xmm2, xmm2")
+        e("movq rdx, xmm2")
+        e("add rax, rdx")
+        e("add rax, ${loc(acc)}")
+        e("mov ${loc(acc)}, rax")
+        e("mov ${loc(i)}, rcx")
+        lbl(skip)
+    }
+
+    /** Whether `e` sets local `i` to `i + 1`. */
+    fun isIncrement(e: HExpr, i: int): bool {
+        var k = e.kind
+        if (!(k is HKind.SetLocal) || k.slot != i) {
+            return false
+        }
+        var v = k.value.kind
+        if (!(v is HKind.Binary) || !(v.op is HBinOp.IAdd || v.op is HBinOp.WAdd)) {
+            return false
+        }
+        var a = v.left.kind
+        var b = v.right.kind
+        return a is HKind.Local && a.slot == i && b is HKind.Int && b.value == 1
     }
 
     /**
@@ -1788,8 +2015,13 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         }
         var v = imm(b)
         if (v != null) {
-            expr(a)
-            e("cmp rax, ${v}")
+            var ar = a.kind
+            if (ar is HKind.Local) {
+                e("cmp ${loc(ar.slot)}, ${v}")
+            } else {
+                expr(a)
+                e("cmp rax, ${v}")
+            }
             return
         }
         var ak0 = a.kind
