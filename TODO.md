@@ -56,7 +56,7 @@
   - SIMD for more loop shapes than integer sums over `int32` and `uint32` arrays (`[int]` sums need an overflow check per lane; float loops and loops that store).
   - Constant locals (`var n = 4000000` never set again): replacing them by their constant is correct but made compiling 2% slower for a 0.3% gain, so it is not done; doing it while lowering, where the tree is rebuilt anyway, would be cheaper.
 - Found by an audit of the runtime and the middle end, not fixed yet:
-  - JavaScript keeps `int` and `uint64` values as JavaScript numbers, so values above 2^53 lose their low bits, also between bit operations (a 64-bit xorshift generator gives different numbers than native code). Exact 64-bit values need BigInt for `uint64` and for `int` operations that leave the safe range.
+  - JavaScript keeps `int` values as JavaScript numbers, so `int` values above 2^53 lose their low bits (`uint64` is exact: it uses BigInt).
   - `for c in s` builds an array of one-character strings first (ASCII characters cost no memory), and `for k, v in m` looks every value up by key, which also lets the body see values it changed for later keys.
   - Constant folding stops at literal operands: `x + 0`, `x * 1` and an `if` on a constant left over after inlining are kept.
   - Functions with a managed local or result are never inlined.
