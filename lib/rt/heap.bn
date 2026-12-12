@@ -804,6 +804,10 @@ unsafe fun dropChildren(o: int, ws: int) {
         }
         return
     }
+    if (k == K_MAP) {
+        mapDropChildren(o, ws)
+        return
+    }
     var kids = children(o)
     if (kids != 0) {
         for i in 0..ld64(kids) {

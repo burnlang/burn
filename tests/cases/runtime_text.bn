@@ -1,0 +1,30 @@
+import "std/json"
+
+def struct Item(name: string, tags: [string]) {}
+
+fun maps(n: int): int {
+    var total = 0
+    for r in 0..n {
+        {string: [string]} m = {}
+        {string: Item} items = {}
+        for i in 0..20 {
+            m["k${i}"] = ["a${i}", "b" + "${r}"]
+            items["i${i % 7}"] = new Item("n${i}", ["t${i}"])
+        }
+        total += len(m) + len(items) + len(m["k3"] ?? [])
+    }
+    return total
+}
+
+fun main() {
+    print(repeat("ab", 0), repeat("ab", 1), repeat("xyz", 5), len(repeat("é", 7)), repeat("é", 3), len(repeat("-", 1000)), repeat("ab", 1000) == repeat("abab", 500))
+    print(split("a::b::::c", "::"), split("::x::", "::"), split("abc", "abcd"), split("aaaa", "aa"))
+    print(replace("one--two--three", "--", "+"), replace("ééxéé", "éé", "E"), indexOf("hello world wor", "wor"), indexOf("abcabd", "abd"))
+    print(upper("straße é ü"), lower("ÀÉÎ"))
+    var j = JSON.parse("{\"a\": \"plain text here\", \"b\": \"esc\\n\\\"q\\\" \\u00e9 \\ud83d\\ude00 end\", \"c\": [\"x\", \"\", \"long string with no escapes at all\"]}")
+    print(j)
+    [[int]] nested = [[1, 2], [], [3, [4, 5].len()]]
+    {string: [int]} nm = {"a": [1], "b": []}
+    print(nested, nm)
+    print(maps(300))
+}

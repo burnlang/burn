@@ -107,7 +107,18 @@ unsafe fun stringAt(st: int): int {
             return s
         }
         if (c != 92) {
-            bufAdd(b, byteCell(c), 1)
+            var data = ld64(st + P_DATA)
+            var n = ld64(st + P_LEN)
+            var end = pos(st)
+            while (end < n) {
+                var x = ld8(data + end)
+                if (x == 34 || x == 92) {
+                    break
+                }
+                end += 1
+            }
+            bufAdd(b, data + pos(st) - 1, end - pos(st) + 1)
+            setPos(st, end)
             continue
         }
         if (atEnd(st)) {

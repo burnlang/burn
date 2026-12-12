@@ -595,7 +595,8 @@ pub unsafe fun valueText(v: int, t: int, nested: bool, depth: int): string {
             out += valueText(x, e, true, depth + 1)
             elemDone(v, x)
         }
-        return out + "]"
+        out += "]"
+        return out
     }
     if (k == D_MAP) {
         var kt = descA(t)
@@ -609,7 +610,8 @@ pub unsafe fun valueText(v: int, t: int, nested: bool, depth: int): string {
             out += ": "
             out += valueText(mapValAt(v, i), vt, true, depth + 1)
         }
-        return out + "}"
+        out += "}"
+        return out
     }
     if (k == D_INTERFACE) {
         if (v == 0) {
@@ -656,7 +658,8 @@ pub unsafe fun valueText(v: int, t: int, nested: bool, depth: int): string {
         if (nf > 0) {
             out += " "
         }
-        return out + "}"
+        out += "}"
+        return out
     }
     return "<error>"
 }

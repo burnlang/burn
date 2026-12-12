@@ -357,7 +357,12 @@ pub unsafe fun findBytes(s: int, sub: int, from: int): int {
     }
     var i = from
     while (i + m <= n) {
-        if (ld8(p + i) == first && cMemcmp(p + i, q, m) == 0) {
+        var hit = cMemchr(p + i, first, n - m + 1 - i)
+        if (hit == 0) {
+            return -1
+        }
+        i = hit - p
+        if (cMemcmp(p + i, q, m) == 0) {
             return i
         }
         i += 1
@@ -422,10 +427,14 @@ pub unsafe fun bufAddStr(b: int, s: int) {
 }
 
 pub unsafe fun bufAddCode(b: int, c: int) {
-    var tmp = zalloc(8)
-    var n = encodeAt(tmp, c)
-    bufAdd(b, tmp, n)
-    cFree(tmp)
+    var used = ld64(b + 8)
+    var cap = ld64(b + 16)
+    if (used + 4 > cap) {
+        cap = cap * 2 + 4
+        st64(b, grow(ld64(b), cap))
+        st64(b + 16, cap)
+    }
+    st64(b + 8, used + encodeAt(ld64(b) + used, c))
 }
 
 /** The string built in `b`, which is freed. */
@@ -1005,8 +1014,18 @@ pub unsafe fun strRepeat(s: int, count: int): int {
         times = 0
     }
     var out = strAlloc(n * times)
-    for i in 0..times {
-        cMemcpy(out + STR_BYTES + n * i, s + STR_BYTES, n)
+    var total = n * times
+    if (total > 0) {
+        cMemcpy(out + STR_BYTES, s + STR_BYTES, n)
+        var done = n
+        while (done < total) {
+            var chunk = done
+            if (chunk > total - done) {
+                chunk = total - done
+            }
+            cMemcpy(out + STR_BYTES + done, out + STR_BYTES, chunk)
+            done += chunk
+        }
     }
     if (strIsAscii(s)) {
         setFlags(out, flagsOf(out) | F_ASCII)
