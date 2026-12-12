@@ -49,7 +49,7 @@
   - Everywhere: a register allocator that keeps more than five locals in registers and passes values between expressions in registers instead of through `rax` and the stack. Locals of functions without loops still live in memory.
   - SIMD for more loop shapes than integer sums over `int32` and `uint32` arrays (`[int]` sums need an overflow check per lane; float loops and loops that store).
   - Constant locals (`var n = 4000000` never set again): replacing them by their constant is correct but made compiling 2% slower for a 0.3% gain, so it is not done; doing it while lowering, where the tree is rebuilt anyway, would be cheaper.
-- The runtime's memory management is a third of the time the compiler spends compiling itself: about 13% in the cycle collector (`kidsOf`, `markGray`, `scanBlack`, `scan`) and about 20% in freeing objects. Making both cheaper speeds up every program and every build.
+- The runtime's memory management is still about a third of the time the compiler spends compiling itself, now mostly freeing objects (`dropChildren`, `freeObj`, `releaseAny`) and allocating them; the cycle collector runs three times instead of seven. Making both cheaper speeds up every program and every build.
 - Locals in the registers that calls change (rsi, rdi, r8, r9, r11). Tried three ways:
   - per-statement liveness, saving them around statements that call: correct, but only `push` gained (5%) and building got 8% slower;
   - integer locals in rsi and rdi in loops that call nothing: no measurable gain, because the benchmarks' hot loops either call something or fit in the saved registers;
