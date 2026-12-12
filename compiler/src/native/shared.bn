@@ -1009,10 +1009,19 @@ def struct NullFlow(index: [int], done: [bool]) {
 pub fun dropDeadInits(f: HFunc) {
     [HStmt] body = []
     var dropped = false
+    [int] uses = []
     for i in 0..len(f.body) {
         var s = f.body[i]
         var x = nullInit(s)
-        if (x >= 0 && deadInit(f.body, i, x)) {
+        if (x >= 0 && !deadInit(f.body, i, x)) {
+            if (len(uses) == 0) {
+                uses = slotCounts(f)
+            }
+            if (uses[x] != 1) {
+                x = -1
+            }
+        }
+        if (x >= 0) {
             dropped = true
         } else {
             body.push(s)
@@ -1021,6 +1030,146 @@ pub fun dropDeadInits(f: HFunc) {
     if (dropped) {
         f.body = body
     }
+}
+
+/**
+ * How many times each local of `f` is read or set; every local counts as used many times when the body has inline
+ * assembly, which can name any of them.
+ */
+pub fun slotCounts(f: HFunc): [int] {
+    var n = len(f.locals)
+    if (f.params > n) {
+        n = f.params
+    }
+    [int] uses = []
+    for i in 0..n {
+        uses.push(0)
+    }
+    var c = new SlotCount(uses, false)
+    for s in f.body {
+        countStmt(c, s)
+    }
+    if (c.asm) {
+        for i in 0..n {
+            uses[i] = 1000
+        }
+    }
+    return uses
+}
+
+def type SlotCount {
+    [int] uses
+    bool asm
+}
+
+fun countStmt(c: SlotCount, s: HStmt): void {
+    if (s is HStmt.Asm) {
+        c.asm = true
+        return
+    }
+    for e in stmtExprs(s) {
+        countExpr(c, e)
+    }
+    for l in subStmts(s) {
+        for t in l {
+            countStmt(c, t)
+        }
+    }
+}
+
+fun countExpr(c: SlotCount, e: HExpr): void {
+    var k = e.kind
+    if (k is HKind.Local) {
+        c.uses[k.slot] += 1
+    } else if (k is HKind.SetLocal) {
+        c.uses[k.slot] += 1
+    }
+    for kn in 0..kidCount(e) {
+        countExpr(c, kidAt(e, kn))
+    }
+    for t in seqStmts(e) {
+        countStmt(c, t)
+    }
+}
+
+/**
+ * Turns `t = e` followed by `return t` into `return e` when `t` is a number or bool local used nowhere else, so the
+ * value never goes through the stack frame.
+ */
+pub fun returnTemps(c: Checker, f: HFunc) {
+    [int] uses = []
+    var r = new ReturnTemps(c, f, uses, false)
+    var body = returnList(r, f.body)
+    if (r.changed) {
+        f.body = body
+    }
+}
+
+def type ReturnTemps {
+    Checker c
+    HFunc f
+    [int] uses
+    bool changed
+}
+
+/** `l` with its returns of temporaries folded, setting `r.changed` when anything in it changed. */
+fun returnList(r: ReturnTemps, l: [HStmt]): [HStmt] {
+    [HStmt] out = []
+    var any = false
+    var i = 0
+    while (i < len(l)) {
+        var s = l[i]
+        if (i + 1 < len(l) && s is HStmt.Eval) {
+            var k = s.value.kind
+            var nx = l[i + 1]
+            if (k is HKind.SetLocal && nx is HStmt.Return) {
+                var v = nx.value
+                if (v != null && v.kind is HKind.Local && (v.kind as HKind.Local).slot == k.slot && plainTemp(r, k.slot)) {
+                    out.push(HStmt.Return(k.value))
+                    any = true
+                    i += 2
+                    continue
+                }
+            }
+        }
+        if (s is HStmt.If) {
+            var a = returnList(r, s.then)
+            var ca = r.changed
+            var b = returnList(r, s.els)
+            if (ca || r.changed) {
+                s = HStmt.If(s.cond, a, b)
+                any = true
+            }
+        } else if (s is HStmt.Loop) {
+            var a = returnList(r, s.body)
+            if (r.changed) {
+                s = HStmt.Loop(s.cond, a, s.step)
+                any = true
+            }
+        }
+        out.push(s)
+        i += 1
+    }
+    r.changed = any
+    if (!any) {
+        return l
+    }
+    return out
+}
+
+/** Whether local `x` is a number or bool that only its setting and the return read. */
+fun plainTemp(r: ReturnTemps, x: int): bool {
+    if (x < r.f.params) {
+        return false
+    }
+    var k = r.c.types.kindOf(r.f.locals[x])
+    if (!(k is Ty.Int || k is Ty.Bool || k is Ty.Float || k is Ty.Num)) {
+        return false
+    }
+    if (len(r.uses) == 0) {
+        r.uses = slotCounts(r.f)
+    }
+    return r.uses[x] == 2
 }
 
 /** The local that statement `s` sets to null, or -1. */

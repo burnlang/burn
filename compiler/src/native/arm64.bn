@@ -551,6 +551,7 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
         params = f.params
         dropNullReleases(f)
         dropDeadInits(f)
+        returnTemps(p.checker, f)
         regs = []
         for i in 0..n {
             regs.push("")
@@ -1188,6 +1189,9 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
         if (op is HBinOp.IAdd) {
             expr(a)
             checked("add x0, x0, #${v}", "adds x0, x0, #${v}", op.loc)
+        } else if (op is HBinOp.ISub && a.kind is HKind.ArrLen) {
+            expr(a)
+            e("sub x0, x0, #${v}")
         } else if (op is HBinOp.ISub) {
             expr(a)
             checked("sub x0, x0, #${v}", "subs x0, x0, #${v}", op.loc)
