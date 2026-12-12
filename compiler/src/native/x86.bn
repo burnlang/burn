@@ -98,10 +98,13 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     [int] okIdx = []
     [string] okAt = []
     string okArrAt = ""
-    /** The index local whose offset in its array (times `r9W`) r9 holds, at the place `r9At`, or -1. */
-    int r9Idx = -1
-    string r9At = ""
-    int r9W = 0
+    /** For r9 and r8: the index local whose offset in its array (times `offW`) the register holds, at the place in `offAt`, or -1. */
+    [int] offIdx = [-1, -1]
+    [string] offAt = ["", ""]
+    [int] offW = [0, 0]
+    [int] offAge = [0, 0]
+    int offClock = 0
+    bool offOn = false
     bool discard = false
     [string] fpromo = []
     /** The xmm register that also holds each `float` local in the loop being generated, or "" (see `promotedLoop`). */
@@ -227,8 +230,14 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         if (okArr >= 0 && okDrops(s)) {
             okArr = -1
         }
-        if (r9Idx >= 0 && r9Drops(s)) {
-            r9Idx = -1
+        if (offOn) {
+            if (offIdx[0] >= 0 && offDrops(s, 0)) {
+                offIdx[0] = -1
+            }
+            if (offIdx[1] >= 0 && offDrops(s, 1)) {
+                offIdx[1] = -1
+            }
+            offOn = offIdx[0] >= 0 || offIdx[1] >= 0
         }
         if (dataHeld >= 0) {
             if (heldSlot != dataHeld) {
@@ -396,8 +405,23 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         return false
     }
 
-    /** Whether the line `s` may change r9 or the index local behind `r9Idx`. */
-    fun r9Drops(s: string): bool {
+    fun offReg(k: int): string {
+        if (k == 0) {
+            return "r9"
+        }
+        return "r8"
+    }
+
+    fun offClear() {
+        if (offOn) {
+            offIdx[0] = -1
+            offIdx[1] = -1
+            offOn = false
+        }
+    }
+
+    /** Whether the line `s` may change the register `offReg(k)` or the index local behind it. */
+    fun offDrops(s: string, k: int): bool {
         if (startsWith(s, "call") || startsWith(s, "jmp")) {
             return true
         }
@@ -410,7 +434,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             return false
         }
         var rest = substring(s, sp + 1, len(s))
-        return destIs(rest, "r9") || destIs(rest, r9At)
+        return destIs(rest, offReg(k)) || destIs(rest, offAt[k])
     }
 
     /** Whether the operands `rest` of an instruction name `at` (a register or a stack place) as their destination. */
@@ -442,7 +466,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     fun lbl(name: string) {
         dataHeld = -1
         okArr = -1
-        r9Idx = -1
+        offClear()
         nullSlot = -1
         fcClear()
         flushPop()
@@ -737,7 +761,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         params = f.params
         dataHeld = -1
         okArr = -1
-        r9Idx = -1
+        offClear()
         heldSlot = -1
         nullSlot = -1
         f.body = directValuePushes(f.body)
@@ -754,7 +778,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             regs.push("")
         }
         saved = []
-        var hot = hotLocals(p.checker.types, f, len(SAVED_REGS))
+        var hot = hotLocalsOf(p.checker.types, f, len(SAVED_REGS), true)
         for i in 0..len(hot) {
             if (hot[i] >= 0) {
                 regs[i] = SAVED_REGS[hot[i]]
@@ -1270,7 +1294,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         } else if (s is HStmt.Asm) {
             dataHeld = -1
             okArr = -1
-            r9Idx = -1
+            offClear()
             nullSlot = -1
             var code = asmFor(s.code, "x86_64")
             if (code != null) {
@@ -1321,6 +1345,49 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
      * kept only when it has no call that comes back; otherwise it is generated again as a plain loop. Gives false when
      * nothing qualifies.
      */
+    /**
+     * The loop code `code` with the stores that keep the stack place `home` of a `float` local in step with its
+     * register `r` taken out of the loop, and one store after it: when every other mention of `home` is the load
+     * before the loop and each store is followed by the copy into `r`, the register holds the value throughout.
+     */
+    fun homeAtExit(code: string, home: string, r: string): string {
+        if (contains(coldBuf, home)) {
+            return code
+        }
+        var lines = split(code, "\n")
+        var store = "    movsd ${home}, "
+        var load = "    movsd ${r}, ${home}"
+        [bool] drop = []
+        var any = false
+        for k in 0..len(lines) {
+            var ln = lines[k]
+            var gone = false
+            if (contains(ln, home)) {
+                if (startsWith(ln, store) && k + 1 < len(lines)) {
+                    var src = substring(ln, len(store), len(ln))
+                    if (src != r && lines[k + 1] != "    movapd ${r}, ${src}") {
+                        return code
+                    }
+                    gone = true
+                    any = true
+                } else if (ln != load) {
+                    return code
+                }
+            }
+            drop.push(gone)
+        }
+        if (!any) {
+            return code
+        }
+        [string] kept = []
+        for k in 0..len(lines) {
+            if (!drop[k]) {
+                kept.push(lines[k])
+            }
+        }
+        return join(kept, "\n") + "    movsd ${home}, ${r}\n"
+    }
+
     fun promotedLoop(s: HStmt.Loop): bool {
         if (!contains(localTys, T_F32) && !contains(localTys, T_FLOAT) || stmtMayCall(s)) {
             return false
@@ -1378,7 +1445,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         flushPop()
         var held0 = dataHeld
         okArr = -1
-        r9Idx = -1
+        offClear()
         capture = 1
         buf = ""
         coldBuf = ""
@@ -1414,6 +1481,11 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         plainLoop(s)
         flushPop()
         capture = 0
+        for i in 0..len(picked) {
+            if (picked[i] >= 0 && fpromo64[picked[i]] != "") {
+                buf = homeAtExit(buf, mem(picked[i]), fpromo64[picked[i]])
+            }
+        }
         fpromo = []
         fpromo64 = []
         fconstBits = []
@@ -1694,7 +1766,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         flushPop()
         var held0 = dataHeld
         okArr = -1
-        r9Idx = -1
+        offClear()
         var outer = capture > 0
         var hotFrom = len(buf)
         var coldFrom = len(coldBuf)
@@ -2921,7 +2993,13 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             }
         }
         var pow2 = w == 8 || w == 4 || w == 2 || w == 1
-        if (i == "" && (!known || pow2 || r9Idx != iSlot || r9At != iAt || r9W != w)) {
+        var off = -1
+        for k in 0..2 {
+            if (offIdx[k] == iSlot && offAt[k] == iAt && offW[k] == w) {
+                off = k
+            }
+        }
+        if (i == "" && (!known || pow2 || off < 0)) {
             e("mov rcx, ${iAt}")
             i = "rcx"
         }
@@ -2957,13 +3035,20 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         if (w == 8 || w == 4 || w == 2 || w == 1) {
             return "[${base} + ${i}*${w} + ${at.at}]"
         }
-        if (r9Idx != iSlot || r9At != iAt || r9W != w) {
-            e("imul r9, ${i}, ${w}")
-            r9Idx = iSlot
-            r9At = iAt
-            r9W = w
+        offClock += 1
+        if (off < 0) {
+            off = 0
+            if (offIdx[0] >= 0 && (offIdx[1] < 0 || offAge[1] < offAge[0])) {
+                off = 1
+            }
+            e("imul ${offReg(off)}, ${i}, ${w}")
+            offIdx[off] = iSlot
+            offAt[off] = iAt
+            offW[off] = w
+            offOn = true
         }
-        return "[${base} + r9 + ${at.at}]"
+        offAge[off] = offClock
+        return "[${base} + ${offReg(off)} + ${at.at}]"
     }
 
     /** The place of the field that `RefGet` or `RefSet` with `args` reaches, relative to the start of the element, when its array and place are locals. */

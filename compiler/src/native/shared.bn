@@ -860,6 +860,11 @@ pub var slotsUsed: [bool] = []
  * from the stack.
  */
 pub fun hotLocals(types: Types, f: HFunc, max: int): [int] {
+    return hotLocalsOf(types, f, max, false)
+}
+
+/** Like `hotLocals`; with `skipFloat`, `float` locals get no register (x86-64 keeps them in xmm registers in loops instead). */
+pub fun hotLocalsOf(types: Types, f: HFunc, max: int, skipFloat: bool): [int] {
     [int] heat = []
     [int] first = []
     [int] last = []
@@ -912,7 +917,7 @@ pub fun hotLocals(types: Types, f: HFunc, max: int): [int] {
     [int] hot = []
     for i in 0..len(heat) {
         slotsUsed.push(heat[i] > 0)
-        if (heat[i] >= 16) {
+        if (heat[i] >= 16 && !(skipFloat && f.locals[i] == T_FLOAT)) {
             var j = len(hot)
             hot.push(i)
             while (j > 0 && heat[hot[j - 1]] < heat[i]) {
