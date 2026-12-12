@@ -347,28 +347,63 @@ unsafe fun joinStrings(a: int, sep: int): int {
                 mov r9, {n}
                 mov r10, {dst}
                 xor r11d, r11d
-            90:
-                cmp r11, r9
-                jge 99f
-                test r11, r11
-                jz 91f
-                mov rax, {one}
-                test rax, rax
-                js 92f
-                mov byte ptr [r10], al
-                inc r10
+                mov rsi, {one}
+                test r9, r9
+                jz 99f
                 jmp 91f
-            92:
-                mov rcx, {sb}
-                mov rdx, {sl}
-                call 70f
+            90:
+                test rsi, rsi
+                js 92f
+                mov byte ptr [r10], sil
+                inc r10
             91:
                 mov rcx, qword ptr [r8 + r11*8]
                 mov rdx, qword ptr [rcx + 16]
                 add rcx, 24
+                cmp rdx, 8
+                jae 75f
+                cmp rdx, 4
+                jb 76f
+                mov eax, dword ptr [rcx]
+                mov edi, dword ptr [rcx + rdx - 4]
+                mov dword ptr [r10], eax
+                mov dword ptr [r10 + rdx - 4], edi
+                add r10, rdx
+                jmp 79f
+            76:
+                test rdx, rdx
+                jz 79f
+                movzx eax, byte ptr [rcx]
+                mov byte ptr [r10], al
+                movzx eax, byte ptr [rcx + rdx - 1]
+                mov byte ptr [r10 + rdx - 1], al
+                mov rdi, rdx
+                shr rdi, 1
+                movzx eax, byte ptr [rcx + rdi]
+                mov byte ptr [r10 + rdi], al
+                add r10, rdx
+                jmp 79f
+            75:
+                cmp rdx, 16
+                ja 77f
+                mov rax, qword ptr [rcx]
+                mov rdi, qword ptr [rcx + rdx - 8]
+                mov qword ptr [r10], rax
+                mov qword ptr [r10 + rdx - 8], rdi
+                add r10, rdx
+                jmp 79f
+            77:
                 call 70f
+            79:
                 inc r11
-                jmp 90b
+                cmp r11, r9
+                jl 90b
+                jmp 99f
+            92:
+                mov rcx, {sb}
+                mov rdx, {sl}
+                call 70f
+                jmp 91b
             70:
                 cmp rdx, 8
                 jb 72f
