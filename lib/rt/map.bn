@@ -502,6 +502,31 @@ pub unsafe fun mapAppend(m: int, k: int, v: int) {
     }
 }
 
+/**
+ * `mapAppend` for a string key `k` that is not in the map, whose hash `h` (as `keyHash` gives it) and first free slot
+ * of the table `slot` the caller found while looking for it.
+ */
+pub unsafe fun mapAppendAt(m: int, k: int, v: int, h: int, slot: int) {
+    var d = dataOf(m)
+    var n = ld64(d + D_LEN)
+    if (2 * (n + 1) > ld64(d + D_SLOTS)) {
+        mapAppend(m, k, v)
+        return
+    }
+    var cap = ld64(d + D_CAP)
+    if (n == cap) {
+        st64(d + D_KEYS, dataGrow(ld64(d + D_KEYS), 8 * cap, 16 * cap))
+        st64(d + D_VALS, dataGrow(ld64(d + D_VALS), 8 * cap, 16 * cap))
+        st64(d + D_CAP, 2 * cap)
+    }
+    st64(ld64(d + D_KEYS) + 8 * n, k)
+    st64(ld64(d + D_VALS) + 8 * n, v)
+    st64(d + D_LEN, n + 1)
+    var e = ld64(d + D_TABLE) + 16 * slot
+    st64(e, (h & HIGH_HALF) | (n + 1))
+    st64(e + 8, k)
+}
+
 /** Removes the entry at position `i`, keeping the order of the others; gives nothing back, so release key and value first. */
 pub unsafe fun mapRemoveAt(m: int, i: int) {
     var d = dataOf(m)
