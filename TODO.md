@@ -60,7 +60,7 @@
   - JavaScript keeps `int` values as JavaScript numbers, so `int` values above 2^53 lose their low bits (`uint64` is exact: it uses BigInt).
   - `for c in s` builds an array of one-character strings first (ASCII characters cost no memory), and `for k, v in m` looks every value up by key, which also lets the body see values it changed for later keys.
   - Constant folding stops at literal operands: `x + 0`, `x * 1` and an `if` on a constant left over after inlining are kept.
-  - Functions with a managed local or result are never inlined.
+  - Functions with a managed local or result are never inlined. Allowing it passes every test (also under `BURN_RC_CHECK`) but makes the compiler 15% bigger and compiling 2 to 3% slower, with no benchmark getting faster, so it stays as it is.
 - The runtime's memory management is still about a third of the time the compiler spends compiling itself, now mostly freeing objects (`dropChildren`, `freeObj`, `releaseAny`) and allocating them; the cycle collector runs three times instead of seven. Making both cheaper speeds up every program and every build.
 - Locals in the registers that calls change (rsi, rdi, r8, r9, r11). Tried three ways:
   - per-statement liveness, saving them around statements that call: correct, but only `push` gained (5%) and building got 8% slower;
