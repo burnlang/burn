@@ -1,3 +1,5 @@
+import "std/math"
+
 def value P {
     float x
     float y
@@ -95,6 +97,47 @@ fun ints(ps: [P]) {
     print(pool[1].tag, pool[2].live, pool[3].tag, pool[3].live)
 }
 
+def value Body {
+    float x
+    float y
+    float vx
+    float vy
+    float m
+}
+
+fun gravity(steps: int, dt: float): string {
+    [Body] bs = [Body { x: 0.0, y: 0.0, vx: 0.0, vy: 0.0, m: 10.0 }]
+    bs.push(Body { x: 1.0, y: 0.5, vx: 0.0, vy: 1.5, m: 1.0 })
+    bs.push(Body { x: -2.0, y: 0.25, vx: 0.5, vy: -1.0, m: 0.5 })
+    bs.push(Body { x: 0.5, y: -3.0, vx: -0.75, vy: 0.0, m: 2.0 })
+    var n = len(bs)
+    for s in 0..steps {
+        for i in 0..n {
+            for j in i + 1..n {
+                var dx = bs[i].x - bs[j].x
+                var dy = bs[i].y - bs[j].y
+                var d2 = dx * dx + dy * dy + 0.01
+                var mag = dt / (d2 * sqrt(d2))
+                var mj = bs[j].m * mag
+                var mi = bs[i].m * mag
+                bs[i].vx = bs[i].vx - dx * mj
+                bs[i].vy = bs[i].vy - dy * mj
+                bs[j].vx = bs[j].vx + dx * mi
+                bs[j].vy = bs[j].vy + dy * mi
+            }
+        }
+        for &b in bs {
+            b.x = b.x + dt * b.vx
+            b.y = b.y + dt * b.vy
+        }
+    }
+    var e = 0.0
+    for b in bs {
+        e += b.m * (b.vx * b.vx + b.vy * b.vy) + b.x - b.y
+    }
+    return "${(e * 1000000.0) as int}"
+}
+
 fun pushes(ps: [P]) {
     var i = 0
     ps[i].x = 1.0
@@ -116,6 +159,7 @@ fun main() {
     guarded(ps)
     pairs(ps)
     ints(ps)
+    print(gravity(200, 0.01))
     pushes(ps)
     var tooFar = 3
     [P] small = [P { x: 1.0, y: 1.0, n: 1 }]

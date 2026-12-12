@@ -1908,7 +1908,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
 
     fun touchesF32E(x: HExpr): bool {
         var k = x.kind
-        if (k is HKind.Rt && (k.name == "RefGet" || k.name == "RefSet" || k.name == "ValueGet" || k.name == "ValueSet") || k is HKind.GetField || k is HKind.SetField) {
+        if (k is HKind.Rt && (k.name == "RefGet" || k.name == "RefSet") || k is HKind.GetField || k is HKind.SetField) {
             return true
         }
         for kn in 0..kidCount(x) {
