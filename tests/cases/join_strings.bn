@@ -19,4 +19,28 @@ fun main() {
     print("${len(back)} ${back[39] == repeat("q", 39)}")
     print(len(join(split(repeat("word ", 1000), " "), "")))
     print(join([1, 2, 3], "+"))
+    sweep()
+}
+
+fun piece(n: int, c: int): string {
+    [uint8] b = []
+    for i in 0..n {
+        b.push((65 + (i * 5 + c) % 26) as uint8)
+    }
+    return fromBytes(b)
+}
+
+/** Pieces of every length from 0 to 39 with separators of every kind, which take each copy path. */
+fun sweep() {
+    for sep in ["", ",", ", ", " -- ", "<a long separator!>", "é"] {
+        [string] parts = []
+        for n in 0..40 {
+            parts.push(piece(n, n))
+            parts.push(piece(n % 5, n + 1))
+        }
+        var j = join(parts, sep)
+        print(len(j))
+        print(j)
+        print(join(["ü", "abc", ""], sep))
+    }
 }
