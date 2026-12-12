@@ -4076,6 +4076,32 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
                 }
                 return
             }
+            var sm = shortMagic(d)
+            if (len(sm) == 3) {
+                if (mod) {
+                    e("mov rcx, rax")
+                }
+                if (sm[0] > 0) {
+                    e("shr rax, ${sm[0]}")
+                }
+                e("movabs rdx, ${sm[1]}")
+                e("mul rdx")
+                e("mov rax, rdx")
+                if (sm[2] > 0) {
+                    e("shr rax, ${sm[2]}")
+                }
+                if (mod) {
+                    if (d <= I32_MAX) {
+                        e("imul rax, rax, ${d}")
+                    } else {
+                        e("movabs rdx, ${d}")
+                        e("imul rax, rdx")
+                    }
+                    e("sub rcx, rax")
+                    e("mov rax, rcx")
+                }
+                return
+            }
             var mg = unsignedMagic(d)
             e("mov rcx, rax")
             e("movabs rdx, ${mg[0]}")

@@ -8,6 +8,13 @@ fun parts(x: uint64): string {
     return out
 }
 
+fun many(x: uint64): uint64 {
+    var a = (x / 12) ^ (x % 12) ^ (x / 18) ^ (x % 18) ^ (x / 1000000) ^ (x % 1000000) ^ (x / 400016) ^ (x % 400016)
+    var b = (x / 257) ^ (x % 257) ^ (x / 641) ^ (x % 641) ^ (x / 2305843009213693951) ^ (x % 2305843009213693951)
+    var c = (x / 7696581394432) ^ (x % 7696581394432) ^ (x / 125) ^ (x % 125) ^ (x / 97) ^ (x % 97) ^ (x / 7) ^ (x % 7)
+    return a ^ (b << 1) ^ (c << 2)
+}
+
 fun byVar(x: uint64, d: uint64): string {
     return "${x / d} ${x % d}"
 }
@@ -32,6 +39,20 @@ for i in 0..1000 {
     total += mod(v, 1000) + mod(v, 26) + mod(v, 1024)
 }
 print(total)
+uint64 h = 0
+uint64 w = 2463534242
+for i in 0..20000 {
+    w = w ^ (w << 13)
+    w = w ^ (w >> 7)
+    w = w ^ (w << 17)
+    h = h ^ many(w) ^ (many(w >> (i % 64)) << 3)
+}
+print(h, many(top), many(top - 1), many(0), many(1), many(9223372036854775808 as uint64))
+var counted = 0
+for i in 0..300000 {
+    counted += i % 12 + i / 1000 + i % 18 + i / 26 + i % 1000000
+}
+print(counted)
 var small = 200 as uint64
 print(small as uint8, small as int16, (top >> 33) as uint32, (top >> 1) as int)
 var neg = -5

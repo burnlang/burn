@@ -5,10 +5,12 @@
 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 2635249153387078802 1 1 0 123 45 4611686018427387904 1
 1038347
+7862694755626094623 9991648516024202372 9991648516024202142 0 2 4995805140471981241
+46779519198
 200 200 2147483647 9223372036854775807
 runtime error: cannot convert -5 to uint64
-  --> tests/native/uint64_division.bn:38:7
+  --> tests/native/uint64_division.bn:59:7
    |
-38 | print(neg as uint64)
+59 | print(neg as uint64)
    |       ^
    = help: uint64 holds values from 0 to 18446744073709551615; check the value before converting it with `as`
