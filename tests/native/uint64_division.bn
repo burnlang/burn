@@ -1,0 +1,38 @@
+/** uint64 division and remainder by constants and variables, conversions to and from it, and a failing conversion. */
+fun parts(x: uint64): string {
+    var out = ""
+    out += "${x / 1} ${x % 1} ${x / 2} ${x % 2} ${x / 8} ${x % 8} "
+    out += "${x / 3} ${x % 3} ${x / 10} ${x % 10} ${x / 26} ${x % 26} "
+    out += "${x / 1000} ${x % 1000} ${x / 4294967296} ${x % 4294967296} "
+    out += "${x / 1000000007} ${x % 1000000007} ${x / 3000000000000000001} ${x % 3000000000000000001}"
+    return out
+}
+
+fun byVar(x: uint64, d: uint64): string {
+    return "${x / d} ${x % d}"
+}
+
+fun mod(x: uint64, k: int): int {
+    return (x % (k as uint64)) as int
+}
+
+uint64 top = 18446744073709551615
+print(parts(top))
+print(parts(top - 1))
+print(parts(9223372036854775808 as uint64))
+print(parts(12345))
+print(parts(0))
+print(byVar(top, 7), byVar(top, top), byVar(12345, 100), byVar(9223372036854775809 as uint64, 2))
+var total = 0
+uint64 v = 88172645463325252
+for i in 0..1000 {
+    v = v ^ (v << 13)
+    v = v ^ (v >> 7)
+    v = v ^ (v << 17)
+    total += mod(v, 1000) + mod(v, 26) + mod(v, 1024)
+}
+print(total)
+var small = 200 as uint64
+print(small as uint8, small as int16, (top >> 33) as uint32, (top >> 1) as int)
+var neg = -5
+print(neg as uint64)
