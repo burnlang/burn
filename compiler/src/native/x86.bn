@@ -1343,20 +1343,30 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     fun rtCall(name: string, args: [HExpr]): void {
         var n = len(args)
         [bool] late = []
-        for a in args {
-            late.push(lateOk(a, args))
+        var last = -1
+        for i in 0..n {
+            var ok = lateOk(args[i], args)
+            late.push(ok)
+            if (!ok) {
+                last = i
+            }
         }
         for i in 0..n {
             if (!late[i]) {
                 expr(args[i])
-                e("push rax")
+                if (i != last) {
+                    e("push rax")
+                }
             }
+        }
+        if (last >= 0) {
+            e("mov ${ARG_REGS[last]}, rax")
         }
         var i = n - 1
         while (i >= 0) {
             if (late[i]) {
                 simpleLoad(args[i], ARG_REGS[i])
-            } else {
+            } else if (i != last) {
                 e("pop ${ARG_REGS[i]}")
             }
             i -= 1
