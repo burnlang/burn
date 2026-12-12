@@ -1,0 +1,19 @@
+fun main() {
+    var n = 50000000
+    var composite = repeat([0 as uint8], n + 1)
+    var count = 0
+    var sum = 0
+    for i in 2..n + 1 {
+        if (composite[i] == 0) {
+            count += 1
+            sum += i
+            var j = i * i
+            while (j <= n) {
+                composite[j] = 1
+                j += i
+            }
+        }
+    }
+    print(count)
+    print(sum)
+}

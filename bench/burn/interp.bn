@@ -1,0 +1,67 @@
+fun xsNext(x: uint64): uint64 {
+    var v = x
+    v = v ^ (v << 13)
+    v = v ^ (v >> 7)
+    v = v ^ (v << 17)
+    return v
+}
+
+fun xsMod(x: uint64, k: int): int {
+    return (x % (k as uint64)) as int
+}
+
+const M = 1000003
+
+/** A node of the expression tree: `kind` 0 is a number `a`, 1 adds and 2 multiplies nodes `a` and `b`, 3 negates node `a`. */
+def value Node {
+    int32 kind
+    int32 a
+    int32 b
+}
+
+fun build(pool: [Node], depth: int, seed: uint64): int {
+    var s = xsNext(seed)
+    if (depth == 0) {
+        pool.push(Node { kind: 0, a: xsMod(s, 1000) as int32, b: 0 })
+        return len(pool) - 1
+    }
+    var k = xsMod(s, 8)
+    if (k < 1) {
+        var a = build(pool, depth - 1, s)
+        pool.push(Node { kind: 3, a: a as int32, b: 0 })
+        return len(pool) - 1
+    }
+    var a = build(pool, depth - 1, s)
+    var b = build(pool, depth - 1, xsNext(s))
+    if (k < 5) {
+        pool.push(Node { kind: 1, a: a as int32, b: b as int32 })
+    } else {
+        pool.push(Node { kind: 2, a: a as int32, b: b as int32 })
+    }
+    return len(pool) - 1
+}
+
+fun eval(pool: [Node], i: int, p: int): int {
+    var kind = pool[i].kind
+    if (kind == 0) {
+        return ((pool[i].a as int) + p) % M
+    }
+    if (kind == 1) {
+        return (eval(pool, pool[i].a as int, p) + eval(pool, pool[i].b as int, p)) % M
+    }
+    if (kind == 2) {
+        return (eval(pool, pool[i].a as int, p) * eval(pool, pool[i].b as int, p)) % M
+    }
+    return (M - eval(pool, pool[i].a as int, p)) % M
+}
+
+fun main() {
+    [Node] pool = []
+    var root = build(pool, 20, 12345)
+    var total = 0
+    for p in 0..8 {
+        total = (total + eval(pool, root, p)) % M
+    }
+    print(len(pool))
+    print(total)
+}

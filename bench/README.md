@@ -1,18 +1,37 @@
 # Benchmarks
 
-Six programs from the benchmark suite of [Goose](https://github.com/aardappel/goose/tree/main/bench), in four
-languages. Every version does the same work and prints the same checksums.
+Twelve programs in four languages: nine from the benchmark suite of [Goose](https://github.com/aardappel/goose/tree/main/bench),
+and three of Burn's own. Every version does the same work and prints the same checksums.
+
+| Program | What it does | From |
+| --- | --- | --- |
+| `sum` | build a 16M-element `int32` array, scan it 8 times | Goose suite |
+| `push` | push 16M small records into an array | Goose suite |
+| `strlist` | split 2M words out of a text and scan them | Goose suite |
+| `words` | split a 4M-word text and count the words in a hash map | Goose suite |
+| `particles` | 200 steps of `float32` vector math over 1M particles | Goose suite |
+| `bintrees` | build and drop binary trees up to depth 17 (the classic benchmark) | Goose suite |
+| `tree` | build a 2M-node binary tree in a pool, walk it 8 times recursively | Goose suite |
+| `interp` | evaluate a depth-20 expression tree 8 times, an interpreter's inner loop | Goose suite |
+| `graph` | build a 500K-vertex, 4M-edge graph in CSR form, run 4 breadth-first searches | Goose suite |
+| `sieve` | sieve of Eratosthenes up to 50M in a byte array | Burn |
+| `intmap` | 10M updates of 1M integer keys in the standard hash map | Burn |
+| `nbody` | the n-body simulation: 5 bodies, 5M steps, all `float` | Burn |
 
 | Folder | What it is |
 | --- | --- |
-| `burn/` | the Burn versions; like the Goose versions, `push`, `particles` and `bintrees` keep records inline with `def value`, and `bintrees` builds each tree in a pool of nodes |
+| `burn/` | the Burn versions; like the Goose versions, `push`, `particles`, `bintrees`, `tree` and `nbody` keep records inline with `def value`, and `bintrees` and `tree` build their trees in a pool of nodes |
 | `go/` | the Go versions |
-| `rust/` | the suite's own Rust versions (`sum.rs`, `push.rs`, `strlist_owned.rs`, `words_hashmap.rs`, `particles_scalar.rs`, `bintrees_box.rs`) and their shared `bench.rs` |
-| `goose/` | the suite's own Goose versions and their shared `rng.goose` |
+| `rust/` | the Rust versions: the suite's own for its nine programs (`sum.rs`, `push.rs`, `strlist_owned.rs`, `words_hashmap.rs`, `particles_scalar.rs`, `bintrees_box.rs`, `tree_arena.rs`, `interp_arena.rs`, `graph_csr.rs`) and their shared `bench.rs`, plus `sieve.rs`, `intmap.rs` and `nbody.rs` |
+| `goose/` | the Goose versions: the suite's own and their shared `rng.goose`, plus `sieve.goose`, `intmap.goose` and `nbody.goose` |
 
-The Rust and Goose files come from [aardappel/goose](https://github.com/aardappel/goose) at commit `6259e6baa51f3f733e1f8fdcba9dd123259e9aea`,
-with the size on each `// BENCH_N` line set to the suite's medium size. They are under the Apache License 2.0, in
-`rust/LICENSE` and `goose/LICENSE`; the rest of this folder is under Burn's license.
+Where the suite has several versions of a program in one language, the table above names the one used: the
+idiomatic Rust version, and the arena or CSR version when that is the fastest one the suite offers.
+
+The suite's Rust and Goose files come from [aardappel/goose](https://github.com/aardappel/goose) at commit
+`6259e6baa51f3f733e1f8fdcba9dd123259e9aea`, with the size on each `// BENCH_N` line set to the suite's medium size.
+They are under the Apache License 2.0, in `rust/LICENSE` and `goose/LICENSE`. The rest of this folder, including the
+`sieve`, `intmap` and `nbody` versions in every language, is under Burn's license.
 
 ```sh
 bench/run.sh

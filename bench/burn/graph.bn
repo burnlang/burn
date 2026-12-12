@@ -1,0 +1,80 @@
+fun xsNext(x: uint64): uint64 {
+    var v = x
+    v = v ^ (v << 13)
+    v = v ^ (v >> 7)
+    v = v ^ (v << 17)
+    return v
+}
+
+fun xsMod(x: uint64, k: int): int {
+    return (x % (k as uint64)) as int
+}
+
+fun main() {
+    var nv = 500000
+    var ne = nv * 8
+    uint64 r = 12345
+    [int32] esrc = []
+    [int32] edst = []
+    for e in 0..ne {
+        r = xsNext(r)
+        esrc.push(xsMod(r, nv) as int32)
+        edst.push(xsMod(r >>> 24, nv) as int32)
+    }
+    [int32] start = []
+    for v in 0..nv + 1 {
+        start.push(0)
+    }
+    for e in 0..ne {
+        start[(esrc[e] as int) + 1] += 1
+    }
+    for v in 0..nv {
+        start[v + 1] += start[v]
+    }
+    [int32] fill = []
+    for x in start {
+        fill.push(x)
+    }
+    [int32] out = []
+    for e in 0..ne {
+        out.push(0)
+    }
+    for e in 0..ne {
+        var s = esrc[e] as int
+        out[fill[s] as int] = edst[e]
+        fill[s] += 1
+    }
+    [int32] dist = []
+    for v in 0..nv {
+        dist.push(-1)
+    }
+    [int32] q = []
+    var total = 0
+    uint64 seed = 999
+    for round in 0..4 {
+        seed = xsNext(seed)
+        var src = xsMod(seed, nv)
+        for v in 0..nv {
+            dist[v] = -1
+        }
+        clear(q)
+        dist[src] = 0
+        q.push(src as int32)
+        var qh = 0
+        while (qh < len(q)) {
+            var u = q[qh] as int
+            qh += 1
+            var d = dist[u]
+            total += d as int
+            for k in (start[u] as int)..(start[u + 1] as int) {
+                var w = out[k] as int
+                if (dist[w] < 0) {
+                    dist[w] = d + 1
+                    q.push(w as int32)
+                }
+            }
+        }
+    }
+    print(nv + ne)
+    print(total)
+}

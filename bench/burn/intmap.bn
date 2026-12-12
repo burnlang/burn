@@ -1,0 +1,31 @@
+fun xsNext(x: uint64): uint64 {
+    var v = x
+    v = v ^ (v << 13)
+    v = v ^ (v >> 7)
+    v = v ^ (v << 17)
+    return v
+}
+
+fun main() {
+    var n = 10000000
+    var nk = 1000000
+    uint64 r = 12345
+    {int: int} counts = {}
+    for i in 0..n {
+        r = xsNext(r)
+        var k = (r % (nk as uint64)) as int
+        counts[k] = (counts[k] ?? 0) + 1
+    }
+    var best = 0
+    var total = 0
+    for k in keys(counts) {
+        var c = counts[k] ?? 0
+        total += c * (k % 1000)
+        if (c > best) {
+            best = c
+        }
+    }
+    print(len(counts))
+    print(best)
+    print(total)
+}
