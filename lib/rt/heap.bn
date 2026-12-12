@@ -1370,7 +1370,11 @@ unsafe fun newSlab(): int {
         return zalloc(SLAB_SIZE)
     }
     if (regionNext + SLAB_SIZE > regionEnd) {
-        regionNext = (zalloc(SLAB_REGION + 2097152) + 2097151) & -2097152
+        if (bigBlocks()) {
+            regionNext = bigMap(SLAB_REGION)
+        } else {
+            regionNext = (zalloc(SLAB_REGION + 2097152) + 2097151) & -2097152
+        }
         regionEnd = regionNext + SLAB_REGION
     }
     var p = regionNext
@@ -1422,11 +1426,76 @@ unsafe fun slabAlloc(sz: int): int {
     return p
 }
 
-/** Cleared memory for `bytes` bytes of array elements or map entries: from a slab when it is small enough, else from malloc. */
+const BIG_ALIGN = 2097152
+
+var bigMode = -1
+
+/**
+ * Whether blocks of `HUGE_MIN` bytes or more of array elements and map entries are big blocks: whole 2 MB pages of
+ * their own mapping, with huge pages. That is on Linux; elsewhere they come from malloc.
+ */
+unsafe fun bigBlocks(): bool {
+    if (bigMode < 0) {
+        bigMode = 0
+        if (!isMacos() && !isWindows()) {
+            bigMode = 1
+        }
+    }
+    return bigMode == 1
+}
+
+unsafe fun bigLen(n: int): int {
+    return (n + BIG_ALIGN - 1) & -BIG_ALIGN
+}
+
+/** `n` bytes (a multiple of 2 MB) of fresh, zero memory that starts on a 2 MB boundary, with huge pages. */
+unsafe fun bigMap(n: int): int {
+    var raw = cMmap(0, n + BIG_ALIGN, 3, 34, -1, 0)
+    if (raw == -1 || raw == 0) {
+        outOfMemory(n)
+    }
+    var p = (raw + BIG_ALIGN - 1) & -BIG_ALIGN
+    if (p > raw) {
+        cMunmap(raw, p - raw)
+    }
+    var end = raw + n + BIG_ALIGN
+    if (end > p + n) {
+        cMunmap(p + n, end - p - n)
+    }
+    cMadvise(p, n, 14)
+    return p
+}
+
+/** Big blocks of at least this many bytes grow by moving their pages instead of copying them (see `bigGrow`). */
+const MOVE_MIN = 33554432
+
+/**
+ * Big block `p` of `oldBytes` grown to `newBytes`, with the new part zero, on a new 2 MB-aligned mapping. From
+ * `MOVE_MIN` bytes the kernel moves the pages instead of copying them; smaller blocks are copied, because a loop over
+ * memory whose pages were just moved ran measurably slower for a while than over memory written in place.
+ */
+unsafe fun bigGrow(p: int, oldBytes: int, newBytes: int): int {
+    var oldLen = bigLen(oldBytes)
+    var newLen = bigLen(newBytes)
+    if (newLen == oldLen) {
+        return p
+    }
+    var q = bigMap(newLen)
+    if (oldBytes < MOVE_MIN || cMremap(p, oldLen, oldLen, 3, q) != q) {
+        cMemcpy(q, p, oldBytes)
+        cMunmap(p, oldLen)
+    }
+    return q
+}
+
+/** Cleared memory for `bytes` bytes of array elements or map entries: from a slab when it is small enough, a big block when it is large, else from malloc. */
 pub unsafe fun dataAlloc(bytes: int): int {
     var sz = (bytes + 15) & -16
     if (sz <= FREE_MAX) {
         return slabAlloc(sz)
+    }
+    if (bytes >= HUGE_MIN && bigBlocks()) {
+        return bigMap(bigLen(bytes))
     }
     return zalloc(bytes)
 }
@@ -1436,6 +1505,8 @@ pub unsafe fun dataFree(p: int, bytes: int) {
     var sz = (bytes + 15) & -16
     if (sz <= FREE_MAX) {
         slabFree(p, sz)
+    } else if (bytes >= HUGE_MIN && bigBlocks()) {
+        cMunmap(p, bigLen(bytes))
     } else {
         cFree(p)
     }
@@ -1449,8 +1520,11 @@ pub unsafe fun dataGrow(p: int, oldBytes: int, newBytes: int): int {
         slabFree(p, (oldBytes + 15) & -16)
         return q
     }
-    if (newBytes >= HUGE_MIN) {
-        var big = zalloc(newBytes)
+    if (newBytes >= HUGE_MIN && bigBlocks()) {
+        if (oldBytes >= HUGE_MIN) {
+            return bigGrow(p, oldBytes, newBytes)
+        }
+        var big = bigMap(bigLen(newBytes))
         cMemcpy(big, p, oldBytes)
         cFree(p)
         return big

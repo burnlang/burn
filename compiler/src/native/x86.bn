@@ -329,10 +329,26 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         return !namesAx(rest)
     }
 
-    /** Aligns the top of a loop to 16 bytes, as C compilers do, so a loop's speed does not depend on where it lands. */
+    /**
+     * Aligns the top of a loop to 32 bytes, so a loop's speed does not depend on where it lands: on Intel processors a
+     * jump that crosses a 32-byte boundary is slow, and which jumps cross one depends on where the loop starts.
+     */
     fun alignTop() {
         flushPop()
-        w(".p2align 4\n")
+        w(".p2align 5\n")
+    }
+
+    /**
+     * Copies the value just computed into rax to register `r` when nothing reads rax afterwards: from rcx directly when
+     * the last instruction only copied rcx into rax.
+     */
+    fun raxTo(r: string) {
+        if (held == "mov rax, rcx" && pendingPop == 0) {
+            held = "mov ${r}, rcx"
+            raxIs = ""
+            return
+        }
+        e("mov ${r}, rax")
     }
 
     fun lbl(name: string) {
@@ -1842,7 +1858,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             }
         }
         if (last >= 0) {
-            e("mov ${ARG_REGS[last]}, rax")
+            raxTo(ARG_REGS[last])
         }
         var i = n - 1
         while (i >= 0) {
@@ -1984,7 +2000,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         }
         if (last >= 0) {
             expr(args[last])
-            e("mov ${ARG_REGS[last]}, rax")
+            raxTo(ARG_REGS[last])
         }
         var i = last - 1
         while (i >= 0) {
@@ -3767,10 +3783,10 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             if (!direct[i]) {
                 if (i == lastComputed) {
                     expr(vk.args[i])
-                    e("mov rsi, rax")
+                    raxTo("rsi")
                 } else if (i == held) {
                     expr(vk.args[i])
-                    e("mov rdi, rax")
+                    raxTo("rdi")
                 } else {
                     pushArg(vk.args[i])
                 }
