@@ -1,0 +1,90 @@
+def value Node {
+    int32 l
+    int32 r
+}
+
+def value Mixed {
+    int8 a
+    uint8 b
+    int16 c
+    uint16 d
+    int32 e
+    uint32 f
+    int g
+    float32 h
+}
+
+fun leaf(pool: [Node]): int {
+    pool.push(Node { l: -1, r: -1 })
+    return len(pool) - 1
+}
+
+fun make(pool: [Node], depth: int): int {
+    if (depth == 0) {
+        return leaf(pool)
+    }
+    var l = make(pool, depth - 1)
+    var r = make(pool, depth - 1)
+    pool.push(Node { l: l as int32, r: r as int32 })
+    return len(pool) - 1
+}
+
+fun count(pool: [Node], n: int): int {
+    var l = pool[n].l
+    if (l < 0) {
+        return 1
+    }
+    var r = pool[n].r
+    return 1 + count(pool, l as int) + count(pool, r as int)
+}
+
+fun sum(a: int, b: int): int {
+    var t = a + b
+    return t
+}
+
+fun pick(a: int, flag: bool): int {
+    if (flag) {
+        var t = a * 2
+        return t
+    }
+    var u = a - 3
+    return u
+}
+
+fun lastIndex(xs: [int]): int {
+    return len(xs) - 1
+}
+
+fun bump(x: int): int {
+    var y = x
+    return y
+}
+
+fun main() {
+    [Node] pool = []
+    var root = make(pool, 5)
+    print(root)
+    print(len(pool))
+    print(count(pool, root))
+    print(pool[0].l)
+    print(pool[root].l)
+    print(pool[root].r)
+    [Mixed] ms = []
+    var k = 7
+    ms.push(Mixed { a: -128, b: 255, c: -32768, d: 65535, e: -2147483648, f: 4000000000, g: k, h: 1.5 })
+    ms.push(Mixed { a: 127, b: 0, c: 32767, d: 1, e: 2147483647, f: 0, g: -k, h: -0.25 })
+    for m in ms {
+        print("${m.a} ${m.b} ${m.c} ${m.d} ${m.e} ${m.f} ${m.g} ${m.h}")
+    }
+    int32 j = 1
+    ms.push(Mixed { a: 1, b: 2, c: 3, d: 4, e: j, f: 6, g: j as int, h: 0.5 })
+    print(ms[2].e + ms[2].g)
+    print(sum(2, 3))
+    print(pick(5, true))
+    print(pick(5, false))
+    [int] empty = []
+    print(lastIndex(empty))
+    print(lastIndex([4, 5, 6]))
+    print(bump(9))
+}

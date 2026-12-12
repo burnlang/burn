@@ -561,9 +561,10 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         dataHeld = -1
         heldSlot = -1
         nullSlot = -1
+        f.body = directValuePushes(f.body)
         dropNullReleases(f)
         dropDeadInits(f)
-        f.body = directValuePushes(f.body)
+        returnTemps(p.checker, f)
         localTys = f.locals
         regs = []
         for i in 0..n {
@@ -1737,7 +1738,9 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             loc = op.loc
         } else if (op is HBinOp.ISub) {
             ins = "sub"
-            loc = op.loc
+            if (!(a.kind is HKind.ArrLen) || startsWith(v, "-")) {
+                loc = op.loc
+            }
         } else if (op is HBinOp.WAdd) {
             ins = "add"
         } else if (op is HBinOp.WSub) {
@@ -3083,7 +3086,20 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         }
         var n = len(vk.args)
         var w = structBytes(p.checker, ak.elem, n) - 16
-        pushArgs(vk.args)
+        var late = false
+        for a in vk.args {
+            late = late || setsLocal(a)
+        }
+        [bool] direct = []
+        for i in 0..n {
+            var a = vk.args[i]
+            var pl = fieldPlace(p.checker, ak.elem, i)
+            var d = !late && pl.code != F32 && (imm(a) != null || a.kind is HKind.Local)
+            direct.push(d)
+            if (!d) {
+                pushArg(a)
+            }
+        }
         var retry = l()
         var slow = l()
         lbl(retry)
@@ -3097,8 +3113,17 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         var i = n - 1
         while (i >= 0) {
             var pl = fieldPlace(p.checker, ak.elem, i)
-            e("pop rcx")
-            storeField("rdx", FieldPlace { at: pl.at - 16, code: pl.code }, "rcx")
+            var a = vk.args[i]
+            var c = imm(a)
+            if (!direct[i]) {
+                e("pop rcx")
+                storeField("rdx", FieldPlace { at: pl.at - 16, code: pl.code }, "rcx")
+            } else if (c != null) {
+                storeImm("[rdx + ${pl.at - 16}]", pl.code, a)
+            } else {
+                e("mov rcx, ${loc((a.kind as HKind.Local).slot)}")
+                storeField("rdx", FieldPlace { at: pl.at - 16, code: pl.code }, "rcx")
+            }
             i -= 1
         }
         if (temp >= 0) {
@@ -3242,6 +3267,20 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
     /** Stores register `v` (rax or rcx) into the field at `pl` of the object in register `base`. */
     fun storeField(base: string, pl: FieldPlace, v: string) {
         storeFieldAt("[${base} + ${pl.at}]", pl.code, v)
+    }
+
+    /** Stores the small integer constant `a` as a field of number code `c` (not a float; -1 for 8 bytes) at memory operand `m`. */
+    fun storeImm(m: string, c: int, a: HExpr) {
+        var v = (a.kind as HKind.Int).value
+        if (c < 0) {
+            e("mov qword ptr ${m}, ${v}")
+        } else if (c == I8 || c == U8) {
+            e("mov byte ptr ${m}, ${v & 255}")
+        } else if (c == I16 || c == U16) {
+            e("mov word ptr ${m}, ${v & 65535}")
+        } else {
+            e("mov dword ptr ${m}, ${v}")
+        }
     }
 
     /** Stores register `v` (rax or rcx) as a field of number code `c` (or -1 for 8 bytes) at memory operand `m`. */
