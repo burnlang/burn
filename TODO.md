@@ -43,6 +43,15 @@
 
 ## Next
 
-- Native code as fast as Go and Rust on `bench/run.sh` (bintrees is already ahead of both): string views for `split` and `substring`, reusing freed memory and arenas, arguments passed in registers, more of the runtime's hot paths in assembly (allocation, `split`, `join`)
-- Locals in the registers that calls change (rsi, rdi, r8, r9, r11): tried with per-statement liveness, saving them around statements that call. It is correct, but the benchmarks' hot loops either fit in the four saved registers already or call something every turn, so only `push` gained (5%), while building got 8% slower. Worth another look together with arguments in registers, which changes where calls clobber
+- Native code as fast as Goose on `bench/run.sh`. Burn is now faster than Go on four of the six and than Rust on two, and within about 1.5× of Goose except on `words` and `bintrees`. What is left there:
+  - `words`: string views for `split` and `substring`, so pieces point into the text instead of being copied into new strings.
+  - `bintrees`: Goose frees a whole tree at once from an arena; Burn counts and frees every node (about 60 instructions per node in the hand-written loop).
+  - Everywhere: a register allocator that keeps more than four locals in registers and passes values between expressions in registers instead of through `rax` and the stack. Locals of functions without loops still live in memory.
+  - Simple loops over arrays (`sum`) could use SIMD instructions; Burn's overflow checks make that harder than in C.
+- The runtime's memory management is a third of the time the compiler spends compiling itself: about 13% in the cycle collector (`kidsOf`, `markGray`, `scanBlack`, `scan`) and about 20% in freeing objects. Making both cheaper speeds up every program and every build.
+- Locals in the registers that calls change (rsi, rdi, r8, r9, r11). Tried three ways:
+  - per-statement liveness, saving them around statements that call: correct, but only `push` gained (5%) and building got 8% slower;
+  - integer locals in rsi and rdi in loops that call nothing: no measurable gain, because the benchmarks' hot loops either call something or fit in the saved registers;
+  - the first two parameters left in rdi and rsi in functions that call nothing: 0.2%, because almost every function retains or releases something.
+  A real register allocator is the next step there.
 - Compile a Burn program as several bytecode modules, one per source file
