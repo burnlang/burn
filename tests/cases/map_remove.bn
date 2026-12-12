@@ -1,0 +1,106 @@
+fun lcg(x: int): int {
+    return x * 48271 % 2147483647
+}
+
+fun checkInts(rounds: int, span: int): string {
+    {int: int} m = {}
+    [int] order = []
+    var r = 99
+    var bad = 0
+    for i in 0..rounds {
+        r = lcg(r)
+        var k = r % span
+        if (has(m, k)) {
+            remove(m, k)
+            var at = indexOf(order, k)
+            remove(order, at)
+        } else {
+            m[k] = k * 3
+            order.push(k)
+        }
+        if (i % 97 == 0) {
+            var ks = keys(m)
+            if (len(ks) != len(order)) {
+                bad += 1
+            }
+            for j in 0..len(ks) {
+                if (ks[j] != order[j] || (m[ks[j]] ?? -1) != ks[j] * 3) {
+                    bad += 1
+                }
+            }
+        }
+    }
+    var sum = 0
+    for k in keys(m) {
+        sum += k * 7 + (m[k] ?? 0)
+    }
+    return "${len(m)} ${sum} ${bad}"
+}
+
+fun checkStrings(rounds: int, span: int): string {
+    {string: int} m = {}
+    [string] order = []
+    var r = 7
+    var bad = 0
+    for i in 0..rounds {
+        r = lcg(r)
+        var k = "key${r % span}"
+        if (has(m, k)) {
+            remove(m, k)
+            remove(order, indexOf(order, k))
+        } else {
+            m[k] = len(k)
+            order.push(k)
+        }
+        if (i % 89 == 0) {
+            var ks = keys(m)
+            for j in 0..len(ks) {
+                if (ks[j] != order[j] || !has(m, order[j])) {
+                    bad += 1
+                }
+            }
+        }
+    }
+    return "${len(m)} ${join(slice(keys(m), 0, 5), ",")} ${bad}"
+}
+
+fun drain(n: int): int {
+    {int: string} m = {}
+    for i in 0..n {
+        m[i] = "v${i}"
+    }
+    var t = 0
+    for i in 0..n {
+        var k = (i * 7919) % n
+        t += len(m[k] ?? "")
+        remove(m, k)
+    }
+    return t + len(m)
+}
+
+fun main() {
+    print(checkInts(20000, 300))
+    print(checkInts(20000, 5000))
+    print(checkStrings(20000, 400))
+    print(drain(20000))
+    small()
+}
+
+fun small() {
+    {int: int} m = {}
+    for i in 0..10 {
+        m[i] = i * 10
+    }
+    remove(m, 3)
+    print(has(m, 3), has(m, 4), m[4] ?? -1, len(m))
+    remove(m, 0)
+    print(has(m, 0), m[9] ?? -1, len(m), keys(m))
+    m[3] = 33
+    print(keys(m), m[3] ?? -1, len(m))
+    for i in 0..10 {
+        remove(m, i)
+    }
+    print(len(m), keys(m))
+    m[5] = 1
+    print(keys(m), has(m, 5))
+}
