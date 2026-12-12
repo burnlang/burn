@@ -1001,6 +1001,96 @@ def struct NullFlow(index: [int], done: [bool]) {
  * null. A function that sets more than 62 locals to `null` is walked again for the next ones, which depend on nothing
  * but their own stores.
  */
+/**
+ * Drops the statements at the top level of `f` that set a local to null when a later top-level statement sets it
+ * again before anything reads it, like the null that every reference local starts as before its first assignment.
+ * Runs after `dropNullReleases`, so releases it dropped do not count as reads.
+ */
+pub fun dropDeadInits(f: HFunc) {
+    [HStmt] body = []
+    var dropped = false
+    for i in 0..len(f.body) {
+        var s = f.body[i]
+        var x = nullInit(s)
+        if (x >= 0 && deadInit(f.body, i, x)) {
+            dropped = true
+        } else {
+            body.push(s)
+        }
+    }
+    if (dropped) {
+        f.body = body
+    }
+}
+
+/** The local that statement `s` sets to null, or -1. */
+fun nullInit(s: HStmt): int {
+    if (s is HStmt.Eval) {
+        var k = s.value.kind
+        if (k is HKind.SetLocal && k.value.kind is HKind.Null) {
+            return k.slot
+        }
+    }
+    return -1
+}
+
+/** Whether a statement soon after `body[i]` sets local `x` before any statement in between uses it. */
+fun deadInit(body: [HStmt], i: int, x: int): bool {
+    var j = i + 1
+    while (j < len(body) && j <= i + 8) {
+        var s = body[j]
+        if (s is HStmt.Eval) {
+            var k = s.value.kind
+            if (k is HKind.SetLocal && k.slot == x) {
+                return !usesSlot(k.value, x)
+            }
+        }
+        if (s is HStmt.Loop || stmtUsesSlot(s, x)) {
+            return false
+        }
+        j += 1
+    }
+    return false
+}
+
+fun stmtUsesSlot(s: HStmt, x: int): bool {
+    if (s is HStmt.Asm) {
+        return true
+    }
+    for e in stmtExprs(s) {
+        if (usesSlot(e, x)) {
+            return true
+        }
+    }
+    for l in subStmts(s) {
+        for t in l {
+            if (stmtUsesSlot(t, x)) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+/** Whether evaluating `e` reads or sets local `x`. */
+fun usesSlot(e: HExpr, x: int): bool {
+    var k = e.kind
+    if (k is HKind.Local && k.slot == x || k is HKind.SetLocal && k.slot == x) {
+        return true
+    }
+    for kn in 0..kidCount(e) {
+        if (usesSlot(kidAt(e, kn), x)) {
+            return true
+        }
+    }
+    for t in seqStmts(e) {
+        if (stmtUsesSlot(t, x)) {
+            return true
+        }
+    }
+    return false
+}
+
 pub fun dropNullReleases(f: HFunc) {
     var n = len(f.locals)
     if (f.params > n) {
