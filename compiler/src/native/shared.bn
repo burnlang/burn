@@ -924,12 +924,14 @@ pub fun stmtMayCall(s: HStmt): bool {
     if (s is HStmt.Asm) {
         return true
     }
-    for x in stmtExprs(s) {
+    for xN in 0..stmtExprCount(s) {
+        var x = stmtExprAt(s, xN)
         if (mayCall(x)) {
             return true
         }
     }
-    for l in subStmts(s) {
+    for lN in 0..subCount(s) {
+        var l = subAt(s, lN)
         for t in l {
             if (stmtMayCall(t)) {
                 return true
@@ -942,10 +944,12 @@ pub fun stmtMayCall(s: HStmt): bool {
 /** Counts in `reads` how often statements `l` read each local, and marks in `writes` the locals they set. */
 pub fun slotUses(l: [HStmt], reads: [int], writes: [bool]): void {
     for s in l {
-        for x in stmtExprs(s) {
+        for xN in 0..stmtExprCount(s) {
+            var x = stmtExprAt(s, xN)
             exprSlotUses(x, reads, writes)
         }
-        for sub in subStmts(s) {
+        for subN in 0..subCount(s) {
+            var sub = subAt(s, subN)
             slotUses(sub, reads, writes)
         }
     }
@@ -1071,10 +1075,12 @@ fun countStmt(c: SlotCount, s: HStmt): void {
         c.asm = true
         return
     }
-    for e in stmtExprs(s) {
+    for eN in 0..stmtExprCount(s) {
+        var e = stmtExprAt(s, eN)
         countExpr(c, e)
     }
-    for l in subStmts(s) {
+    for lN in 0..subCount(s) {
+        var l = subAt(s, lN)
         for t in l {
             countStmt(c, t)
         }
@@ -1205,12 +1211,14 @@ fun stmtUsesSlot(s: HStmt, x: int): bool {
     if (s is HStmt.Asm) {
         return true
     }
-    for e in stmtExprs(s) {
+    for eN in 0..stmtExprCount(s) {
+        var e = stmtExprAt(s, eN)
         if (usesSlot(e, x)) {
             return true
         }
     }
-    for l in subStmts(s) {
+    for lN in 0..subCount(s) {
+        var l = subAt(s, lN)
         for t in l {
             if (stmtUsesSlot(t, x)) {
                 return true
@@ -1324,7 +1332,8 @@ fun nullList(c: NullFlow, l: [HStmt]): [HStmt] {
         } else if (s is HStmt.Asm) {
             c.known = 0
         } else {
-            for x in stmtExprs(s) {
+            for xN in 0..stmtExprCount(s) {
+                var x = stmtExprAt(s, xN)
                 nullScan(c, x)
             }
         }
@@ -1397,10 +1406,12 @@ fun nullScan(c: NullFlow, e: HExpr): void {
 fun nullWrites(c: NullFlow, l: [HStmt]): int {
     var m = 0
     for s in l {
-        for x in stmtExprs(s) {
+        for xN in 0..stmtExprCount(s) {
+            var x = stmtExprAt(s, xN)
             m = m | nullWritesE(c, x)
         }
-        for sub in subStmts(s) {
+        for subN in 0..subCount(s) {
+            var sub = subAt(s, subN)
             m = m | nullWrites(c, sub)
         }
     }
@@ -1437,12 +1448,14 @@ fun nonNegStmt(s: HStmt, slot: int): bool {
     if (s is HStmt.Asm) {
         return false
     }
-    for e in stmtExprs(s) {
+    for eN in 0..stmtExprCount(s) {
+        var e = stmtExprAt(s, eN)
         if (!nonNegSets(e, slot)) {
             return false
         }
     }
-    for l in subStmts(s) {
+    for lN in 0..subCount(s) {
+        var l = subAt(s, lN)
         if (!nonNegLocal(l, slot)) {
             return false
         }
