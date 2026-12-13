@@ -787,7 +787,7 @@ def struct RxLower(c: Checker, f: HFunc) {
                 x.s = "p"
             }
         }
-        if (len(fwdKeys) > 0 && (op == X_LABEL || op == X_CALL || op == X_RT || op == X_VPUSH || op == X_NEWARR || op == X_NEWSTRUCT || op == X_STORE && !refStore || op == X_FSTORE || op == X_RELEASE)) {
+        if (len(fwdKeys) > 0 && (op == X_LABEL || op == X_CALL && !readOnlyFn(x.d) || op == X_RT || op == X_VPUSH || op == X_NEWARR || op == X_NEWSTRUCT || op == X_STORE && !refStore || op == X_FSTORE || op == X_RELEASE)) {
             clearFwd()
         }
         code.push(x)
@@ -1925,7 +1925,7 @@ def struct RxLower(c: Checker, f: HFunc) {
                 return rtCall(name, args)
             }
             var v = expr(args[0])
-            if (convertFits(c, args[0], n)) {
+            if (rxFits(args[0], n)) {
                 return v
             }
             var t = newV()
@@ -2085,6 +2085,39 @@ def struct RxLower(c: Checker, f: HFunc) {
         return -1
     }
 
+    /** Like `convertFits`, also knowing the remainders by constant locals (see `rxRange`). */
+    fun rxFits(x: HExpr, n: int): bool {
+        var r = rxRange(x, 0)
+        if (r == null) {
+            return false
+        }
+        if (n < 0) {
+            return r[0] >= 0
+        }
+        return n <= U32 && r[0] >= numLo(n) && r[1] <= numHi(n)
+    }
+
+    /** `rangeOf`, also for `x % k` on `uint64` with `k` a constant local, and conversions of such remainders. */
+    fun rxRange(x: HExpr, d: int): [int]? {
+        if (d > 4) {
+            return null
+        }
+        var k = x.kind
+        if (k is HKind.Rt && k.name == "UMod" && len(k.args) >= 2) {
+            var m = constDivisor(k.args[1])
+            if (m > 0) {
+                return [0, m - 1]
+            }
+        }
+        if (k is HKind.Rt && k.name == "NumConv" && len(k.args) >= 2) {
+            var inner = rxRange(k.args[0], d + 1)
+            if (inner != null) {
+                return inner
+            }
+        }
+        return rangeOf(c, x, 1)
+    }
+
     /** Runtime functions done inline: `uint64` arithmetic and conversions, `abs`, unwrapping; -1 when `name` is not one. */
     fun inlineOp(name: string, args: [HExpr]): int {
         if ((name == "UAdd" || name == "USub" || name == "UMul") && len(args) == 3) {
@@ -2128,7 +2161,7 @@ def struct RxLower(c: Checker, f: HFunc) {
                     if (n == 0 || n == U64 + 1) {
                         target = -1
                     }
-                    if (convertFits(c, args[0], target)) {
+                    if (rxFits(args[0], target)) {
                         return expr(args[0])
                     }
                     return uop("UConv", args[0], null, cv, n - 1, locArgOf(args[2]))
@@ -2424,7 +2457,7 @@ def struct RxLower(c: Checker, f: HFunc) {
     /** Collects the array locals `x` reads elements of, and the locals it sets; false when it may move elements. */
     fun scanPins(x: HExpr, cands: [int], set: [int]): bool {
         var k = x.kind
-        if (k is HKind.Call || k is HKind.CallIndirect || k is HKind.CallIface || k is HKind.Spawn) {
+        if (k is HKind.Call && !readOnlyFn(k.func) || k is HKind.CallIndirect || k is HKind.CallIface || k is HKind.Spawn) {
             return false
         }
         if (k is HKind.SetLocal) {
@@ -3096,8 +3129,9 @@ priv fun shareElems(code: [RxIns], nv: int): RxCse {
 
 /**
  * The scope of every instruction for `shareElems`, then the parent of every scope: an element address found in a
- * scope holds in the scopes below it. A label that only one earlier branch reaches, with no way to fall into it,
- * starts a scope below the one of that branch; other labels and everything that may move array data start a new one.
+ * scope holds in the scopes below it. After a conditional branch the code goes on in a new scope below; a label
+ * that only earlier jumps (and the code before it) reach starts a scope below the nearest scope common to all of
+ * them; a label a later jump reaches, and everything that may move array data, start a new one.
  */
 priv fun elemScopes(code: [RxIns]): [[int]] {
     var nl = 0
@@ -3106,56 +3140,94 @@ priv fun elemScopes(code: [RxIns]): [[int]] {
             nl = x.d + 1
         }
     }
-    [int] jumps = rxZeros(nl)
-    [int] seen = rxZeros(nl)
-    [bool] once = []
+    [int] labelAt = []
     for i in 0..nl {
-        once.push(false)
+        labelAt.push(-1)
+    }
+    for i in 0..len(code) {
+        if (code[i].op == X_LABEL && code[i].d >= 0) {
+            labelAt[code[i].d] = i
+        }
+    }
+    [bool] back = []
+    for i in 0..nl {
+        back.push(false)
     }
     for i in 0..len(code) {
         var x = code[i]
-        if (isJump(x.op) && x.d >= 0 && x.d < nl) {
-            jumps[x.d] += 1
-            if (seen[x.d] == 0) {
-                once[x.d] = true
-            }
-        }
-        if (x.op == X_LABEL && x.d >= 0) {
-            seen[x.d] = 1
-            if (i == 0 || code[i - 1].op != X_JMP && code[i - 1].op != X_RET) {
-                once[x.d] = false
-            }
+        if (isJump(x.op) && x.d >= 0 && x.d < nl && labelAt[x.d] <= i) {
+            back[x.d] = true
         }
     }
     [int] parent = [-1]
-    [int] at = rxZeros(nl)
+    [int] depth = [0]
+    [int] meet = []
+    for i in 0..nl {
+        meet.push(-2)
+    }
     [int] scopeOf = []
     var cur = 0
+    var falls = true
     for x in code {
         var op = x.op
         if (op == X_LABEL) {
-            if (x.d >= 0 && once[x.d] && jumps[x.d] == 1) {
-                cur = at[x.d]
+            var m = -2
+            if (x.d >= 0 && x.d < nl && !back[x.d]) {
+                m = meet[x.d]
+                if (falls) {
+                    m = nca(m, cur, parent, depth)
+                }
+            }
+            if (m >= 0) {
+                cur = len(parent)
+                parent.push(m)
+                depth.push(depth[m] + 1)
             } else {
                 cur = len(parent)
                 parent.push(-1)
+                depth.push(0)
             }
-        } else if (breaksElems(op)) {
+        } else if (breaksElems(op) && !(op == X_CALL && readOnlyFn(x.d))) {
             cur = len(parent)
             parent.push(-1)
+            depth.push(0)
         }
         scopeOf.push(cur)
-        if (isJump(op) && x.d >= 0 && x.d < nl && once[x.d] && jumps[x.d] == 1) {
-            at[x.d] = len(parent)
-            parent.push(cur)
+        falls = op != X_JMP && op != X_RET
+        if (isJump(op) && x.d >= 0 && x.d < nl) {
+            meet[x.d] = nca(meet[x.d], cur, parent, depth)
             if (op != X_JMP) {
                 var next = len(parent)
                 parent.push(cur)
+                depth.push(depth[cur] + 1)
                 cur = next
             }
         }
     }
     return [scopeOf, parent]
+}
+
+/** The nearest scope above both `a` and `b` (-2: none yet, -1: none in common). */
+priv fun nca(a: int, b: int, parent: [int], depth: [int]): int {
+    if (a == -2) {
+        return b
+    }
+    if (b == -2) {
+        return a
+    }
+    var x = a
+    var y = b
+    while (x >= 0 && y >= 0 && x != y) {
+        if (depth[x] >= depth[y]) {
+            x = parent[x]
+        } else {
+            y = parent[y]
+        }
+    }
+    if (x < 0 || y < 0) {
+        return -1
+    }
+    return x
 }
 
 priv fun isJump(op: int): bool {
@@ -3301,6 +3373,82 @@ priv fun dropDead(code: [RxIns], nv: int): [RxIns] {
 }
 
 /** Whether an element address taken before instruction `op` may no longer hold after it. */
+/** Per function: 1 when it changes no memory a caller reads through an element address, 2 when it may. */
+priv var roFuncs: [int] = []
+
+priv const RO_RT = ["ValueGet", "RefGet", "ValueRef", "NumConv", "NumFit", "NumWrap", "F32Round", "FMath", "UAdd", "USub", "UMul", "UDiv", "UMod", "IAbs", "UConv", "Unwrap", "StrLen", "StrCode", "StrCodeAt", "IsType"]
+
+/**
+ * Works out which functions only read memory: no stores to fields, elements or globals, no runtime function that
+ * may write or allocate, no release (a destructor may run) and calls only to such functions. A call to one leaves
+ * array data and lengths as they were, so element addresses found before it hold after it.
+ */
+pub fun rxNoteReadOnly(funcs: [HFunc]) {
+    roFuncs = []
+    for f in funcs {
+        if (f.external != null || f.isAsync) {
+            roFuncs.push(2)
+        } else {
+            roFuncs.push(1)
+        }
+    }
+    var changed = true
+    while (changed) {
+        changed = false
+        for i in 0..len(funcs) {
+            if (roFuncs[i] == 1 && !roStmts(funcs[i].body)) {
+                roFuncs[i] = 2
+                changed = true
+            }
+        }
+    }
+}
+
+priv fun readOnlyFn(fid: int): bool {
+    return fid >= 0 && fid < len(roFuncs) && roFuncs[fid] == 1
+}
+
+priv fun roStmts(l: [HStmt]): bool {
+    for st in l {
+        if (st is HStmt.Asm) {
+            return false
+        }
+        for xI in 0..nExprs(st) {
+            if (!roExpr(exprAt(st, xI))) {
+                return false
+            }
+        }
+        for subI in 0..nSubs(st) {
+            if (!roStmts(subAt(st, subI))) {
+                return false
+            }
+        }
+    }
+    return true
+}
+
+priv fun roExpr(x: HExpr): bool {
+    var k = x.kind
+    if (k is HKind.SetIndex || k is HKind.SetField || k is HKind.SetGlobal || k is HKind.CallIndirect || k is HKind.CallIface || k is HKind.Spawn || k is HKind.NewStruct || k is HKind.NewArray || k is HKind.BoxVal || k is HKind.Release) {
+        return false
+    }
+    if (k is HKind.Call && !readOnlyFn(k.func)) {
+        return false
+    }
+    if (k is HKind.Rt && !contains(RO_RT, k.name)) {
+        return false
+    }
+    if (k is HKind.Seq && !roStmts(k.stmts)) {
+        return false
+    }
+    for i in 0..kidCount(x) {
+        if (!roExpr(kidAt(x, i))) {
+            return false
+        }
+    }
+    return true
+}
+
 priv fun breaksElems(op: int): bool {
     return op == X_LABEL || op == X_CALL || op == X_VPUSH || op == X_RT || op == X_NEWARR || op == X_NEWSTRUCT || op == X_RELEASE
 }
