@@ -80,6 +80,17 @@ fun walkStmt(s: Stmt, depth: int, n: Names): void {
         walkAll(k.args, depth, n)
     } else if (k is StmtKind.Unsafe) {
         walkBlock(k.block.stmts, depth, n)
+    } else if (k is StmtKind.Throw) {
+        walk(k.value, depth, n)
+    } else if (k is StmtKind.Try) {
+        walkBlock(k.body.stmts, depth, n)
+        for cc in k.catches {
+            walkBlock(cc.body.stmts, depth, n)
+        }
+        var fin = k.fin
+        if (fin != null) {
+            walkBlock(fin.stmts, depth, n)
+        }
     } else if (k is StmtKind.Asm) {
         for sec in k.sections {
             for op in asmOperands(sec.code) {

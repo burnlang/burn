@@ -42,10 +42,13 @@ fun stmtDiverges(s: HStmt): bool {
         return true
     }
     if (s is HStmt.If) {
+        if (isRt(s.cond, "FinMark")) {
+            return diverges(s.then) || diverges(s.els)
+        }
         return diverges(s.then) && diverges(s.els)
     }
     if (s is HStmt.Eval) {
-        return isRt(s.value, "ExitNow") || isRt(s.value, "Panic") || isRt(s.value, "ErrReturn")
+        return isRt(s.value, "ExitNow") || isRt(s.value, "Panic") || isRt(s.value, "ErrReturn") || isRt(s.value, "ExcThrow") || isRt(s.value, "ExcRethrow")
     }
     if (s is HStmt.Loop) {
         var c = s.cond
@@ -138,6 +141,17 @@ fun collectStmt(s: Stmt, out: {string: bool}): void {
         collectAssigned(k.block.stmts, out)
     } else if (k is StmtKind.Unsafe) {
         collectAssigned(k.block.stmts, out)
+    } else if (k is StmtKind.Throw) {
+        collectExpr(k.value, out)
+    } else if (k is StmtKind.Try) {
+        collectAssigned(k.body.stmts, out)
+        for cc in k.catches {
+            collectAssigned(cc.body.stmts, out)
+        }
+        var fin = k.fin
+        if (fin != null) {
+            collectAssigned(fin.stmts, out)
+        }
     } else if (k is StmtKind.Asm) {
         for sec in k.sections {
             for op in asmOperands(sec.code) {
@@ -598,7 +612,146 @@ pub fun stmtOf(c: Checker, s: Stmt): [HStmt] {
     if (k is StmtKind.Import) {
         importStmt(c, k.paths)
     }
+    if (k is StmtKind.Throw) {
+        return throwStmt(c, k.value, span)
+    }
+    if (k is StmtKind.Try) {
+        return tryStmt(c, k.body, k.catches, k.fin, span)
+    }
     return []
+}
+
+/** The standard library's `Exception` struct, which every module that throws or catches imports without asking. */
+fun exceptionType(c: Checker, span: SrcSpan): int? {
+    for mi in 0..len(c.loaded.modules) {
+        if (c.loaded.modules[mi].key == "std:exception") {
+            if (c.typesNamed(mi, "Exception")) {
+                return c.lookupTypeName(mi, "Exception", span)
+            }
+        }
+    }
+    c.error(span, "exceptions need the standard library's `Exception`, which this program does not have")
+    return null
+}
+
+/** Whether `t` is `Exception` or a struct that extends it. */
+fun isException(c: Checker, t: int, et: int): bool {
+    return t == et || (c.types.kindOf(t) is Ty.Record && c.types.implements(t, et))
+}
+
+/** `throw e`: the lowering of exceptions turns the `ExcThrow` into leaving to the nearest `catch` or the caller. */
+fun throwStmt(c: Checker, value: Expr, span: SrcSpan): [HStmt] {
+    var et = exceptionType(c, span)
+    if (et == null) {
+        return []
+    }
+    var h = exprOf(c, value, et)
+    if (h.ty == T_ERROR) {
+        return []
+    }
+    if (!isException(c, h.ty, et)) {
+        var d = c.errorDiag(c.sp(value.span), "`throw` needs an exception, but this is ${c.show(h.ty)}")
+        d.diag.helps.push("throw an object of `Exception` or of a struct that extends it, such as `throw new Exception(\"it failed\")`")
+        c.emit(d)
+        return []
+    }
+    return [HStmt.Eval(rt("ExcThrow", [coerce(c, h, et, span), c.locExpr(span)], T_VOID))]
+}
+
+/**
+ * `try` with its `catch` and `finally` blocks, as `If(TryMark(slot), body, catches)` inside `If(FinMark, ..., finally)`.
+ * The lowering of exceptions turns these into real control flow once it knows which calls can throw; until then they
+ * read like `if` statements, so a variable is only known to be set after a `try` when every way through sets it.
+ */
+fun tryStmt(c: Checker, body: Block, catches: [CatchClause], fin: Block?, span: SrcSpan): [HStmt] {
+    var et = exceptionType(c, span)
+    if (et == null) {
+        return []
+    }
+    {string: bool} assigned = {}
+    collectAssigned(body.stmts, assigned)
+    for cc in catches {
+        collectAssigned(cc.body.stmts, assigned)
+    }
+    if (fin != null) {
+        collectAssigned(fin.stmts, assigned)
+    }
+    forgetAssigned(c, assigned)
+    var before = copyNarrow(c.ctx().narrow)
+    var out = blockStmts(c, body.stmts)
+    if (len(catches) > 0) {
+        var exSlot = c.newLocal(et)
+        var ex = local(exSlot, et)
+        [int] types = []
+        [[HStmt]] bodies = []
+        var all = -1
+        for i in 0..len(catches) {
+            var cc = catches[i]
+            c.ctx().narrow = copyNarrow(before)
+            var ct = et
+            var cte = cc.ty
+            if (cte != null) {
+                var t = c.resolveType(cte)
+                if (t != T_ERROR && !isException(c, t, et)) {
+                    var d = c.errorDiag(c.sp(cte.span), "`catch` takes exceptions, but ${c.show(t)} is not one")
+                    d.diag.helps.push("catch `Exception` or a struct that extends it")
+                    c.emit(d)
+                    t = T_ERROR
+                }
+                ct = t
+            }
+            if (all >= 0 || (ct != T_ERROR && earlierCatches(c, types, ct))) {
+                c.warn(c.sp(cc.span), "this `catch` is never reached: an earlier `catch` takes these exceptions")
+            }
+            {string: LocalSym} scope = {}
+            c.ctx().scopes.push(scope)
+            [HStmt] hb = []
+            var name = cc.name
+            if (name != null && ct != T_ERROR) {
+                var slot = c.declareLocal(name.name, ct, c.sp(name.span), false, c.sp(cc.body.span))
+                hb.push(HStmt.Eval(setLocal(slot, retype(ex, ct), ct)))
+            }
+            for x in blockStmts(c, cc.body.stmts) {
+                hb.push(x)
+            }
+            popScope(c)
+            if (ct == et && all < 0) {
+                all = i
+            }
+            types.push(ct)
+            bodies.push(hb)
+        }
+        [HStmt] rest = [HStmt.Eval(rt("ExcRethrow", [ex], T_VOID))]
+        var i = len(types) - 1
+        while (i >= 0) {
+            if (i == all) {
+                rest = bodies[i]
+            } else if (all < 0 || i < all) {
+                if (types[i] != T_ERROR) {
+                    rest = [HStmt.If(rt("IsType", [ex, tid(et), tid(types[i])], T_BOOL), bodies[i], rest)]
+                }
+            }
+            i -= 1
+        }
+        out = [HStmt.If(rt("TryMark", [hint(exSlot)], T_BOOL), out, rest)]
+    }
+    if (fin != null) {
+        c.ctx().narrow = copyNarrow(before)
+        var fb = blockStmts(c, fin.stmts)
+        out = [HStmt.If(rt("FinMark", [], T_BOOL), out, fb)]
+    }
+    c.ctx().narrow = before
+    return out
+}
+
+/** Whether an earlier `catch` of one of `types` already takes every exception of type `t`. */
+fun earlierCatches(c: Checker, types: [int], t: int): bool {
+    for x in types {
+        if (x != T_ERROR && (x == t || c.types.implements(t, x))) {
+            return true
+        }
+    }
+    return false
 }
 
 fun importStmt(c: Checker, paths: [ImportPath]) {

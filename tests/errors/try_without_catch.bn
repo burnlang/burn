@@ -1,0 +1,6 @@
+fun k() {
+    try {
+        print(1)
+    }
+    print(2)
+}

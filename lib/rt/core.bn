@@ -177,6 +177,22 @@ pub unsafe fun panicNow(msg: int, loc: int): int {
     return 0
 }
 
+/**
+ * Stops the program because this thread's pending exception reached the top without a `catch`:
+ * `runtime error: uncaught exception ParseError: bad number`, at the `throw` that threw it.
+ */
+@Extern("burn_exc_uncaught")
+pub unsafe fun excUncaught(): int {
+    var loc = ld64(excCell() + 8)
+    var x = excTake()
+    if (x == 0) {
+        return 0
+    }
+    var msg = textOf(ld64(x + HDR))
+    fatalError("uncaught exception ${typeName(tidOf(x))}: ${msg}", loc)
+    return 0
+}
+
 @Extern("burn_fail")
 pub unsafe fun failNow(msg: int, loc: int): int {
     fatalError(textOf(msg), loc)

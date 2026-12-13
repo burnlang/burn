@@ -53,7 +53,79 @@ priv const F_MUTEX = 0
 priv const F_COND = 128
 priv const F_HAS = 256
 priv const F_VALUE = 264
-priv const F_SIZE = 272
+priv const F_EXC = 272
+priv const F_EXC_LOC = 280
+priv const F_SIZE = 288
+
+@Extern("pthread_key_create")
+
+fun cExcKeyCreate(key: int, dtor: int): Int32
+
+@Extern("pthread_getspecific")
+
+fun cExcGet(key: int): int
+
+@Extern("pthread_setspecific")
+
+fun cExcSet(key: int, v: int): Int32
+
+/** The key whose per-thread value is the pending-exception cell of an async task's thread; 0 until a task starts. */
+var excKey = 0
+var excMainCell = 0
+
+/**
+ * The address of this thread's exception cell: the thrown exception that no `catch` has taken yet (0 for none), then
+ * the source location of the `throw`, which stays after a `catch` takes the exception so that rethrowing keeps it.
+ */
+pub unsafe fun excCell(): int {
+    if (excKey != 0 && multi()) {
+        var c = cExcGet(ld64(excKey))
+        if (c != 0) {
+            return c
+        }
+    }
+    if (excMainCell == 0) {
+        excMainCell = zalloc(16)
+    }
+    return excMainCell
+}
+
+/** `throw`: makes `e` this thread's pending exception, thrown at source location `loc`. */
+@Extern("burn_exc_throw")
+pub unsafe fun excThrow(e: int, loc: int): int {
+    st64(excCell() + 8, loc)
+    return excRethrow(e)
+}
+
+/** Throws `e` again from where the exception this thread last caught was thrown. */
+@Extern("burn_exc_rethrow")
+pub unsafe fun excRethrow(e: int): int {
+    var c = excCell()
+    var old = ld64(c)
+    st64(c, retain(e))
+    if (old != 0) {
+        release(old)
+    }
+    return 0
+}
+
+/** Whether this thread has a pending exception. */
+@Extern("burn_exc_pending")
+pub unsafe fun excPending(): int {
+    if (ld64(excCell()) != 0) {
+        return 1
+    }
+    return 0
+}
+
+/** Takes this thread's pending exception, for `catch`; the caller owns it. */
+@Extern("burn_exc_take")
+pub unsafe fun excTake(): int {
+    var c = excCell()
+    var e = ld64(c)
+    st64(c, 0)
+    return e
+}
 
 /** The function compiled code gives the runtime to call Burn functions: `trampoline(function, arguments, count)`. */
 var trampoline = 0
@@ -131,6 +203,9 @@ pub unsafe fun futureChildren(p: int): int {
 pub unsafe fun futureFree(p: int) {
     var d = ld64(p + HDR)
     if (d != 0) {
+        if (ld64(d + F_EXC) != 0) {
+            release(ld64(d + F_EXC))
+        }
         cFree(d)
         st64(p + HDR, 0)
     }
@@ -153,6 +228,17 @@ unsafe fun taskMain(job: int): int {
     } else {
         v = taskRun(job)
     }
+    var cell = cExcGet(ld64(excKey))
+    var exc = ld64(cell)
+    if (exc != 0) {
+        st64(cell, 0)
+        var d = ld64(ld64(job + 24) + HDR)
+        st64(d + F_EXC, exc)
+        st64(d + F_EXC_LOC, ld64(cell + 8))
+        v = 0
+    }
+    cExcSet(ld64(excKey), 0)
+    cFree(cell)
     futureResolve(ld64(job + 24), v)
     release(ld64(job + 24))
     if (ld64(job + 16) >= 0) {
@@ -167,9 +253,10 @@ unsafe fun taskMain(job: int): int {
     return 0
 }
 
-/** Calls the function of task `job` and gives its result. */
+/** Calls the function of task `job` and gives its result; its thread gets its own pending-exception cell. */
 @Extern("burn_rt_task_run")
 unsafe fun taskRun(job: int): int {
+    cExcSet(ld64(excKey), zalloc(16))
     if (ld64(job + 16) < 0) {
         return callC3(ld64(job), ld64(job + 8), 0, 0)
     }
@@ -190,6 +277,12 @@ pub unsafe fun spawnC(f: int, arg: int, t: int): int {
 }
 
 unsafe fun startTask(f: int, args: int, argc: int, t: int): int {
+    if (excKey == 0) {
+        var k = zalloc(8)
+        cExcKeyCreate(k, 0)
+        excKey = k
+        excCell()
+    }
     taskStarted()
     var fut = futureNew(t)
     var job = zalloc(32)
@@ -216,6 +309,12 @@ unsafe fun startTask(f: int, args: int, argc: int, t: int): int {
 @Extern("burn_await")
 pub unsafe fun awaitFuture(fut: int): int {
     var v = futureWait(fut)
+    var d = ld64(fut + HDR)
+    var exc = ld64(d + F_EXC)
+    if (exc != 0) {
+        excThrow(exc, ld64(d + F_EXC_LOC))
+        return 0
+    }
     var t = tidOf(fut)
     if (kindOf(t) == D_FUTURE) {
         return retainT(v, descA(t))

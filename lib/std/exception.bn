@@ -1,0 +1,26 @@
+/**
+ * The base of everything `throw` can throw. Extend it to say what kind of
+ * problem happened, and catch it with `try` and `catch`.
+ *
+ * Every module can use `Exception` without importing it. An exception that no
+ * `catch` takes stops the program with
+ * `runtime error: uncaught exception <Type>: <message>`, at the `throw`.
+ *
+ * @since 26.1
+ * @example
+ *     def struct ParseError(message: string, line: int) : Exception(message) {}
+ *
+ *     fun parseLine(text: string, line: int): int {
+ *         if (!isInt(text)) {
+ *             throw new ParseError("`${text}` is not a number", line)
+ *         }
+ *         return toInt(text)
+ *     }
+ *
+ *     try {
+ *         print(parseLine("12", 1) + parseLine("x", 2))
+ *     } catch (e: ParseError) {
+ *         print("line ${e.line}: ${e.message}")
+ *     }
+ */
+pub def struct Exception(message: string) {}
