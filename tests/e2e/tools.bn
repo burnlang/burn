@@ -25,6 +25,8 @@ pub fun evalAndExitCodes() {
     check(burn(".", ["eval", "exit(7)"]).code == 7, "exit(7)")
     r = burn(".", ["eval", "print(1 / (2 - 2))"])
     check(r.code == 1 && contains(both(r), "division by zero"), both(r))
+    r = burn(".", ["eval", "throw new Exception(\"no luck\")"])
+    check(r.code == 1 && contains(both(r), "uncaught exception Exception: no luck"), both(r))
 }
 
 /** The REPL keeps variables and functions between inputs and goes on after an error. */

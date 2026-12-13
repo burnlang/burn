@@ -1,0 +1,37 @@
+6
+other: not a number: x
+parse error at 3: empty
+finally
+i=0
+fin 0
+fin 1
+i=2
+fin 2
+fin 3
+early finally
+from try
+not found: c
+1
+fatal: wrapped: missing z
+caught: index 2 out of range
+short circuit reached 13: unlucky
+or skipped: true
+4 8
+value: negative
+while cond: unlucky
+2
+f 0
+f 1
+f 2
+lambda: lambda 3
+inner finally
+outer got inner
+rethrowing first
+rethrown first
+replaced: from finally
+10
+await: task 2 failed
+30
+427
+plain value
+true

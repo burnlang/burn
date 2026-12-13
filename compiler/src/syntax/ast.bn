@@ -218,7 +218,17 @@ pub def enum StmtKind {
     Destroy(target: Ident, args: [Expr]),
     Unsafe(block: Block),
     Asm(sections: [AsmSection], fallback: Block?),
-    Import(paths: [ImportPath])
+    Import(paths: [ImportPath]),
+    Throw(value: Expr),
+    Try(body: Block, catches: [CatchClause], fin: Block?)
+}
+
+/** A `catch` of a `try`: `catch (e: ParseError) { ... }`, `catch (e) { ... }` or `catch { ... }`. */
+pub def type CatchClause {
+    Ident? name
+    TypeExpr? ty
+    Block body
+    Span span
 }
 
 /** One section of an `asm` block: the target it is written for, and its code as written, between the braces at `span`. */

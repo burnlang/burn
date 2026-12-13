@@ -1,0 +1,780 @@
+/**
+ * Exceptions: turns `throw`, `try`, `catch` and `finally` into ordinary control flow, before ownership, so that every
+ * backend runs them and reference counting stays exact.
+ *
+ * A thrown exception waits in the runtime's per-thread exception cell (`ExcThrow`). Each call that can throw is
+ * followed by a check of that cell (`ExcPending`): outside a `try` the function returns at once, giving a zero value
+ * its caller never looks at; inside a `try` the check leaves the `try` body, which runs once in a loop of its own,
+ * and the `catch` blocks after it take the exception (`ExcTake`). `return`, `break` and `continue` that leave a `try`
+ * body record why in an exit code, so that `finally` runs first. The entry function stops the program when an
+ * exception reaches it (`ExcUncaught`).
+ *
+ * Which functions can throw is worked out for the whole program: a function throws when it contains `throw`, or calls
+ * a function that throws, or calls through an interface one of whose implementations throws, or calls a function
+ * value while any function used as a value throws. Programs without `throw` stay exactly as they were.
+ */
+import "../check/hir.bn"
+import "../check/check.bn"
+import "../check/body.bn"
+import "../check/types.bn"
+import "borrow.bn"
+
+priv const EXC = 1
+priv const RET = 2
+priv const BRK = 3
+priv const CONT = 4
+
+/** What code inside a function is nested in: the function itself (`code` < 0) or the body of a `try`. */
+def type Region {
+    int code
+    bool fin
+    int loops
+    [bool] seen
+}
+
+def type Summary {
+    bool direct
+    [int] calls
+    [int] slots
+    bool indirect
+    bool awaits
+}
+
+def struct ExcPass(c: Checker, prog: HProgram) {
+    [bool] throws = []
+    bool refThrows = false
+    bool spawnThrows = false
+    [bool] slotThrows = []
+    HFunc fn = prog.funcs[0]
+    bool entry = false
+    int retSlot = -1
+    int excTy = 0
+    int leaves = 0
+}
+
+/** The program with exceptions lowered into ordinary control flow. */
+pub fun lowerExceptions(c: Checker, prog: HProgram): HProgram {
+    [bool] marked = []
+    var any = false
+    for f in prog.funcs {
+        var m = marksIn(f.body)
+        marked.push(m)
+        if (m) {
+            any = true
+        }
+    }
+    if (!any) {
+        return prog
+    }
+    var p = new ExcPass(c, prog)
+    var et = exceptionTypeOf(c)
+    if (et != null) {
+        p.excTy = et
+    }
+    analyze(p)
+    for i in 0..len(prog.funcs) {
+        var f = prog.funcs[i]
+        if (marked[i] || hasThrowL(p, f.body)) {
+            p.fn = f
+            p.entry = i == prog.entry
+            p.retSlot = -1
+            var top = Region { code: -1, fin: false, loops: 0, seen: [false, false, false, false, false] }
+            f.body = lowerStmts(p, f.body, top)
+        }
+    }
+    return prog
+}
+
+fun exceptionTypeOf(c: Checker): int? {
+    for mi in 0..len(c.loaded.modules) {
+        if (c.loaded.modules[mi].key == "std:exception" && c.typesNamed(mi, "Exception")) {
+            return c.lookupTypeName(mi, "Exception", SrcSpan { file: 0, start: 0, end: 0 })
+        }
+    }
+    return null
+}
+
+/** Whether statements `l` contain `throw`, `try` or `finally`. */
+fun marksIn(l: [HStmt]): bool {
+    for s in l {
+        if (s is HStmt.If && (isRt(s.cond, "TryMark") || isRt(s.cond, "FinMark"))) {
+            return true
+        }
+        if (s is HStmt.Eval && (isRt(s.value, "ExcThrow") || isRt(s.value, "ExcRethrow"))) {
+            return true
+        }
+        for i in 0..stmtExprCount(s) {
+            if (marksInE(stmtExprAt(s, i))) {
+                return true
+            }
+        }
+        for i in 0..subCount(s) {
+            if (marksIn(subAt(s, i))) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+fun marksInE(e: HExpr): bool {
+    for i in 0..kidCount(e) {
+        if (marksInE(kidAt(e, i))) {
+            return true
+        }
+    }
+    return marksIn(seqStmts(e))
+}
+
+fun summarizeE(p: ExcPass, e: HExpr, s: Summary, refs: [bool], spawned: [bool]): void {
+    var k = e.kind
+    if (k is HKind.Call) {
+        s.calls.push(k.func)
+    } else if (k is HKind.CallIface) {
+        s.slots.push(k.slot)
+    } else if (k is HKind.CallIndirect) {
+        s.indirect = true
+    } else if (k is HKind.FuncRef) {
+        if (k.func < len(refs)) {
+            refs[k.func] = true
+        }
+    } else if (k is HKind.Spawn) {
+        if (k.func < len(spawned)) {
+            spawned[k.func] = true
+        }
+    } else if (k is HKind.Rt) {
+        if (k.name == "ExcThrow" || k.name == "ExcRethrow") {
+            s.direct = true
+        } else if (k.name == "Await") {
+            s.awaits = true
+        } else if (funcArg(p, k.args)) {
+            s.indirect = true
+        }
+    }
+    for i in 0..kidCount(e) {
+        summarizeE(p, kidAt(e, i), s, refs, spawned)
+    }
+    summarizeL(p, seqStmts(e), s, refs, spawned)
+}
+
+fun summarizeL(p: ExcPass, l: [HStmt], s: Summary, refs: [bool], spawned: [bool]): void {
+    for st in l {
+        for i in 0..stmtExprCount(st) {
+            summarizeE(p, stmtExprAt(st, i), s, refs, spawned)
+        }
+        for i in 0..subCount(st) {
+            summarizeL(p, subAt(st, i), s, refs, spawned)
+        }
+    }
+}
+
+/** Whether a runtime call gets a function value, which it may call. */
+fun funcArg(p: ExcPass, args: [HExpr]): bool {
+    for a in args {
+        if (p.c.types.kindOf(a.ty) is Ty.Func) {
+            return true
+        }
+    }
+    return false
+}
+
+/** Works out `throws`, `refThrows`, `spawnThrows` and `slotThrows` for the whole program. */
+fun analyze(p: ExcPass) {
+    var funcs = p.prog.funcs
+    var n = len(funcs)
+    [bool] refs = []
+    [bool] spawned = []
+    [[int]] callers = []
+    for i in 0..n {
+        refs.push(false)
+        spawned.push(false)
+        callers.push([])
+        p.throws.push(false)
+    }
+    [Summary] sums = []
+    for f in funcs {
+        var s = Summary { direct: false, calls: [], slots: [], indirect: false, awaits: false }
+        summarizeL(p, f.body, s, refs, spawned)
+        sums.push(s)
+    }
+    var slots = p.c.slots
+    [[int]] slotUsers = []
+    [int] slotOf = []
+    for i in 0..n {
+        slotOf.push(-1)
+    }
+    for si in 0..len(slots) {
+        slotUsers.push([])
+        p.slotThrows.push(false)
+    }
+    [int] indirectUsers = []
+    [int] awaitUsers = []
+    for i in 0..n {
+        var s = sums[i]
+        for f in s.calls {
+            if (f >= 0 && f < n) {
+                callers[f].push(i)
+            }
+        }
+        for sl in s.slots {
+            if (sl >= 0 && sl < len(slotUsers)) {
+                slotUsers[sl].push(i)
+            }
+        }
+        if (s.indirect) {
+            indirectUsers.push(i)
+        }
+        if (s.awaits) {
+            awaitUsers.push(i)
+        }
+    }
+    [[int]] implSlots = []
+    for i in 0..n {
+        implSlots.push([])
+    }
+    for si in 0..len(slots) {
+        for im in slots[si].impls {
+            if (im.func >= 0 && im.func < n) {
+                implSlots[im.func].push(si)
+            }
+        }
+    }
+    [int] work = []
+    for i in 0..n {
+        if (sums[i].direct) {
+            p.throws[i] = true
+            work.push(i)
+        }
+    }
+    var at = 0
+    while (at < len(work)) {
+        var f = work[at]
+        at += 1
+        [int] next = []
+        for g in callers[f] {
+            next.push(g)
+        }
+        if (refs[f] && !p.refThrows) {
+            p.refThrows = true
+            for g in indirectUsers {
+                next.push(g)
+            }
+        }
+        if (spawned[f] && !p.spawnThrows) {
+            p.spawnThrows = true
+            for g in awaitUsers {
+                next.push(g)
+            }
+        }
+        for si in implSlots[f] {
+            if (!p.slotThrows[si]) {
+                p.slotThrows[si] = true
+                for g in slotUsers[si] {
+                    next.push(g)
+                }
+            }
+        }
+        for g in next {
+            if (!p.throws[g]) {
+                p.throws[g] = true
+                work.push(g)
+            }
+        }
+    }
+}
+
+/** Whether evaluating node `e` itself (not its parts) can leave an exception pending. */
+fun throwsHere(p: ExcPass, e: HExpr): bool {
+    var k = e.kind
+    if (k is HKind.Call) {
+        return k.func < len(p.throws) && p.throws[k.func]
+    }
+    if (k is HKind.CallIface) {
+        return k.slot < len(p.slotThrows) && p.slotThrows[k.slot]
+    }
+    if (k is HKind.CallIndirect) {
+        return p.refThrows
+    }
+    if (k is HKind.Rt) {
+        if (k.name == "ExcThrow" || k.name == "ExcRethrow") {
+            return true
+        }
+        if (k.name == "Await") {
+            return p.spawnThrows
+        }
+        return p.refThrows && funcArg(p, k.args)
+    }
+    return false
+}
+
+fun hasThrow(p: ExcPass, e: HExpr): bool {
+    if (throwsHere(p, e)) {
+        return true
+    }
+    for i in 0..kidCount(e) {
+        if (hasThrow(p, kidAt(e, i))) {
+            return true
+        }
+    }
+    return hasThrowL(p, seqStmts(e))
+}
+
+fun hasThrowL(p: ExcPass, l: [HStmt]): bool {
+    for s in l {
+        for i in 0..stmtExprCount(s) {
+            if (hasThrow(p, stmtExprAt(s, i))) {
+                return true
+            }
+        }
+        for i in 0..subCount(s) {
+            if (hasThrowL(p, subAt(s, i))) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+fun newSlot(p: ExcPass, t: int): int {
+    p.fn.locals.push(t)
+    return len(p.fn.locals) - 1
+}
+
+/** A value of type `t` for a function that leaves because of an exception; its caller never looks at it. */
+fun zero(p: ExcPass, t: int): HExpr {
+    var k = p.c.types.kindOf(t)
+    if (k is Ty.Int || k is Ty.Enum) {
+        return hexpr(HKind.Int(0), t)
+    }
+    if (k is Ty.Float) {
+        return hexpr(HKind.Float(0.0), t)
+    }
+    if (k is Ty.Num) {
+        if (k.code == 7) {
+            return hexpr(HKind.Float(0.0), t)
+        }
+        return hexpr(HKind.Int(0), t)
+    }
+    if (k is Ty.Bool) {
+        return hexpr(HKind.Bool(false), t)
+    }
+    if (k is Ty.Record) {
+        var rec = p.c.types.records[k.index]
+        if (rec.isValue) {
+            [HExpr] fields = []
+            for fd in rec.fields {
+                fields.push(zero(p, fd.ty))
+            }
+            return hexpr(HKind.NewStruct(t, fields), t)
+        }
+    }
+    return hexpr(HKind.Null, t)
+}
+
+fun isCode(code: int, kind: int): HExpr {
+    return hexpr(HKind.Binary(HBinOp.ICmp(Cmp.Eq), local(code, T_INT), hint(kind)), T_BOOL)
+}
+
+fun pending(): HExpr {
+    return rt("ExcPending", [], T_BOOL)
+}
+
+/** The statements that leave region `r` because of `kind`, or leave the function from its top. */
+fun leave(p: ExcPass, kind: int, r: Region, out: [HStmt]) {
+    if (r.code < 0) {
+        if (kind == EXC) {
+            if (p.entry) {
+                out.push(HStmt.Eval(rt("ExcUncaught", [], T_VOID)))
+                out.push(HStmt.Return(null))
+            } else if (p.fn.ret == T_VOID) {
+                out.push(HStmt.Return(null))
+            } else {
+                out.push(HStmt.Return(zero(p, p.fn.ret)))
+            }
+        } else if (kind == RET) {
+            if (p.fn.ret == T_VOID || p.retSlot < 0) {
+                out.push(HStmt.Return(null))
+            } else {
+                out.push(HStmt.Return(local(p.retSlot, p.fn.ret)))
+            }
+        } else if (kind == BRK) {
+            out.push(HStmt.Break)
+        } else {
+            out.push(HStmt.Continue)
+        }
+        return
+    }
+    if ((kind == BRK || kind == CONT) && r.loops > 0) {
+        if (kind == BRK) {
+            out.push(HStmt.Break)
+        } else {
+            out.push(HStmt.Continue)
+        }
+        return
+    }
+    if (kind == RET && !r.fin) {
+        leave(p, RET, Region { code: -1, fin: false, loops: 0, seen: r.seen }, out)
+        return
+    }
+    r.seen[kind] = true
+    p.leaves += 1
+    out.push(HStmt.Eval(setLocal(r.code, hint(kind), T_INT)))
+    out.push(HStmt.Break)
+}
+
+fun checkAfter(p: ExcPass, r: Region, out: [HStmt]) {
+    [HStmt] then = []
+    leave(p, EXC, r, then)
+    out.push(HStmt.If(pending(), then, []))
+}
+
+fun lowerStmts(p: ExcPass, l: [HStmt], r: Region): [HStmt] {
+    [HStmt] out = []
+    for s in l {
+        lowerStmt(p, s, r, out)
+    }
+    return out
+}
+
+fun lowerStmt(p: ExcPass, s: HStmt, r: Region, out: [HStmt]): void {
+    if (s is HStmt.If) {
+        var ck = s.cond.kind
+        if (ck is HKind.Rt && ck.name == "TryMark") {
+            var sk = ck.args[0].kind
+            if (sk is HKind.Int) {
+                lowerTry(p, sk.value, s.then, s.els, r, out)
+            }
+            return
+        }
+        if (ck is HKind.Rt && ck.name == "FinMark") {
+            lowerFin(p, s.then, s.els, r, out)
+            return
+        }
+        var c2 = valueIn(p, s.cond, r, out)
+        out.push(HStmt.If(c2, lowerStmts(p, s.then, r), lowerStmts(p, s.els, r)))
+        return
+    }
+    if (s is HStmt.Eval) {
+        var v = s.value
+        var vk = v.kind
+        if (vk is HKind.Rt && (vk.name == "ExcThrow" || vk.name == "ExcRethrow")) {
+            [HExpr] args = []
+            for a in vk.args {
+                args.push(valueIn(p, a, r, out))
+            }
+            out.push(HStmt.Eval(rt(vk.name, args, T_VOID)))
+            leave(p, EXC, r, out)
+            return
+        }
+        if (!hasThrow(p, v)) {
+            out.push(s)
+            return
+        }
+        if (v.ty == T_VOID && throwsHere(p, v)) {
+            out.push(HStmt.Eval(withKids(v, partsIn(p, v, r, out))))
+            checkAfter(p, r, out)
+            return
+        }
+        out.push(HStmt.Eval(valueIn(p, v, r, out)))
+        return
+    }
+    if (s is HStmt.Return) {
+        var v = s.value
+        HExpr? v2 = null
+        if (v != null) {
+            v2 = valueIn(p, v, r, out)
+        }
+        if (r.code < 0 || !r.fin) {
+            out.push(HStmt.Return(v2))
+            return
+        }
+        if (v2 != null) {
+            if (p.retSlot < 0) {
+                p.retSlot = newSlot(p, p.fn.ret)
+            }
+            out.push(HStmt.Eval(setLocal(p.retSlot, v2, p.fn.ret)))
+        }
+        leave(p, RET, r, out)
+        return
+    }
+    if (s is HStmt.Break) {
+        leave(p, BRK, r, out)
+        return
+    }
+    if (s is HStmt.Continue) {
+        leave(p, CONT, r, out)
+        return
+    }
+    if (s is HStmt.Loop) {
+        var r2 = Region { code: r.code, fin: r.fin, loops: r.loops + 1, seen: r.seen }
+        var before = p.leaves
+        HExpr? cond = s.cond
+        [HStmt] body = []
+        var c = s.cond
+        if (c != null && hasThrow(p, c)) {
+            if (r.code < 0) {
+                cond = topValue(p, c, r2)
+            } else {
+                cond = null
+                var cv = linear(p, c, r2, body)
+                body.push(HStmt.If(hexpr(HKind.Unary(HUnOp.Not, cv), T_BOOL), [HStmt.Break], []))
+            }
+        }
+        for x in lowerStmts(p, s.body, r2) {
+            body.push(x)
+        }
+        var step = lowerStmts(p, s.step, r2)
+        out.push(HStmt.Loop(cond, body, step))
+        if (r.code >= 0 && p.leaves > before) {
+            out.push(HStmt.If(hexpr(HKind.Binary(HBinOp.ICmp(Cmp.Ne), local(r.code, T_INT), hint(0)), T_BOOL), [HStmt.Break], []))
+        }
+        return
+    }
+    out.push(s)
+}
+
+/** `try { body } catch ...`: the body runs once in a loop it can leave early; then the matching `catch` runs. */
+fun lowerTry(p: ExcPass, exSlot: int, body: [HStmt], handler: [HStmt], r: Region, out: [HStmt]) {
+    var code = newSlot(p, T_INT)
+    out.push(HStmt.Eval(setLocal(code, hint(0), T_INT)))
+    var r2 = Region { code: code, fin: r.fin, loops: 0, seen: [false, false, false, false, false] }
+    var b2 = lowerStmts(p, body, r2)
+    b2.push(HStmt.Break)
+    out.push(HStmt.Loop(null, b2, []))
+    if (r2.seen[EXC]) {
+        var et = p.fn.locals[exSlot]
+        [HStmt] h = [HStmt.Eval(setLocal(exSlot, rt("ExcTake", [], et), et))]
+        for x in lowerStmts(p, handler, r) {
+            h.push(x)
+        }
+        out.push(HStmt.If(isCode(code, EXC), h, []))
+    }
+    passOn(p, code, r2, r, out)
+}
+
+/** `finally`: runs however the code before it ended, then carries on the way that code was leaving. */
+fun lowerFin(p: ExcPass, inner: [HStmt], fin: [HStmt], r: Region, out: [HStmt]) {
+    var code = newSlot(p, T_INT)
+    out.push(HStmt.Eval(setLocal(code, hint(0), T_INT)))
+    var r2 = Region { code: code, fin: true, loops: 0, seen: [false, false, false, false, false] }
+    var b2 = lowerStmts(p, inner, r2)
+    b2.push(HStmt.Break)
+    out.push(HStmt.Loop(null, b2, []))
+    var save = -1
+    if (r2.seen[EXC]) {
+        save = newSlot(p, p.excTy)
+        out.push(HStmt.If(isCode(code, EXC), [HStmt.Eval(setLocal(save, rt("ExcTake", [], p.excTy), p.excTy))], []))
+    }
+    for x in lowerStmts(p, fin, r) {
+        out.push(x)
+    }
+    if (save >= 0) {
+        [HStmt] again = [HStmt.Eval(rt("ExcRethrow", [local(save, p.excTy)], T_VOID))]
+        leave(p, EXC, r, again)
+        out.push(HStmt.If(isCode(code, EXC), again, []))
+    }
+    passOn(p, code, r2, r, out)
+}
+
+/** After a region ends, continues the `return`, `break` or `continue` that left it. */
+fun passOn(p: ExcPass, code: int, inner: Region, r: Region, out: [HStmt]) {
+    for kind in [RET, BRK, CONT] {
+        if (inner.seen[kind]) {
+            [HStmt] then = []
+            leave(p, kind, r, then)
+            out.push(HStmt.If(isCode(code, kind), then, []))
+        }
+    }
+}
+
+/** Expression `e` in region `r`, with any statements it needs first added to `out`. */
+fun valueIn(p: ExcPass, e: HExpr, r: Region, out: [HStmt]): HExpr {
+    if (!hasThrow(p, e)) {
+        return e
+    }
+    if (r.code < 0) {
+        return topValue(p, e, r)
+    }
+    return linear(p, e, r, out)
+}
+
+/** At a function's top, each call that can throw is followed, inside the expression, by a check that returns. */
+fun topValue(p: ExcPass, e: HExpr, r: Region): HExpr {
+    if (!hasThrow(p, e)) {
+        return e
+    }
+    var k = e.kind
+    if (k is HKind.Seq) {
+        var stmts = lowerStmts(p, k.stmts, r)
+        return hexpr(HKind.Seq(stmts, topValue(p, k.value, r)), e.ty)
+    }
+    [HExpr] kids = []
+    for i in 0..kidCount(e) {
+        kids.push(topValue(p, kidAt(e, i), r))
+    }
+    var e2 = withKids(e, kids)
+    if (!throwsHere(p, e)) {
+        return e2
+    }
+    [HStmt] then = []
+    leave(p, EXC, r, then)
+    if (e.ty == T_VOID) {
+        return hexpr(HKind.Seq([HStmt.Eval(e2), HStmt.If(pending(), then, [])], hexpr(HKind.Int(0), T_VOID)), T_VOID)
+    }
+    var t = newSlot(p, e.ty)
+    return hexpr(HKind.Seq([HStmt.Eval(setLocal(t, e2, e.ty)), HStmt.If(pending(), then, [])], local(t, e.ty)), e.ty)
+}
+
+/** Whether `e` gives the same value wherever it is evaluated in a statement. */
+fun stable(e: HExpr): bool {
+    var k = e.kind
+    return k is HKind.Local || k is HKind.Int || k is HKind.Float || k is HKind.Bool || k is HKind.Str || k is HKind.Null || k is HKind.TypeId || k is HKind.LocId || k is HKind.FuncRef
+}
+
+/** The parts of `e` with the ones up to the last part that can throw evaluated first, in order, into `out`. */
+fun partsIn(p: ExcPass, e: HExpr, r: Region, out: [HStmt]): [HExpr] {
+    var n = kidCount(e)
+    var last = -1
+    for i in 0..n {
+        if (hasThrow(p, kidAt(e, i))) {
+            last = i
+        }
+    }
+    [HExpr] kids = []
+    for i in 0..n {
+        var x = kidAt(e, i)
+        if (i < last) {
+            var v = linear(p, x, r, out)
+            if (!stable(v) && v.ty != T_VOID) {
+                var t = newSlot(p, v.ty)
+                out.push(HStmt.Eval(setLocal(t, v, v.ty)))
+                v = local(t, v.ty)
+            }
+            kids.push(v)
+        } else if (i == last) {
+            kids.push(linear(p, x, r, out))
+        } else {
+            kids.push(x)
+        }
+    }
+    return kids
+}
+
+/** Inside a `try` body: `e` as statements in `out` that check for an exception after each call that can throw. */
+fun linear(p: ExcPass, e: HExpr, r: Region, out: [HStmt]): HExpr {
+    if (!hasThrow(p, e)) {
+        return e
+    }
+    var k = e.kind
+    if (k is HKind.Seq) {
+        for s in k.stmts {
+            lowerStmt(p, s, r, out)
+        }
+        return linear(p, k.value, r, out)
+    }
+    if ((k is HKind.And || k is HKind.Or) && hasThrow(p, kidAt(e, 1))) {
+        var t = newSlot(p, T_BOOL)
+        out.push(HStmt.Eval(setLocal(t, linear(p, kidAt(e, 0), r, out), T_BOOL)))
+        [HStmt] rest = []
+        var rv = linear(p, kidAt(e, 1), r, rest)
+        rest.push(HStmt.Eval(setLocal(t, rv, T_BOOL)))
+        var test = local(t, T_BOOL)
+        if (k is HKind.Or) {
+            test = hexpr(HKind.Unary(HUnOp.Not, test), T_BOOL)
+        }
+        out.push(HStmt.If(test, rest, []))
+        return local(t, T_BOOL)
+    }
+    var e2 = withKids(e, partsIn(p, e, r, out))
+    if (!throwsHere(p, e)) {
+        return e2
+    }
+    if (e.ty == T_VOID) {
+        out.push(HStmt.Eval(e2))
+        checkAfter(p, r, out)
+        return hexpr(HKind.Int(0), T_VOID)
+    }
+    var t = newSlot(p, e.ty)
+    out.push(HStmt.Eval(setLocal(t, e2, e.ty)))
+    checkAfter(p, r, out)
+    return local(t, e.ty)
+}
+
+/** `e` with its parts (in the order of `kidAt`) replaced by `kids`. */
+fun withKids(e: HExpr, kids: [HExpr]): HExpr {
+    var k = e.kind
+    var t = e.ty
+    if (len(kids) == 0) {
+        return e
+    }
+    if (k is HKind.SetLocal) {
+        return hexpr(HKind.SetLocal(k.slot, kids[0]), t)
+    }
+    if (k is HKind.SetGlobal) {
+        return hexpr(HKind.SetGlobal(k.id, kids[0]), t)
+    }
+    if (k is HKind.GetField) {
+        return hexpr(HKind.GetField(kids[0], k.index), t)
+    }
+    if (k is HKind.Seq) {
+        return hexpr(HKind.Seq(k.stmts, kids[0]), t)
+    }
+    if (k is HKind.Release) {
+        return hexpr(HKind.Release(kids[0]), t)
+    }
+    if (k is HKind.Retain) {
+        return hexpr(HKind.Retain(kids[0]), t)
+    }
+    if (k is HKind.Unary) {
+        return hexpr(HKind.Unary(k.op, kids[0]), t)
+    }
+    if (k is HKind.Conv) {
+        return hexpr(HKind.Conv(k.conv, kids[0]), t)
+    }
+    if (k is HKind.ArrLen) {
+        return hexpr(HKind.ArrLen(kids[0]), t)
+    }
+    if (k is HKind.BoxVal) {
+        return hexpr(HKind.BoxVal(kids[0]), t)
+    }
+    if (k is HKind.Binary) {
+        return hexpr(HKind.Binary(k.op, kids[0], kids[1]), t)
+    }
+    if (k is HKind.And) {
+        return hexpr(HKind.And(kids[0], kids[1]), t)
+    }
+    if (k is HKind.Or) {
+        return hexpr(HKind.Or(kids[0], kids[1]), t)
+    }
+    if (k is HKind.Index) {
+        return hexpr(HKind.Index(kids[0], kids[1], k.loc), t)
+    }
+    if (k is HKind.SetField) {
+        return hexpr(HKind.SetField(kids[0], k.index, kids[1]), t)
+    }
+    if (k is HKind.SetIndex) {
+        return hexpr(HKind.SetIndex(kids[0], kids[1], kids[2], k.loc), t)
+    }
+    if (k is HKind.Call) {
+        return hexpr(HKind.Call(k.func, kids), t)
+    }
+    if (k is HKind.Rt) {
+        return hexpr(HKind.Rt(k.name, kids), t)
+    }
+    if (k is HKind.NewStruct) {
+        return hexpr(HKind.NewStruct(k.ty, kids), t)
+    }
+    if (k is HKind.CallIface) {
+        return hexpr(HKind.CallIface(k.slot, kids), t)
+    }
+    if (k is HKind.Spawn) {
+        return hexpr(HKind.Spawn(k.func, kids), t)
+    }
+    if (k is HKind.NewArray) {
+        return hexpr(HKind.NewArray(k.ty, kids), t)
+    }
+    if (k is HKind.CallIndirect) {
+        return hexpr(HKind.CallIndirect(kids[0], slice(kids, 1, len(kids))), t)
+    }
+    return e
+}

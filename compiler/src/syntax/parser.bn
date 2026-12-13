@@ -1551,6 +1551,16 @@ def struct Parser(toks: [Token]) {
         return ok
     }
 
+    /** Whether the token after a `throw` starts the value it throws, which makes the `throw` a statement. */
+    fun throwValueNext(): bool {
+        var n = peekAt(1)
+        if (n.nl) {
+            return false
+        }
+        var k = n.kind
+        return k == Kind.Ident || k == Kind.Str || k == Kind.Template || k == Kind.Int || k == Kind.Float || k == Kind.Null || k == Kind.True || k == Kind.False || k == Kind.Await
+    }
+
     fun stmt(): Stmt? {
         var start = spanOf(peek())
         var t = peek()
@@ -1621,6 +1631,19 @@ def struct Parser(toks: [Token]) {
                 return null
             }
             kind = StmtKind.Unsafe(b)
+        } else if (t.kind == Kind.Ident && t.text == "throw" && throwValueNext()) {
+            advance()
+            var value = expr()
+            if (value == null) {
+                return null
+            }
+            endStmt()
+            kind = StmtKind.Throw(value)
+        } else if (t.kind == Kind.Ident && t.text == "try" && peekAt(1).kind == Kind.LBrace && !peekAt(1).nl) {
+            kind = tryStmt()
+            if (kind == null) {
+                return null
+            }
         } else if (t.kind == Kind.Ident && t.text == "asm" && t.value == 1) {
             kind = asmStmt()
             if (kind == null) {
@@ -1676,6 +1699,53 @@ def struct Parser(toks: [Token]) {
             return null
         }
         return Stmt { kind: kind, span: join(start, prevSpan()) }
+    }
+
+    fun tryStmt(): StmtKind? {
+        var tryTok = spanOf(advance())
+        var body = block()
+        if (body == null) {
+            return null
+        }
+        [CatchClause] catches = []
+        Block? fin = null
+        while (at(Kind.Ident) && peek().text == "catch") {
+            var start = spanOf(advance())
+            Ident? name = null
+            TypeExpr? cty = null
+            if (eat(Kind.LParen)) {
+                name = ident("exception name")
+                if (name == null) {
+                    return null
+                }
+                if (eat(Kind.Colon)) {
+                    cty = ty()
+                    if (cty == null) {
+                        return null
+                    }
+                }
+                if (expect(Kind.RParen, "`)`") == null) {
+                    return null
+                }
+            }
+            var b = block()
+            if (b == null) {
+                return null
+            }
+            catches.push(CatchClause { name: name, ty: cty, body: b, span: join(start, prevSpan()) })
+        }
+        if (at(Kind.Ident) && peek().text == "finally" && peekAt(1).kind == Kind.LBrace) {
+            advance()
+            fin = block()
+            if (fin == null) {
+                return null
+            }
+        }
+        if (len(catches) == 0 && fin == null) {
+            err(tryTok, "`try` needs a `catch` or a `finally` block after it")
+            return null
+        }
+        return StmtKind.Try(body, catches, fin)
     }
 
     fun asmStmt(): StmtKind? {

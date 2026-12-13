@@ -447,7 +447,7 @@ priv def struct Gen(c: Checker, p: HProgram) {
             HKind.CallIndirect(callee, xs) => indirect(callee, xs)
             HKind.CallIface(slot, xs) => "$ci($I${slot}, ${args(xs)})"
             HKind.Rt(name, xs) => rtCallJs(name, xs)
-            HKind.Spawn(func, xs) => "({v: f${func}(${args(xs)})})"
+            HKind.Spawn(func, xs) => "$R.Spawned(f${func}(${args(xs)}))"
             HKind.FuncRef(func) => "f${func}"
             HKind.NewStruct(ty, xs) => "$rec(${ty}, [${args(xs)}])"
             HKind.GetField(obj, index) => "${expr(obj)}[${index + 1}]"

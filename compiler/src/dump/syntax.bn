@@ -406,6 +406,33 @@ def struct Writer() {
                 close()
             }
             StmtKind.Import(paths) => imports(label, paths)
+            StmtKind.Throw(v) => {
+                open(label, "Throw ${s}")
+                expr("", v)
+                close()
+            }
+            StmtKind.Try(b, catches, fin) => {
+                open(label, "Try ${s}")
+                block("body", b)
+                for cc in catches {
+                    var n = ""
+                    var cn = cc.name
+                    if (cn != null) {
+                        n = " ${id(cn)}"
+                    }
+                    open("catch", "Catch${n} ${sp(cc.span)}")
+                    var ct = cc.ty
+                    if (ct != null) {
+                        ty("type", ct)
+                    }
+                    block("body", cc.body)
+                    close()
+                }
+                if (fin != null) {
+                    block("finally", fin)
+                }
+                close()
+            }
             StmtKind.Unsafe(b) => {
                 open(label, "Unsafe ${s}")
                 block("", b)

@@ -1,0 +1,249 @@
+def struct ParseError(message: string, line: int) : Exception(message) {}
+
+fun parse(s: string): int {
+    if (s == "") {
+        throw new ParseError("empty", 3)
+    }
+    if (!isInt(s)) {
+        throw new Exception("not a number: ${s}")
+    }
+    return toInt(s)
+}
+
+fun total(xs: [string]): int {
+    var t = 0
+    for x in xs {
+        t += parse(x)
+    }
+    return t
+}
+
+fun mainA() {
+    print(total(["1", "2", "3"]))
+    try {
+        print(total(["1", "x", "3"]))
+        print("not reached")
+    } catch (e: ParseError) {
+        print("parse error at ${e.line}: ${e.message}")
+    } catch (e) {
+        print("other: ${e.message}")
+    }
+    try {
+        print(parse(""))
+    } catch (e: ParseError) {
+        print("parse error at ${e.line}: ${e.message}")
+    } finally {
+        print("finally")
+    }
+    for i in 0..5 {
+        try {
+            if (i == 1) {
+                continue
+            }
+            if (i == 3) {
+                break
+            }
+            print("i=${i}")
+        } finally {
+            print("fin ${i}")
+        }
+    }
+    print(early())
+}
+
+fun early(): string {
+    try {
+        return "from try"
+    } finally {
+        print("early finally")
+    }
+}
+
+def struct NotFound(message: string, key: string) : Exception(message) {}
+def struct Fatal(message: string) : Exception(message) {}
+
+def interface Source {
+    fun get(key: string): string
+}
+
+def struct MapSource(data: {string: string}) :: Source {
+    fun get(key: string): string {
+        var v = data[key]
+        if (v == null) {
+            throw new NotFound("missing ${key}", key)
+        }
+        return v
+    }
+}
+
+def struct Box(items: [string]) {
+    fun at(i: int): string {
+        if (i >= len(items)) {
+            throw new Exception("index ${i} out of range")
+        }
+        return items[i]
+    }
+}
+
+def value Pt {
+    int x
+    int y
+}
+
+fun mkPt(n: int): Pt {
+    if (n < 0) {
+        throw new Exception("negative")
+    }
+    return Pt { x: n, y: n * 2 }
+}
+
+fun check(n: int): bool {
+    if (n == 13) {
+        throw new Fatal("unlucky")
+    }
+    return n > 5
+}
+
+fun join3(a: string, b: string, c: string): string {
+    return a + "-" + b + "-" + c
+}
+
+fun counted(xs: [int]): int {
+    var n = 0
+    var i = 0
+    while (check(xs[i])) {
+        n += 1
+        i += 1
+    }
+    return n
+}
+
+async fun work(n: int): int {
+    if (n == 2) {
+        throw new Exception("task ${n} failed")
+    }
+    return n * 10
+}
+
+fun wrap(s: Source, k: string): string {
+    try {
+        return s.get(k)
+    } catch (e: NotFound) {
+        throw new Fatal("wrapped: ${e.message}")
+    }
+}
+
+fun main() {
+    mainA()
+    var src: Source = new MapSource({ a: "1", b: "2" })
+    try {
+        print(join3(src.get("a"), src.get("b"), src.get("c")))
+    } catch (e: NotFound) {
+        print("not found: ${e.key}")
+    }
+    try {
+        print(wrap(src, "a"))
+        print(wrap(src, "z"))
+    } catch (e: Fatal) {
+        print("fatal: ${e.message}")
+    }
+    var box = new Box(["p", "q"])
+    try {
+        var s = box.at(0) + box.at(1) + box.at(2)
+        print(s)
+    } catch (e) {
+        print("caught: ${e.message}")
+    }
+    try {
+        var ok = check(1) || check(13)
+        print("ok ${ok}")
+    } catch (e: Fatal) {
+        print("short circuit reached 13: ${e.message}")
+    }
+    try {
+        var ok = check(9) || check(13)
+        print("or skipped: ${ok}")
+    } catch (e) {
+        print("wrong")
+    }
+    try {
+        var p = mkPt(4)
+        print("${p.x} ${p.y}")
+        var q = mkPt(-1)
+        print("${q.x}")
+    } catch (e) {
+        print("value: ${e.message}")
+    }
+    try {
+        print(counted([9, 8, 13, 1]))
+    } catch (e) {
+        print("while cond: ${e.message}")
+    }
+    print(counted([9, 8, 2]))
+    var f = fun(x: int): int {
+        if (x > 2) {
+            throw new Exception("lambda ${x}")
+        }
+        return x
+    }
+    try {
+        for i in 0..5 {
+            print("f ${f(i)}")
+        }
+    } catch (e) {
+        print("lambda: ${e.message}")
+    }
+    try {
+        try {
+            throw new NotFound("inner", "k")
+        } catch (e: Fatal) {
+            print("wrong")
+        } finally {
+            print("inner finally")
+        }
+    } catch (e: NotFound) {
+        print("outer got ${e.message}")
+    }
+    try {
+        try {
+            throw new Fatal("first")
+        } catch (e) {
+            print("rethrowing ${e.message}")
+            throw e
+        }
+    } catch (e: Fatal) {
+        print("rethrown ${e.message}")
+    }
+    try {
+        try {
+            throw new Fatal("a")
+        } finally {
+            throw new Fatal("from finally")
+        }
+    } catch (e) {
+        print("replaced: ${e.message}")
+    }
+    var futs = [work(1), work(2), work(3)]
+    for fu in futs {
+        try {
+            print(await fu)
+        } catch (e) {
+            print("await: ${e.message}")
+        }
+    }
+    var total = 0
+    for i in 0..10 {
+        try {
+            if (i % 3 == 0) {
+                throw new Exception("skip")
+            }
+            total += i
+        } catch {
+            total += 100
+        }
+    }
+    print(total)
+    var e2 = new Exception("plain value")
+    print(e2.message)
+    print(e2 is Exception)
+}

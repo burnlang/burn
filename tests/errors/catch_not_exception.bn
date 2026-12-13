@@ -1,0 +1,7 @@
+fun g() {
+    try {
+        print(1)
+    } catch (e: string) {
+        print(2)
+    }
+}

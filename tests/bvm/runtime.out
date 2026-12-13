@@ -141,3 +141,8 @@ ref_get            3
 ref_set            4
 map_add_int        5
 arr_repeat         2
+exc_throw          2
+exc_pending        0
+exc_take           0
+exc_uncaught       0
+exc_rethrow        1

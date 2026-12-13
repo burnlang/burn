@@ -55,6 +55,9 @@ pub fun importLinks(loaded: Loaded, root: int): [Link] {
     var m = loaded.modules[root]
     [Link] out = []
     for imp in m.imports {
+        if (imp.implicit) {
+            continue
+        }
         var f = loaded.files[loaded.modules[imp.target].file]
         var span = SrcSpan { file: m.file, start: imp.start, end: imp.end }
         var p = f.path

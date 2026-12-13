@@ -13,6 +13,7 @@ import "stmt.bn"
 import "structs.bn"
 import "types.bn"
 import "../lower/borrow.bn"
+import "../lower/exceptions.bn"
 
 pub def type HGlobal {
     string name
@@ -748,7 +749,7 @@ fun checkNoStd(c: Checker) {
         }
         for r in m.imports {
             var target = c.loaded.modules[r.target]
-            if (startsWith(target.key, "std:")) {
+            if (startsWith(target.key, "std:") && !r.implicit) {
                 var d = c.errorDiag(SrcSpan { file: m.file, start: r.start, end: r.end }, "`std/${substring(target.key, 4)}` is part of the standard library")
                 d.diag.helps.push(NO_STD_HELP)
                 c.emit(d)
@@ -934,7 +935,7 @@ fun checkWith(c: Checker): CheckResult {
     checkNoStd(c)
     HProgram? program = null
     if (!anyErrors(loaded.diags) && !anyErrors(c.diags)) {
-        program = buildProgram(c)
+        program = lowerExceptions(c, buildProgram(c))
     }
     return CheckResult { checker: c, program: program, diags: dedupDiags(sortDiags(c.diags)) }
 }

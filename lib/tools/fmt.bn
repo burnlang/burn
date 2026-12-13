@@ -14,7 +14,7 @@ priv def type Tok {
 }
 
 priv var KEYWORDS_SPACE = [
-    "if", "while", "for", "return", "else", "import", "fun", "var", "const", "def", "pub", "priv", "async", "await", "in", "is", "as", "static", "match"
+    "if", "while", "for", "return", "else", "import", "fun", "var", "const", "def", "pub", "priv", "async", "await", "in", "is", "as", "static", "match", "catch", "throw"
 ]
 
 priv var TWO_CHAR_OPS = ["==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<", ">>", "=>", "..", "->", "!!", "::", "??"]

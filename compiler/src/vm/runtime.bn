@@ -148,6 +148,11 @@ pub fun runtimeSymbols(): {string: string} {
     out["RefSet"] = "ref_set"
     out["MapAddInt"] = "map_add_int"
     out["ArrRepeat"] = "arr_repeat"
+    out["ExcThrow"] = "exc_throw"
+    out["ExcPending"] = "exc_pending"
+    out["ExcTake"] = "exc_take"
+    out["ExcUncaught"] = "exc_uncaught"
+    out["ExcRethrow"] = "exc_rethrow"
     out["ValueSet"] = "value_set"
     return out
 }
