@@ -1,0 +1,136 @@
+/**
+ * Leveled logging to standard error.
+ *
+ * Messages below the current level are dropped. The level starts at `info`, or at the level named by the
+ * `BURN_LOG` environment variable (`debug`, `info`, `warn`, `error` or `off`).
+ */
+
+priv var logLevel = -1
+priv var logTimes = false
+
+priv fun levelNumber(name: string): int {
+    var n = lower(name)
+    if (n == "debug") {
+        return 0
+    }
+    if (n == "info") {
+        return 1
+    }
+    if (n == "warn" || n == "warning") {
+        return 2
+    }
+    if (n == "error") {
+        return 3
+    }
+    if (n == "off" || n == "none") {
+        return 4
+    }
+    return -1
+}
+
+priv fun currentLevel(): int {
+    if (logLevel < 0) {
+        logLevel = levelNumber(env("BURN_LOG"))
+        if (logLevel < 0) {
+            logLevel = 1
+        }
+    }
+    return logLevel
+}
+
+priv fun emit(level: int, tag: string, message: string) {
+    if (level < currentLevel()) {
+        return
+    }
+    var line = "[" + tag + "] " + message
+    if (logTimes) {
+        line = toString(nowMs()) + " " + line
+    }
+    eprint(line)
+}
+
+/**
+ * Writes log messages to standard error, with a level in front.
+ *
+ * @example
+ *     Log.info("listening on port 8080")   // [INFO] listening on port 8080
+ */
+pub def static struct Log {
+    /**
+     * Sets the lowest level that is written.
+     *
+     * @param name `debug`, `info`, `warn`, `error` or `off`
+     * @return `false` if the name is not a level, which leaves the level unchanged
+     * @since 26.1
+     */
+    static fun setLevel(name: string): bool {
+        var n = levelNumber(name)
+        if (n < 0) {
+            return false
+        }
+        logLevel = n
+        return true
+    }
+
+    /**
+     * Turns a millisecond timestamp in front of every message on or off.
+     *
+     * @param on whether to write timestamps
+     * @since 26.1
+     */
+    static fun showTimes(on: bool) {
+        logTimes = on
+    }
+
+    /**
+     * Reports whether messages of a level are written.
+     *
+     * @param name the level
+     * @return `true` if they are
+     * @since 26.1
+     */
+    static fun enabled(name: string): bool {
+        var n = levelNumber(name)
+        return n >= 0 && n >= currentLevel()
+    }
+
+    /**
+     * Writes a message for debugging, hidden unless the level is `debug`.
+     *
+     * @param message the message
+     * @since 26.1
+     */
+    static fun debug(message: string) {
+        emit(0, "DEBUG", message)
+    }
+
+    /**
+     * Writes an informational message.
+     *
+     * @param message the message
+     * @since 26.1
+     */
+    static fun info(message: string) {
+        emit(1, "INFO", message)
+    }
+
+    /**
+     * Writes a warning.
+     *
+     * @param message the message
+     * @since 26.1
+     */
+    static fun warn(message: string) {
+        emit(2, "WARN", message)
+    }
+
+    /**
+     * Writes an error message. It does not stop the program.
+     *
+     * @param message the message
+     * @since 26.1
+     */
+    static fun error(message: string) {
+        emit(3, "ERROR", message)
+    }
+}

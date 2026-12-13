@@ -1109,6 +1109,10 @@ pub def struct Checker(loaded: Loaded) {
         return loaded.files[mods[mi].file].name
     }
 
+    fun isStdModule(mi: int): bool {
+        return loaded.modules[mi].isStd
+    }
+
     fun inLocalScope(module: int): bool {
         return localImports > 0 && len(fx) > 0 && module == curModule()
     }
@@ -1274,17 +1278,33 @@ pub def struct Checker(loaded: Loaded) {
             return own
         }
         ValEntry? found = null
+        ValEntry? fromStd = null
+        [string] stdNames = []
         for imp in importsOf(module) {
             var e = mods[imp].values[name]
             if (e != null && e.vis != Vis.Priv) {
-                found = e
-                ambiguous.push(moduleName(imp))
+                if (isStdModule(imp)) {
+                    fromStd = e
+                    stdNames.push(moduleName(imp))
+                } else {
+                    found = e
+                    ambiguous.push(moduleName(imp))
+                }
             }
         }
         if (len(ambiguous) > 1) {
             return null
         }
-        return found
+        if (found != null) {
+            return found
+        }
+        for n in stdNames {
+            ambiguous.push(n)
+        }
+        if (len(ambiguous) > 1) {
+            return null
+        }
+        return fromStd
     }
 
     fun typeTable(module: int, which: int): {string: TypeEntry} {
@@ -1311,17 +1331,33 @@ pub def struct Checker(loaded: Loaded) {
             return own
         }
         TypeEntry? found = null
+        TypeEntry? fromStd = null
+        [string] stdNames = []
         for imp in importsOf(module) {
             var e = typeTable(imp, which)[name]
             if (e != null && e.vis != Vis.Priv) {
-                found = e
-                ambiguous.push(moduleName(imp))
+                if (isStdModule(imp)) {
+                    fromStd = e
+                    stdNames.push(moduleName(imp))
+                } else {
+                    found = e
+                    ambiguous.push(moduleName(imp))
+                }
             }
         }
         if (len(ambiguous) > 1) {
             return null
         }
-        return found
+        if (found != null) {
+            return found
+        }
+        for n in stdNames {
+            ambiguous.push(n)
+        }
+        if (len(ambiguous) > 1) {
+            return null
+        }
+        return fromStd
     }
 
     fun isPrivateElsewhere(module: int, name: string): bool {

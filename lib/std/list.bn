@@ -500,3 +500,221 @@ pub fun fill<T>(value: T, n: int): [T] {
     }
     return out
 }
+
+/**
+ * Maps every item to an array and joins the arrays.
+ *
+ * @param items the items
+ * @param f the function that gives the values for one item
+ * @return all values, in order
+ * @since 26.1
+ * @example
+ *     flatMap([1, 2], fun(n: int): [int] { return [n, n * 10] })  // [1, 10, 2, 20]
+ */
+pub fun flatMap<T, U>(items: [T], f: fun(T): [U]): [U] {
+    var out: [U] = []
+    for item in items {
+        for v in f(item) {
+            out.push(v)
+        }
+    }
+    return out
+}
+
+/**
+ * Takes items from the start while they pass a test.
+ *
+ * @param items the items
+ * @param test the condition
+ * @return the items before the first one that fails the test
+ * @since 26.1
+ * @example
+ *     takeWhile([1, 2, 5, 1], fun(n: int): bool { return n < 3 })  // [1, 2]
+ */
+pub fun takeWhile<T>(items: [T], test: fun(T): bool): [T] {
+    var out: [T] = []
+    for item in items {
+        if (!test(item)) {
+            break
+        }
+        out.push(item)
+    }
+    return out
+}
+
+/**
+ * Skips items from the start while they pass a test.
+ *
+ * @param items the items
+ * @param test the condition
+ * @return the items from the first one that fails the test on
+ * @since 26.1
+ * @example
+ *     dropWhile([1, 2, 5, 1], fun(n: int): bool { return n < 3 })  // [5, 1]
+ */
+pub fun dropWhile<T>(items: [T], test: fun(T): bool): [T] {
+    var i = 0
+    while (i < len(items) && test(items[i])) {
+        i += 1
+    }
+    return slice(items, i, len(items))
+}
+
+/**
+ * Finds the last item that passes a test.
+ *
+ * @param items the items
+ * @param test the condition
+ * @return the last matching item, or `null`
+ * @since 26.1
+ * @example
+ *     findLast([1, 4, 6, 7], fun(n: int): bool { return n % 2 == 0 })  // 6
+ */
+pub fun findLast<T>(items: [T], test: fun(T): bool): T? {
+    var i = len(items) - 1
+    while (i >= 0) {
+        if (test(items[i])) {
+            return items[i]
+        }
+        i -= 1
+    }
+    return null
+}
+
+/**
+ * Lists every run of consecutive items of a given size.
+ *
+ * @param items the items
+ * @param size the length of each window, `1` or more
+ * @return the windows, each a new array; none if there are fewer than `size` items
+ * @since 26.1
+ * @example
+ *     windows([1, 2, 3, 4], 2)  // [[1, 2], [2, 3], [3, 4]]
+ */
+pub fun windows<T>(items: [T], size: int): [[T]] {
+    var out: [[T]] = []
+    if (size < 1) {
+        return out
+    }
+    var i = 0
+    while (i + size <= len(items)) {
+        out.push(slice(items, i, i + size))
+        i += 1
+    }
+    return out
+}
+
+/**
+ * Keeps the first item for every key.
+ *
+ * @param items the items
+ * @param key the function that gives an item's key; keys must be strings, ints, bools or enums
+ * @return the items whose key was not seen before, in order
+ * @see unique
+ * @since 26.1
+ * @example
+ *     distinctBy(["apple", "avocado", "banana"], fun(s: string): string { return s[0] })  // ["apple", "banana"]
+ */
+pub fun distinctBy<T, K>(items: [T], key: fun(T): K): [T] {
+    var seen: {K: bool} = {}
+    var out: [T] = []
+    for item in items {
+        var k = key(item)
+        if (!has(seen, k)) {
+            seen[k] = true
+            out.push(item)
+        }
+    }
+    return out
+}
+
+/**
+ * Makes a map from each item's key to the item.
+ *
+ * @param items the items
+ * @param key the function that gives an item's key; keys must be strings, ints, bools or enums
+ * @return the map; for equal keys the last item wins
+ * @see groupBy
+ * @since 26.1
+ * @example
+ *     associateBy(["ada", "lin"], fun(s: string): int { return len(s) })  // {3: "lin"}
+ */
+pub fun associateBy<T, K>(items: [T], key: fun(T): K): {K: T} {
+    var out: {K: T} = {}
+    for item in items {
+        out[key(item)] = item
+    }
+    return out
+}
+
+/**
+ * Adds up a number for every item.
+ *
+ * @param items the items
+ * @param f the function that gives an item's number
+ * @return the sum, `0` for no items
+ * @since 26.1
+ * @example
+ *     sumBy(["a", "bcd"], fun(s: string): int { return len(s) })  // 4
+ */
+pub fun sumBy<T>(items: [T], f: fun(T): int): int {
+    var total = 0
+    for item in items {
+        total += f(item)
+    }
+    return total
+}
+
+/**
+ * Finds a value in a sorted array of ints by halving the range.
+ *
+ * @param items ints in ascending order
+ * @param value the int to find
+ * @return a position of `value`, or `-1` if it is not there
+ * @since 26.1
+ * @example
+ *     binarySearch([1, 3, 5, 7], 5)  // 2
+ */
+pub fun binarySearch(items: [int], value: int): int {
+    var lo = 0
+    var hi = len(items) - 1
+    while (lo <= hi) {
+        var mid = lo + (hi - lo) / 2
+        var v = items[mid]
+        if (v == value) {
+            return mid
+        }
+        if (v < value) {
+            lo = mid + 1
+        } else {
+            hi = mid - 1
+        }
+    }
+    return -1
+}
+
+/**
+ * Makes a copy of an array with every item moved some places to the left, wrapping around.
+ *
+ * @param items the items
+ * @param n how many places to move; negative moves to the right
+ * @return the rotated copy
+ * @since 26.1
+ * @example
+ *     rotate([1, 2, 3, 4], 1)  // [2, 3, 4, 1]
+ */
+pub fun rotate<T>(items: [T], n: int): [T] {
+    var size = len(items)
+    if (size == 0) {
+        return []
+    }
+    var k = n % size
+    if (k < 0) {
+        k += size
+    }
+    var out = slice(items, k, size)
+    for v in slice(items, 0, k) {
+        out.push(v)
+    }
+    return out
+}

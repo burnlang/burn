@@ -116,36 +116,52 @@ pub fun countOf(text: string, part: string): int {
  * Splits text into lines.
  *
  * Both `\n` and `\r\n` line endings are recognized. A line break at the
- * end of the text gives an empty last line.
+ * end of the text ends the last line and does not start an empty one, so
+ * text with and without a final line break gives the same lines, and an
+ * empty text has no lines.
  *
  * @param text the text to split
  * @return the lines, without their line endings
  * @since 26.1
  * @example
- *     lines("one\r\ntwo\nthree")  // ["one", "two", "three"]
+ *     lines("one\r\ntwo\nthree\n")  // ["one", "two", "three"]
+ *     lines("a\n\nb")              // ["a", "", "b"]
  */
 pub fun lines(text: string): [string] {
-    return split(replace(text, "\r\n", "\n"), "\n")
+    var parts = split(replace(text, "\r\n", "\n"), "\n")
+    if (len(parts) > 0 && len(parts[len(parts) - 1]) == 0) {
+        pop(parts)
+    }
+    return parts
 }
 
 /**
- * Splits text into words separated by spaces.
+ * Splits text into words separated by whitespace.
  *
- * Runs of spaces are treated as one separator. Only the space character
- * separates words; tabs and line breaks do not.
+ * Spaces, tabs, line breaks and other whitespace characters separate
+ * words, and runs of them count as one separator.
  *
  * @param text the text to split
  * @return the non-empty words
  * @since 26.1
  * @example
- *     words("  the quick  fox ")  // ["the", "quick", "fox"]
+ *     words("  the quick\tbrown\nfox ")  // ["the", "quick", "brown", "fox"]
  */
 pub fun words(text: string): [string] {
     var out: [string] = []
-    for w in split(text, " ") {
-        if (len(w) > 0) {
-            push(out, w)
+    var word = ""
+    for ch in text {
+        if (isWhitespace(ch)) {
+            if (len(word) > 0) {
+                push(out, word)
+                word = ""
+            }
+        } else {
+            word += ch
         }
+    }
+    if (len(word) > 0) {
+        push(out, word)
     }
     return out
 }
@@ -199,4 +215,428 @@ pub fun isAlpha(text: string): bool {
         }
     }
     return true
+}
+
+/**
+ * Removes whitespace from the start of text.
+ *
+ * @param text the text
+ * @return the text without leading spaces, tabs and line breaks
+ * @see trimEnd
+ * @since 26.1
+ * @example
+ *     trimStart("  hi ")  // "hi "
+ */
+pub fun trimStart(text: string): string {
+    var n = len(text)
+    var i = 0
+    while (i < n && isWhitespace(text[i])) {
+        i += 1
+    }
+    return substring(text, i, n)
+}
+
+/**
+ * Removes whitespace from the end of text.
+ *
+ * @param text the text
+ * @return the text without trailing spaces, tabs and line breaks
+ * @see trimStart
+ * @since 26.1
+ * @example
+ *     trimEnd("  hi ")  // "  hi"
+ */
+pub fun trimEnd(text: string): string {
+    var n = len(text)
+    while (n > 0 && isWhitespace(text[n - 1])) {
+        n -= 1
+    }
+    return substring(text, 0, n)
+}
+
+/**
+ * Removes a prefix if text starts with it.
+ *
+ * @param text the text
+ * @param prefix the part to remove
+ * @return the text without the prefix, or the text unchanged
+ * @since 26.1
+ * @example
+ *     removePrefix("v1.2", "v")  // "1.2"
+ */
+pub fun removePrefix(text: string, prefix: string): string {
+    if (startsWith(text, prefix)) {
+        return substring(text, len(prefix), len(text))
+    }
+    return text
+}
+
+/**
+ * Removes a suffix if text ends with it.
+ *
+ * @param text the text
+ * @param suffix the part to remove
+ * @return the text without the suffix, or the text unchanged
+ * @since 26.1
+ * @example
+ *     removeSuffix("main.bn", ".bn")  // "main"
+ */
+pub fun removeSuffix(text: string, suffix: string): string {
+    if (endsWith(text, suffix)) {
+        return substring(text, 0, len(text) - len(suffix))
+    }
+    return text
+}
+
+/**
+ * Finds the last place where a part occurs in text.
+ *
+ * @param text the text to search
+ * @param part the text to look for
+ * @return the character position of the last occurrence, or `-1`
+ * @since 26.1
+ * @example
+ *     lastIndexOf("a/b/c", "/")  // 3
+ */
+pub fun lastIndexOf(text: string, part: string): int {
+    var m = len(part)
+    var i = len(text) - m
+    while (i >= 0) {
+        if (substring(text, i, i + m) == part) {
+            return i
+        }
+        i -= 1
+    }
+    return -1
+}
+
+/**
+ * Splits text at the first occurrence of a separator.
+ *
+ * @param text the text to split
+ * @param separator where to split
+ * @return the part before and the part after the separator, or `null` if the separator does not occur
+ * @since 26.1
+ * @example
+ *     splitOnce("key=a=b", "=")  // ["key", "a=b"]
+ */
+pub fun splitOnce(text: string, separator: string): [string]? {
+    var at = indexOf(text, separator)
+    if (at < 0) {
+        return null
+    }
+    return [substring(text, 0, at), substring(text, at + len(separator), len(text))]
+}
+
+/**
+ * Centers text in a field of a given width.
+ *
+ * When the padding cannot be split evenly, the extra character goes on the right.
+ *
+ * @param text the text to center
+ * @param width the width of the field in characters
+ * @param fill the character to pad with, usually `" "`
+ * @return the padded text, or the text unchanged if it is already as wide
+ * @since 26.1
+ * @example
+ *     center("hi", 6, "*")  // "**hi**"
+ */
+pub fun center(text: string, width: int, fill: string): string {
+    var n = len(text)
+    if (n >= width || len(fill) == 0) {
+        return text
+    }
+    var left = (width - n) / 2
+    return repeat(fill, left) + text + repeat(fill, width - n - left)
+}
+
+/**
+ * Shortens text to a maximum length, ending it with a marker when it was cut.
+ *
+ * @param text the text to shorten
+ * @param width the maximum length in characters, marker included
+ * @param marker what to end shortened text with, such as `"..."`
+ * @return the text, at most `width` characters long
+ * @since 26.1
+ * @example
+ *     truncate("hello world", 8, "...")  // "hello..."
+ */
+pub fun truncate(text: string, width: int, marker: string): string {
+    if (len(text) <= width) {
+        return text
+    }
+    if (width <= len(marker)) {
+        return substring(marker, 0, max(width, 0))
+    }
+    return substring(text, 0, width - len(marker)) + marker
+}
+
+/**
+ * Breaks text into lines of at most a given width, at spaces.
+ *
+ * Words longer than the width get a line of their own. Line breaks in the text start a new line.
+ *
+ * @param text the text to wrap
+ * @param width the maximum line length in characters
+ * @return the lines
+ * @since 26.1
+ * @example
+ *     wrap("the quick brown fox", 10)  // ["the quick", "brown fox"]
+ */
+pub fun wrap(text: string, width: int): [string] {
+    var out: [string] = []
+    for paragraph in lines(text) {
+        var line = ""
+        for w in words(paragraph) {
+            if (len(line) == 0) {
+                line = w
+            } else if (len(line) + 1 + len(w) <= width) {
+                line += " " + w
+            } else {
+                push(out, line)
+                line = w
+            }
+        }
+        push(out, line)
+    }
+    return out
+}
+
+priv fun wordParts(text: string): [string] {
+    var out: [string] = []
+    var word = ""
+    var prevLower = false
+    for ch in text {
+        if (isAlphanumeric(ch)) {
+            var isUpperCh = ch != lower(ch)
+            if (isUpperCh && prevLower && len(word) > 0) {
+                push(out, lower(word))
+                word = ""
+            }
+            word += ch
+            prevLower = !isUpperCh
+        } else {
+            if (len(word) > 0) {
+                push(out, lower(word))
+                word = ""
+            }
+            prevLower = false
+        }
+    }
+    if (len(word) > 0) {
+        push(out, lower(word))
+    }
+    return out
+}
+
+/**
+ * Writes the words of text in camelCase.
+ *
+ * Words are separated by anything that is not a letter or digit, and by a change from a lowercase to an uppercase
+ * letter.
+ *
+ * @param text the text
+ * @return the words joined, each but the first capitalized
+ * @since 26.1
+ * @example
+ *     toCamelCase("user_id value")  // "userIdValue"
+ */
+pub fun toCamelCase(text: string): string {
+    var out = ""
+    for i, w in wordParts(text) {
+        if (i == 0) {
+            out += w
+        } else {
+            out += capitalize(w)
+        }
+    }
+    return out
+}
+
+/**
+ * Writes the words of text in snake_case.
+ *
+ * @param text the text
+ * @return the words in lowercase, joined with `_`
+ * @see toCamelCase
+ * @since 26.1
+ * @example
+ *     toSnakeCase("userIdValue")  // "user_id_value"
+ */
+pub fun toSnakeCase(text: string): string {
+    return join(wordParts(text), "_")
+}
+
+/**
+ * Writes the words of text in kebab-case.
+ *
+ * @param text the text
+ * @return the words in lowercase, joined with `-`
+ * @see toCamelCase
+ * @since 26.1
+ * @example
+ *     toKebabCase("User ID value")  // "user-id-value"
+ */
+pub fun toKebabCase(text: string): string {
+    return join(wordParts(text), "-")
+}
+
+/**
+ * Capitalizes every word of text.
+ *
+ * @param text the text
+ * @return the text with the first letter of every word in uppercase
+ * @since 26.1
+ * @example
+ *     toTitleCase("the old man")  // "The Old Man"
+ */
+pub fun toTitleCase(text: string): string {
+    var out = ""
+    var start = true
+    for ch in text {
+        if (isWhitespace(ch)) {
+            start = true
+            out += ch
+        } else if (start) {
+            out += upper(ch)
+            start = false
+        } else {
+            out += ch
+        }
+    }
+    return out
+}
+
+/**
+ * Counts the single-character edits (insertions, deletions, substitutions) that turn one text into another.
+ *
+ * Useful to suggest the closest of several names.
+ *
+ * @param a the first text
+ * @param b the second text
+ * @return the Levenshtein distance
+ * @since 26.1
+ * @example
+ *     editDistance("kitten", "sitting")  // 3
+ */
+pub fun editDistance(a: string, b: string): int {
+    var n = len(b)
+    var prev: [int] = []
+    for j in 0..n + 1 {
+        push(prev, j)
+    }
+    var i = 0
+    for ca in a {
+        i += 1
+        var cur: [int] = [i]
+        var j = 0
+        for cb in b {
+            j += 1
+            var cost = 1
+            if (ca == cb) {
+                cost = 0
+            }
+            push(cur, min(min(prev[j] + 1, cur[j - 1] + 1), prev[j - 1] + cost))
+        }
+        prev = cur
+    }
+    return prev[n]
+}
+
+/**
+ * Writes a number with a fixed number of digits after the decimal point.
+ *
+ * @param value the number
+ * @param decimals how many digits to write after the point, `0` or more
+ * @return the number rounded to that many decimals
+ * @since 26.1
+ * @example
+ *     formatFloat(3.14159, 2)  // "3.14"
+ *     formatFloat(2.0, 3)      // "2.000"
+ */
+pub fun formatFloat(value: float, decimals: int): string {
+    if (value != value) {
+        return "NaN"
+    }
+    var sign = ""
+    var x = value
+    if (x < 0.0) {
+        sign = "-"
+        x = -x
+    }
+    var scale = 1.0
+    for _ in 0..decimals {
+        scale *= 10.0
+    }
+    var scaled = round(x * scale)
+    if (scaled > 9007199254740992.0) {
+        return sign + str(x)
+    }
+    var digits = str(toInt(scaled))
+    if (decimals <= 0) {
+        if (digits == "0") {
+            return "0"
+        }
+        return sign + digits
+    }
+    while (len(digits) <= decimals) {
+        digits = "0" + digits
+    }
+    var whole = substring(digits, 0, len(digits) - decimals)
+    var frac = substring(digits, len(digits) - decimals, len(digits))
+    if (toInt(scaled) == 0) {
+        sign = ""
+    }
+    return sign + whole + "." + frac
+}
+
+/**
+ * Writes an integer with a separator between groups of three digits.
+ *
+ * @param n the number
+ * @param separator what to put between the groups, such as `","` or `"_"`
+ * @return the grouped number
+ * @since 26.1
+ * @example
+ *     groupDigits(1234567, ",")  // "1,234,567"
+ */
+pub fun groupDigits(n: int, separator: string): string {
+    var digits = str(n)
+    var sign = ""
+    if (startsWith(digits, "-")) {
+        sign = "-"
+        digits = substring(digits, 1, len(digits))
+    }
+    var out = ""
+    var count = len(digits)
+    for i, ch in digits {
+        if (i > 0 && (count - i) % 3 == 0) {
+            out += separator
+        }
+        out += ch
+    }
+    return sign + out
+}
+
+/**
+ * Writes a number of bytes in the largest unit that keeps it at 1 or more: B, KB, MB, GB or TB (powers of 1024).
+ *
+ * @param bytes the number of bytes
+ * @return the size with one decimal, such as `"1.5 MB"`; plain bytes have none
+ * @since 26.1
+ * @example
+ *     formatBytes(1536)  // "1.5 KB"
+ */
+pub fun formatBytes(bytes: int): string {
+    var units = ["B", "KB", "MB", "GB", "TB"]
+    var size = toFloat(bytes)
+    var u = 0
+    while ((size >= 1024.0 || size <= -1024.0) && u < len(units) - 1) {
+        size /= 1024.0
+        u += 1
+    }
+    if (u == 0) {
+        return "${bytes} B"
+    }
+    return "${formatFloat(size, 1)} ${units[u]}"
 }

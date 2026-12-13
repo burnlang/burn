@@ -1,0 +1,40 @@
+import "std/hash"
+import "std/url"
+import "std/cli"
+import "std/log"
+import "std/maps"
+
+fun main() {
+    print(sha256(""))
+    print(sha256("abc"))
+    print(sha256("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"))
+    print(sha256(repeat("a", 1000)))
+    print(crc32(bytes("123456789")), crc32(bytes("")))
+    print(fnv1a(""), fnv1a("a"), fnv1a("foobar"))
+    var u = parseUrl("HTTPS://user:pw@Example.com:8080/a/b%20c?x=1&y=two+words#top")!!
+    print(u.scheme, u.user, u.host, u.port, u.path, u.query, u.fragment)
+    print(formatUrl(u))
+    var v = parseUrl("http://[::1]/x")!!
+    print(v.host, v.port, v.path)
+    print(parseUrl("ftp://h:abc/") == null, parseUrl("/just/a/path?q")!!.path, parseUrl("//cdn.example.com/lib.js")!!.host)
+    print(parseQuery("?q=burn+lang&page=2&flag&e=%C3%A9"))
+    print(buildQuery({"q": "burn lang", "x": "a&b"}))
+    var cli = new Cli("wc", "Counts words.")
+    cli.flag("lines", "l", "count lines")
+    cli.flag("quiet", "q", "say less")
+    cli.option("min", "m", "shortest word", "1")
+    cli.option("out", "o", "output file", "")
+    cli.positional("files", "files to read")
+    var a = cli.tryParse(["-lq", "a.txt", "--min=3", "-oout.txt", "--", "-b"])
+    print(a.flag("lines"), a.flag("quiet"), a.option("min"), a.intOption("min"), a.option("out"), a.positionals, a.error, a.helpWanted)
+    var b = cli.tryParse(["--min", "x", "f"])
+    print(b.flag("lines"), b.option("min"), b.intOption("min"), b.positionals)
+    print(cli.tryParse(["--nope"]).error, cli.tryParse(["-z"]).error, cli.tryParse(["--min"]).error, cli.tryParse(["--lines=1"]).error, cli.tryParse(["-h"]).helpWanted)
+    write(cli.help())
+    print(Log.enabled("debug"), Log.enabled("info"), Log.setLevel("bogus"), Log.setLevel("error"), Log.enabled("warn"))
+    Log.warn("hidden")
+    var m = {"a": 1, "b": 2, "c": 3}
+    print(mapValues(m, fun(x: int): string { return "#" + x }))
+    print(filterMap(m, fun(k: string, x: int): bool { return x != 2 }))
+    print(merge(m, {"b": 20, "d": 4}), invert(m), countBy(["x", "y", "x"]), sortedKeys({"b": 1, "a": 2}))
+}

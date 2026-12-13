@@ -1,0 +1,32 @@
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1
+41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3
+3421780262 0
+14695981039346656037 12638187200555641996 9625390261332436968
+https user:pw example.com 8080 /a/b%20c x=1&y=two+words top
+https://user:pw@example.com:8080/a/b%20c?x=1&y=two+words#top
+[::1] -1 /x
+true /just/a/path cdn.example.com
+{"q": "burn lang", "page": "2", "flag": "", "e": "é"}
+q=burn%20lang&x=a%26b
+true true 3 3 out.txt ["a.txt", "-b"] null false
+false x null ["f"]
+unknown option `--nope` unknown option `-z` `--min` needs a value `--lines` takes no value true
+usage: wc [options] <files>...
+
+Counts words.
+
+arguments:
+  <files>               files to read
+
+options:
+  -l, --lines           count lines
+  -q, --quiet           say less
+  -m, --min <value>     shortest word (default: 1)
+  -o, --out <value>     output file
+  -h, --help            show this help
+false true false true false
+{"a": "#1", "b": "#2", "c": "#3"}
+{"a": 1, "c": 3}
+{"a": 1, "b": 20, "c": 3, "d": 4} {1: "a", 2: "b", 3: "c"} {"x": 2, "y": 1} ["a", "b"]

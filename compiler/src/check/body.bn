@@ -12,6 +12,7 @@ import "init_order.bn"
 import "stmt.bn"
 import "structs.bn"
 import "types.bn"
+import "../lower/borrow.bn"
 
 pub def type HGlobal {
     string name
@@ -614,17 +615,98 @@ fun finishChecking(c: Checker) {
     }
     var i = 0
     while (i < len(c.funcs)) {
-        if (c.funcs[i].state == FnState.Pending) {
+        if (c.funcs[i].state == FnState.Pending && !deferred(c, i)) {
             checkFunc(c, i)
         }
         i += 1
     }
+    checkReachedStd(c)
     checkInitOrder(c)
     var e = mainFunc(c)
     if (e != null) {
         var sym = e.sym
         if (sym is ValSym.Func && len(c.funcs[sym.id].params) > 0) {
             c.error(e.span, "`main` must not take parameters (use `args()` to read command line arguments)")
+        }
+    }
+}
+
+/** Whether checking function `fid` waits until checked code is seen to use it: standard library functions without annotations, which are already known to be correct. */
+fun deferred(c: Checker, fid: int): bool {
+    var f = c.funcs[fid]
+    return f.module != c.loaded.root && c.isStdModule(f.module) && len(f.annotations) == 0
+}
+
+fun reachE(c: Checker, e: HExpr, work: [int]): void {
+    var k = e.kind
+    if (k is HKind.Call) {
+        reachFunc(c, k.func, work)
+    } else if (k is HKind.Spawn) {
+        reachFunc(c, k.func, work)
+    } else if (k is HKind.FuncRef) {
+        reachFunc(c, k.func, work)
+    }
+    for i in 0..kidCount(e) {
+        reachE(c, kidAt(e, i), work)
+    }
+    reachL(c, seqStmts(e), work)
+}
+
+fun reachL(c: Checker, l: [HStmt], work: [int]): void {
+    for s in l {
+        for i in 0..stmtExprCount(s) {
+            reachE(c, stmtExprAt(s, i), work)
+        }
+        for i in 0..subCount(s) {
+            reachL(c, subAt(s, i), work)
+        }
+    }
+}
+
+fun reachFunc(c: Checker, fid: int, work: [int]): void {
+    if (fid >= 0 && fid < len(c.funcs) && c.funcs[fid].state == FnState.Pending) {
+        work.push(fid)
+    }
+}
+
+/**
+ * Checks the standard library functions that checked code calls or refers to, and the ones those use, so that a
+ * program pays only for the parts of a module it uses. Interface implementations are always checked, since a call
+ * through an interface doesn't name them.
+ */
+fun checkReachedStd(c: Checker) {
+    [int] work = []
+    [bool] scanned = []
+    var progress = true
+    while (progress) {
+        progress = false
+        var i = 0
+        while (i < len(c.funcs)) {
+            if (i >= len(scanned)) {
+                scanned.push(false)
+            }
+            if (!scanned[i]) {
+                var h = c.funcs[i].hir
+                if (h != null) {
+                    scanned[i] = true
+                    reachL(c, h.body, work)
+                } else if (c.funcs[i].state == FnState.Pending && !deferred(c, i)) {
+                    work.push(i)
+                }
+            }
+            i += 1
+        }
+        for slot in c.slots {
+            for im in slot.impls {
+                reachFunc(c, im.func, work)
+            }
+        }
+        while (len(work) > 0) {
+            var f = work.pop()
+            if (c.funcs[f].state == FnState.Pending) {
+                checkFunc(c, f)
+                progress = true
+            }
         }
     }
 }

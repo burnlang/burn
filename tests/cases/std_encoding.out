@@ -1,0 +1,24 @@
+4
+["name", "note"]
+["ada", "says \"hi\", ok"]
+["bob", "two\nlines"]
+["", ""]
+[]
+[["a", "b"]]
+ada 9
+bob 
+true
+true
+[]  true
+[Zg==] Zg true
+[Zm8=] Zm8 true
+[Zm9v] Zm9v true
+[Zm9vYg==] Zm9vYg true
+[Zm9vYmE=] Zm9vYmE true
+[Zm9vYmFy] Zm9vYmFy true
+[aMOpbGxvIHfDtnJsZA==] aMOpbGxvIHfDtnJsZA true
+[104, 105] null null
+foobar
+68690a [104, 105, 255] null null
+a%20b%26c%3D%C3%A9~_.-
+a b cé a+b null null

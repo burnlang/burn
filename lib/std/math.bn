@@ -250,4 +250,168 @@ pub def static struct Math {
         }
         return Math.sum(values) / len(values)
     }
+
+    /**
+     * Returns the middle value of a list of numbers.
+     *
+     * @param values the numbers, in any order
+     * @return the middle value, or the mean of the two middle values for an even count; `0.0` for an empty list
+     * @since 26.1
+     * @example
+     *     Math.median([3.0, 1.0, 4.0, 2.0])  // 2.5
+     */
+    static fun median(values: [float]): float {
+        var n = len(values)
+        if (n == 0) {
+            return 0.0
+        }
+        var sorted = copy(values)
+        sort(sorted)
+        if (n % 2 == 1) {
+            return sorted[n / 2]
+        }
+        return (sorted[n / 2 - 1] + sorted[n / 2]) / 2.0
+    }
+
+    /**
+     * Returns the population standard deviation of a list of numbers.
+     *
+     * @param values the numbers
+     * @return how far the numbers spread around their average, `0.0` for fewer than two numbers
+     * @see Math.average
+     * @since 26.1
+     * @example
+     *     Math.stdDev([2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0])  // 2.0
+     */
+    static fun stdDev(values: [float]): float {
+        if (len(values) < 2) {
+            return 0.0
+        }
+        var mean = Math.average(values)
+        var total = 0.0
+        for v in values {
+            total += (v - mean) * (v - mean)
+        }
+        return sqrt(total / len(values))
+    }
+
+    /**
+     * Rounds a number to a number of decimals.
+     *
+     * @param x the number
+     * @param decimals how many digits to keep after the decimal point
+     * @return the rounded number
+     * @since 26.1
+     * @example
+     *     Math.roundTo(3.14159, 2)  // 3.14
+     */
+    static fun roundTo(x: float, decimals: int): float {
+        var scale = pow(10.0, toFloat(decimals))
+        return round(x * scale) / scale
+    }
+
+    /**
+     * Keeps an integer within a range.
+     *
+     * @param x the number
+     * @param low the lower bound
+     * @param high the upper bound
+     * @return `low` if `x` is below the range, `high` if it is above, `x` otherwise
+     * @see Math.clamp
+     * @since 26.1
+     * @example
+     *     Math.clampInt(12, 0, 10)  // 10
+     */
+    static fun clampInt(x: int, low: int, high: int): int {
+        if (x < low) {
+            return low
+        }
+        if (x > high) {
+            return high
+        }
+        return x
+    }
+
+    /**
+     * The remainder of a division that is never negative for a positive divisor, unlike `%`.
+     *
+     * @param a the number to divide
+     * @param b the divisor, not `0`
+     * @return `a` modulo `b`, between `0` and `b - 1` for a positive `b`
+     * @since 26.1
+     * @example
+     *     Math.mod(-1, 5)  // 4
+     */
+    static fun mod(a: int, b: int): int {
+        var r = a % b
+        if (r != 0 && (r < 0) != (b < 0)) {
+            r += b
+        }
+        return r
+    }
+
+    /**
+     * Tells whether a float is NaN ("not a number"), such as the result of `0.0 / 0.0`.
+     *
+     * @param x the number
+     * @return `true` for NaN
+     * @since 26.1
+     * @example
+     *     Math.isNaN(0.0 / 0.0)  // true
+     */
+    static fun isNaN(x: float): bool {
+        return x != x
+    }
+
+    /**
+     * Tells whether a float is an ordinary number: not infinite and not NaN.
+     *
+     * @param x the number
+     * @return `true` unless `x` is infinite or NaN
+     * @since 26.1
+     * @example
+     *     Math.isFinite(1.0 / 0.0)  // false
+     */
+    static fun isFinite(x: float): bool {
+        return x == x && x - x == 0.0
+    }
+
+    /**
+     * Returns the base-2 logarithm.
+     *
+     * @param x the number, greater than `0`
+     * @return the power of 2 that gives `x`
+     * @since 26.1
+     * @example
+     *     Math.log2(8.0)  // 3.0
+     */
+    static fun log2(x: float): float {
+        return log(x) / 0.6931471805599453
+    }
+
+    /**
+     * Raises an integer to a power exactly, unlike `pow`, which works on floats.
+     *
+     * @param base the number
+     * @param exponent the power, `0` or more
+     * @return `base` multiplied by itself `exponent` times; a runtime error if the result does not fit in an `int`
+     * @since 26.1
+     * @example
+     *     Math.powInt(3, 4)  // 81
+     */
+    static fun powInt(base: int, exponent: int): int {
+        var result = 1
+        var b = base
+        var e = exponent
+        while (e > 0) {
+            if (e % 2 == 1) {
+                result *= b
+            }
+            e /= 2
+            if (e > 0) {
+                b *= b
+            }
+        }
+        return result
+    }
 }

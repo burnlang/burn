@@ -1,0 +1,46 @@
+import "std/strings"
+import "std/list"
+import "std/math"
+import "std/collections"
+
+fun main() {
+    print(words("  the quick\tbrown\nfox \r\n jumps"), words(""), words("one"))
+    print(lines("one\r\ntwo\nthree\n"), lines("a\n\nb"), lines(""), lines("\n"), lines("x\n\n"))
+    print("[${trimStart("  hi ")}]", "[${trimEnd("  hi \n")}]")
+    print(removePrefix("v1.2", "v"), removePrefix("1.2", "v"), removeSuffix("main.bn", ".bn"))
+    print(lastIndexOf("a/b/c", "/"), lastIndexOf("abc", "/"), lastIndexOf("é/é//", "/"))
+    print(splitOnce("key=a=b", "="), splitOnce("none", "=") == null)
+    print(center("hi", 6, "*"), center("hi", 7, "-"), center("long", 2, "*"))
+    print(truncate("hello world", 8, "..."), truncate("hi", 8, "..."), truncate("hello", 2, "..."))
+    print(wrap("the quick brown fox jumps over the lazy dog", 10))
+    print(toCamelCase("user_id value"), toSnakeCase("userIdValue"), toKebabCase("User ID value"), toTitleCase("the old  man"))
+    print(editDistance("kitten", "sitting"), editDistance("", "abc"), editDistance("same", "same"))
+    print(formatFloat(3.14159, 2), formatFloat(2.0, 3), formatFloat(-0.004, 2), formatFloat(-1.5, 0), formatFloat(0.125, 2), formatFloat(99.996, 2))
+    print(groupDigits(1234567, ","), groupDigits(-1000, "_"), groupDigits(12, ","))
+    print(formatBytes(512), formatBytes(1536), formatBytes(5 * 1024 * 1024))
+    print(flatMap([1, 2], fun(n: int): [int] { return [n, n * 10] }))
+    print(takeWhile([1, 2, 5, 1], fun(n: int): bool { return n < 3 }), dropWhile([1, 2, 5, 1], fun(n: int): bool { return n < 3 }))
+    print(findLast([1, 4, 6, 7], fun(n: int): bool { return n % 2 == 0 }), windows([1, 2, 3, 4], 2), windows([1], 2))
+    print(distinctBy(["apple", "avocado", "banana"], fun(s: string): string { return s[0] }))
+    print(associateBy(["ada", "lin", "bo"], fun(s: string): int { return len(s) }))
+    print(sumBy(["a", "bcd"], fun(s: string): int { return len(s) }), binarySearch([1, 3, 5, 7], 5), binarySearch([1, 3, 5, 7], 4))
+    print(rotate([1, 2, 3, 4], 1), rotate([1, 2, 3, 4], -1), rotate([1, 2, 3], 7))
+    print(Math.median([3.0, 1.0, 4.0, 2.0]), Math.median([5.0]), Math.stdDev([2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]))
+    print(Math.roundTo(3.14159, 2), Math.clampInt(12, 0, 10), Math.mod(-1, 5), Math.mod(7, 5), Math.isNaN(0.0 / 0.0), Math.isFinite(1.0 / 0.0), Math.isFinite(2.0))
+    print(Math.log2(8.0), Math.powInt(3, 4), Math.powInt(2, 0))
+    var q = new PriorityQueue<int>(fun(a: int, b: int): bool { return a < b })
+    for v in [5, 1, 9, 3, 3, 7, 0] {
+        q.push(v)
+    }
+    print(q.size(), q.peek())
+    var out: [int] = []
+    while (!q.isEmpty()) {
+        out.push(q.pop()!!)
+    }
+    print(out, q.pop() == null)
+    var words2 = new PriorityQueue<string>(fun(a: string, b: string): bool { return len(a) > len(b) })
+    for w in ["a", "ccc", "bb"] {
+        words2.push(w)
+    }
+    print(words2.pop(), words2.pop(), words2.pop())
+}

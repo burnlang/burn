@@ -1,0 +1,247 @@
+/**
+ * Encodes bytes and text as Base64, hexadecimal and URL percent-encoding, and decodes them again.
+ *
+ * Text is encoded as its UTF-8 bytes.
+ */
+
+priv const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+priv const BASE64_URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+priv const HEX = "0123456789abcdef"
+
+priv fun base64With(data: [uint8], alphabet: string, pad: bool): string {
+    var out = ""
+    var n = len(data)
+    var i = 0
+    while (i + 2 < n) {
+        var v = (toInt(data[i]) << 16) | (toInt(data[i + 1]) << 8) | toInt(data[i + 2])
+        out += alphabet[(v >> 18) & 63] + alphabet[(v >> 12) & 63] + alphabet[(v >> 6) & 63] + alphabet[v & 63]
+        i += 3
+    }
+    var rest = n - i
+    if (rest == 1) {
+        var v = toInt(data[i]) << 16
+        out += alphabet[(v >> 18) & 63] + alphabet[(v >> 12) & 63]
+        if (pad) {
+            out += "=="
+        }
+    } else if (rest == 2) {
+        var v = (toInt(data[i]) << 16) | (toInt(data[i + 1]) << 8)
+        out += alphabet[(v >> 18) & 63] + alphabet[(v >> 12) & 63] + alphabet[(v >> 6) & 63]
+        if (pad) {
+            out += "="
+        }
+    }
+    return out
+}
+
+priv fun base64Value(ch: string): int {
+    var c = charCode(ch)
+    if (c >= 65 && c <= 90) {
+        return c - 65
+    }
+    if (c >= 97 && c <= 122) {
+        return c - 71
+    }
+    if (c >= 48 && c <= 57) {
+        return c + 4
+    }
+    if (ch == "+" || ch == "-") {
+        return 62
+    }
+    if (ch == "/" || ch == "_") {
+        return 63
+    }
+    return -1
+}
+
+/**
+ * Encodes bytes as Base64 (RFC 4648), with `=` padding.
+ *
+ * @param data the bytes
+ * @return the Base64 text
+ * @since 26.1
+ * @example
+ *     base64Encode(bytes("hi"))  // "aGk="
+ */
+pub fun base64Encode(data: [uint8]): string {
+    return base64With(data, BASE64, true)
+}
+
+/**
+ * Encodes bytes as URL-safe Base64: `-` and `_` instead of `+` and `/`, and no padding.
+ *
+ * @param data the bytes
+ * @return the Base64 text
+ * @since 26.1
+ * @example
+ *     base64UrlEncode(bytes("hi?"))  // "aGk_"
+ */
+pub fun base64UrlEncode(data: [uint8]): string {
+    return base64With(data, BASE64_URL, false)
+}
+
+/**
+ * Decodes Base64, in the standard or the URL-safe alphabet, with or without padding.
+ *
+ * Whitespace is skipped.
+ *
+ * @param text the Base64 text
+ * @return the bytes, or `null` if the text is not Base64
+ * @since 26.1
+ * @example
+ *     fromBytes(base64Decode("aGk=")!!)  // "hi"
+ */
+pub fun base64Decode(text: string): [uint8]? {
+    var out: [uint8] = []
+    var acc = 0
+    var bits = 0
+    var ended = false
+    for ch in text {
+        if (isWhitespace(ch)) {
+            continue
+        }
+        if (ch == "=") {
+            ended = true
+            continue
+        }
+        if (ended) {
+            return null
+        }
+        var v = base64Value(ch)
+        if (v < 0) {
+            return null
+        }
+        acc = ((acc << 6) | v) & 16777215
+        bits += 6
+        if (bits >= 8) {
+            bits -= 8
+            out.push(((acc >> bits) & 255) as uint8)
+        }
+    }
+    if (bits >= 6) {
+        return null
+    }
+    return out
+}
+
+/**
+ * Encodes bytes as lowercase hexadecimal, two digits per byte.
+ *
+ * @param data the bytes
+ * @return the hex text
+ * @since 26.1
+ * @example
+ *     hexEncode(bytes("hi"))  // "6869"
+ */
+pub fun hexEncode(data: [uint8]): string {
+    var out = ""
+    for b in data {
+        var v = toInt(b)
+        out += HEX[v >> 4] + HEX[v & 15]
+    }
+    return out
+}
+
+priv fun hexValue(ch: string): int {
+    var c = charCode(ch)
+    if (c >= 48 && c <= 57) {
+        return c - 48
+    }
+    if (c >= 97 && c <= 102) {
+        return c - 87
+    }
+    if (c >= 65 && c <= 70) {
+        return c - 55
+    }
+    return -1
+}
+
+/**
+ * Decodes hexadecimal text, in upper- or lowercase.
+ *
+ * @param text the hex text, two digits per byte
+ * @return the bytes, or `null` if the text is not hex or has an odd length
+ * @since 26.1
+ * @example
+ *     hexDecode("6869")  // [104, 105]
+ */
+pub fun hexDecode(text: string): [uint8]? {
+    if (len(text) % 2 != 0) {
+        return null
+    }
+    var out: [uint8] = []
+    var i = 0
+    while (i < len(text)) {
+        var hi = hexValue(text[i])
+        var lo = hexValue(text[i + 1])
+        if (hi < 0 || lo < 0) {
+            return null
+        }
+        out.push((hi * 16 + lo) as uint8)
+        i += 2
+    }
+    return out
+}
+
+/**
+ * Percent-encodes text for a URL query or path segment.
+ *
+ * Letters, digits and `-`, `_`, `.`, `~` stay as they are; every other byte of the UTF-8 text becomes `%XX`.
+ *
+ * @param text the text
+ * @return the encoded text
+ * @since 26.1
+ * @example
+ *     urlEncode("a b&c=é")  // "a%20b%26c%3D%C3%A9"
+ */
+pub fun urlEncode(text: string): string {
+    var out = ""
+    for b in bytes(text) {
+        var c = toInt(b)
+        if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45 || c == 95 || c == 46 || c == 126) {
+            out += fromCharCode(c)
+        } else {
+            out += "%" + upper(HEX[c >> 4] + HEX[c & 15])
+        }
+    }
+    return out
+}
+
+/**
+ * Decodes percent-encoded text, as found in URLs.
+ *
+ * @param text the encoded text
+ * @param plusIsSpace whether `+` stands for a space, as in HTML form data
+ * @return the decoded text, or `null` if a `%` is not followed by two hex digits
+ * @since 26.1
+ * @example
+ *     urlDecode("a%20b+c", true)  // "a b c"
+ */
+pub fun urlDecode(text: string, plusIsSpace: bool): string? {
+    var data = bytes(text)
+    var out: [uint8] = []
+    var i = 0
+    while (i < len(data)) {
+        var c = toInt(data[i])
+        if (c == 37) {
+            if (i + 2 >= len(data)) {
+                return null
+            }
+            var hi = hexValue(fromCharCode(toInt(data[i + 1])))
+            var lo = hexValue(fromCharCode(toInt(data[i + 2])))
+            if (hi < 0 || lo < 0) {
+                return null
+            }
+            out.push((hi * 16 + lo) as uint8)
+            i += 3
+        } else {
+            if (c == 43 && plusIsSpace) {
+                out.push(32 as uint8)
+            } else {
+                out.push(data[i])
+            }
+            i += 1
+        }
+    }
+    return fromBytes(out)
+}

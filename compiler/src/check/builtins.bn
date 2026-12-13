@@ -472,6 +472,9 @@ fun builtinWith(c: Checker, name: string, recv: HExpr?, recvSpan: SrcSpan, args:
         if (k is Ty.Bool || k is Ty.Enum) {
             return retype(h, T_INT)
         }
+        if (k is Ty.Num) {
+            return convertNum(c, h, T_INT, span)
+        }
         if (k is Ty.Any) {
             var l = c.locExpr(span)
             return rt("Cast", [h, tid(h.ty), tid(T_INT), l], T_INT)
@@ -493,6 +496,9 @@ fun builtinWith(c: Checker, name: string, recv: HExpr?, recvSpan: SrcSpan, args:
         }
         if (k is Ty.Float) {
             return h
+        }
+        if (k is Ty.Num) {
+            return convertNum(c, h, T_FLOAT, span)
         }
         return typeErr(c, xs[0], "a string or number", h)
     }
