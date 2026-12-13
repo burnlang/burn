@@ -1318,10 +1318,12 @@ pub unsafe fun typeNameOf(v: int, t: int): int {
         } else {
             name = typeName(tidOf(v))
         }
-    } else if (k == D_INTERFACE) {
+    } else if (k == D_INTERFACE || (k == D_RECORD && v != 0)) {
         name = typeName(tidOf(v))
     } else if (k == D_OPTIONAL && v == 0) {
         name = "null"
+    } else if (k == D_OPTIONAL && (kindOf(descA(t)) == D_RECORD || kindOf(descA(t)) == D_INTERFACE)) {
+        name = typeName(tidOf(v))
     } else if (k == D_OPTIONAL) {
         name = typeName(descA(t))
     } else {

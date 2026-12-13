@@ -435,7 +435,8 @@ pub fun maxBy<T, K>(items: [T], key: fun(T): K): T? {
     }
     var best = items[0]
     var bestKey = key(best)
-    for x in items {
+    for i in 1..len(items) {
+        var x = items[i]
         var k = key(x)
         if k > bestKey {
             best = x
@@ -459,7 +460,8 @@ pub fun minBy<T, K>(items: [T], key: fun(T): K): T? {
     }
     var best = items[0]
     var bestKey = key(best)
-    for x in items {
+    for i in 1..len(items) {
+        var x = items[i]
         var k = key(x)
         if k < bestKey {
             best = x

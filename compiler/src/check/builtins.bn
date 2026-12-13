@@ -1,4 +1,5 @@
 import "../diag/diag.bn"
+import "../project/stdlib.bn"
 import "../syntax/ast.bn"
 import "annotations.bn"
 import "check.bn"
@@ -324,6 +325,16 @@ pub fun stdTypeHome(name: string): string? {
     }
     if (name == "Url") {
         return "url"
+    }
+    return null
+}
+
+/** The `std` module that declares the public top-level function `name`, for a hint when it is used without the import. */
+pub fun stdFunHome(name: string): string? {
+    for m in stdModules() {
+        if (contains(m.src, "\npub fun ${name}(") || contains(m.src, "\npub fun ${name}<")) {
+            return m.name
+        }
     }
     return null
 }

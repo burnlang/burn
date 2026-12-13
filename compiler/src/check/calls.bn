@@ -670,9 +670,10 @@ pub fun methodCall(c: Checker, obj: Expr, name: Ident, args: [Expr], span: SrcSp
             }
         }
     }
+    var home = stdFunHome(name.name)
     if (t == T_ANY) {
         c.errorNote(nspan, "cannot call `${name.name}` on a value of type any", "narrow it with `is` or cast it with `as` first")
-    } else {
+    } else if (home == null || !gateStd(c, c.curModule(), name.name, home, nspan)) {
         c.error(nspan, "${c.show(t)} has no method `${name.name}`")
     }
     evalAll(c, args)

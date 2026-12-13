@@ -1,0 +1,8 @@
+ccc after 3 calls
+     outer check before the inner test
+ok   inner
+FAIL outer
+     expected 2 but got 1
+FAIL child
+FAIL parent of a failing test
+ok   passes

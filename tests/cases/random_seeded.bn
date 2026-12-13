@@ -1,0 +1,7 @@
+import "std/random"
+for s in [0, 1, 2, 3, 42] {
+    seed(s)
+    print("${s}: ${randomInt(1, 1000)} ${randomInt(1, 1000)} ${random()}")
+}
+seed(7)
+print(shuffled([1, 2, 3, 4, 5, 6]))

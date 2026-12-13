@@ -1,0 +1,4 @@
+var p = joinPath("a", "b")
+var xs = [1, 2, 3].map(fun(x: int): int {
+    return x * 2
+})

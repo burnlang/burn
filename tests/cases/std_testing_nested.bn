@@ -1,0 +1,23 @@
+import "std/list"
+import "std/testing"
+
+var calls = 0
+var best = maxBy(["bb", "a", "ccc"], fun(s: string): int {
+    calls += 1
+    return len(s)
+})
+print("${best} after ${calls} calls")
+test("outer", fun() {
+    expect(false, "outer check before the inner test")
+    test("inner", fun() {
+        expect(true, "fine")
+    })
+})
+test("parent of a failing test", fun() {
+    test("child", fun() {
+        expectEqual(1, 2)
+    })
+})
+test("passes", fun() {
+    expect(true, "fine")
+})
