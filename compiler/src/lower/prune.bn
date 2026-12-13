@@ -1,0 +1,87 @@
+import "../check/hir.bn"
+import "../check/check.bn"
+import "../check/body.bn"
+import "borrow.bn"
+
+priv fun pruneE(e: HExpr, live: [bool], work: [int]): void {
+    var k = e.kind
+    if (k is HKind.Call) {
+        mark(k.func, live, work)
+    } else if (k is HKind.Spawn) {
+        mark(k.func, live, work)
+    } else if (k is HKind.FuncRef) {
+        mark(k.func, live, work)
+    }
+    for i in 0..kidCount(e) {
+        pruneE(kidAt(e, i), live, work)
+    }
+    pruneL(seqStmts(e), live, work)
+}
+
+priv fun pruneL(l: [HStmt], live: [bool], work: [int]): void {
+    for s in l {
+        for i in 0..stmtExprCount(s) {
+            pruneE(stmtExprAt(s, i), live, work)
+        }
+        for i in 0..subCount(s) {
+            pruneL(subAt(s, i), live, work)
+        }
+    }
+}
+
+priv fun mark(f: int, live: [bool], work: [int]) {
+    if (f >= 0 && f < len(live) && !live[f]) {
+        live[f] = true
+        work.push(f)
+    }
+}
+
+/**
+ * Empties the bodies of the functions nothing can call, so that inlining, the ownership pass and the code generators
+ * skip them. A program that imports a module only compiles what it uses of it.
+ *
+ * Roots are the program's entry, `main`, top-level code of every module, interface method implementations, and
+ * functions with an `@Export` or mixin annotation.
+ */
+pub fun pruneUnreachable(c: Checker, p: HProgram): [HFunc] {
+    var live = reachableFuncs(c, p)
+    [HFunc] out = []
+    for i, f in p.funcs {
+        if (live[i] || len(f.body) == 0) {
+            out.push(f)
+        } else {
+            out.push(HFunc { name: f.name, params: f.params, locals: f.locals, ret: f.ret, body: [], isAsync: f.isAsync, span: f.span, endLoc: f.endLoc, annotations: f.annotations, external: f.external })
+        }
+    }
+    return out
+}
+
+/** For each function of the program, whether anything can call it; see `pruneUnreachable` for the roots. */
+pub fun reachableFuncs(c: Checker, p: HProgram): [bool] {
+    var n = len(p.funcs)
+    [bool] live = []
+    for i in 0..n {
+        live.push(false)
+    }
+    [int] work = []
+    mark(p.entry, live, work)
+    mark(p.main ?? -1, live, work)
+    for init in p.inits {
+        mark(init.func, live, work)
+    }
+    for slot in c.slots {
+        for im in slot.impls {
+            mark(im.func, live, work)
+        }
+    }
+    for i, f in p.funcs {
+        if (len(f.annotations) > 0) {
+            mark(i, live, work)
+        }
+    }
+    while (len(work) > 0) {
+        var f = work.pop()
+        pruneL(p.funcs[f].body, live, work)
+    }
+    return live
+}

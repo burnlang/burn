@@ -3,6 +3,7 @@ import "../check/check.bn"
 import "../check/body.bn"
 import "../check/hir.bn"
 import "../check/types.bn"
+import "../lower/prune.bn"
 import "../vm/bits.bn"
 import "../vm/compile.bn"
 import "../vm/module.bn"
@@ -173,8 +174,12 @@ priv def struct Gen(c: Checker, p: HProgram) {
             }
             out += "let ${join(gs, ", ")};\n"
         }
+        var live = reachableFuncs(c, p)
         for i in 0..len(p.funcs) {
             var f = p.funcs[i]
+            if (!live[i]) {
+                continue
+            }
             [string] params = []
             for s in 0..f.params {
                 params.push("l${s}")

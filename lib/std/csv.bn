@@ -1,0 +1,132 @@
+/**
+ * Reads and writes CSV (comma-separated values), as described in RFC 4180.
+ *
+ * Fields may be quoted with `"`; a quoted field can contain the separator, line breaks, and `""` for one quote.
+ * Both `\n` and `\r\n` end a row.
+ */
+
+/**
+ * Parses CSV text into rows of fields.
+ *
+ * @param text the CSV text
+ * @param separator the character between fields, usually `","` (or `";"` or `"\t"`)
+ * @return one array of fields per row; a line break at the end of the text does not add an empty row
+ * @since 26.1
+ * @example
+ *     parseCSV("name,score\nada,9\n", ",")  // [["name", "score"], ["ada", "9"]]
+ */
+pub fun parseCSV(text: string, separator: string): [[string]] {
+    var rows: [[string]] = []
+    var row: [string] = []
+    var field = ""
+    var quoted = false
+    var wasQuoted = false
+    var i = 0
+    var n = len(text)
+    while (i < n) {
+        var ch = text[i]
+        if (quoted) {
+            if (ch == "\"") {
+                if (i + 1 < n && text[i + 1] == "\"") {
+                    field += "\""
+                    i += 1
+                } else {
+                    quoted = false
+                }
+            } else {
+                field += ch
+            }
+        } else if (ch == "\"" && len(field) == 0 && !wasQuoted) {
+            quoted = true
+            wasQuoted = true
+        } else if (ch == separator) {
+            row.push(field)
+            field = ""
+            wasQuoted = false
+        } else if (ch == "\n" || ch == "\r") {
+            if (ch == "\r" && i + 1 < n && text[i + 1] == "\n") {
+                i += 1
+            }
+            row.push(field)
+            rows.push(row)
+            row = []
+            field = ""
+            wasQuoted = false
+        } else {
+            field += ch
+        }
+        i += 1
+    }
+    if (len(field) > 0 || len(row) > 0 || wasQuoted) {
+        row.push(field)
+        rows.push(row)
+    }
+    return rows
+}
+
+/**
+ * Parses CSV text whose first row names the columns.
+ *
+ * @param text the CSV text
+ * @param separator the character between fields, usually `","`
+ * @return one map from column name to field per row after the first; missing fields are `""`
+ * @since 26.1
+ * @example
+ *     parseCSVRecords("name,score\nada,9", ",")  // [{"name": "ada", "score": "9"}]
+ */
+pub fun parseCSVRecords(text: string, separator: string): [{string: string}] {
+    var rows = parseCSV(text, separator)
+    var out: [{string: string}] = []
+    if (len(rows) == 0) {
+        return out
+    }
+    var header = rows[0]
+    for r in 1..len(rows) {
+        var row = rows[r]
+        var record: {string: string} = {}
+        for c, name in header {
+            if (c < len(row)) {
+                record[name] = row[c]
+            } else {
+                record[name] = ""
+            }
+        }
+        out.push(record)
+    }
+    return out
+}
+
+priv fun csvField(field: string, separator: string): string {
+    if (contains(field, separator) || contains(field, "\"") || contains(field, "\n") || contains(field, "\r")) {
+        return "\"" + replace(field, "\"", "\"\"") + "\""
+    }
+    return field
+}
+
+/**
+ * Writes rows of fields as CSV text.
+ *
+ * Fields that contain the separator, a quote or a line break are quoted.
+ *
+ * @param rows the rows
+ * @param separator the character between fields, usually `","`
+ * @return the CSV text, every row ended by `\n`
+ * @since 26.1
+ * @example
+ *     toCSV([["a", "b,c"]], ",")  // "a,\"b,c\"\n"
+ */
+pub fun toCSV(rows: [[string]], separator: string): string {
+    var out = ""
+    for row in rows {
+        var first = true
+        for field in row {
+            if (!first) {
+                out += separator
+            }
+            out += csvField(field, separator)
+            first = false
+        }
+        out += "\n"
+    }
+    return out
+}

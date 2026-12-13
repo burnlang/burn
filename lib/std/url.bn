@@ -1,0 +1,171 @@
+import "std/encoding"
+
+/**
+ * Parses and builds URLs and query strings.
+ */
+
+/**
+ * The parts of a URL such as `https://user@example.com:8080/a/b?x=1#top`.
+ *
+ * Parts the URL doesn't have are `""`; `port` is `-1` when the URL names none.
+ */
+pub def type Url {
+    string scheme
+    string user
+    string host
+    int port
+    string path
+    string query
+    string fragment
+}
+
+/**
+ * Splits a URL into its parts.
+ *
+ * Nothing is decoded: use `parseQuery` for the query and `urlDecode` for the path.
+ *
+ * @param text the URL
+ * @return the parts, or `null` if the port is not a number
+ * @since 26.1
+ * @example
+ *     parseUrl("https://example.com:8080/docs?q=1#top")!!.port  // 8080
+ */
+pub fun parseUrl(text: string): Url? {
+    var rest = text
+    var fragment = ""
+    var hashAt = indexOf(rest, "#")
+    if (hashAt >= 0) {
+        fragment = substring(rest, hashAt + 1, len(rest))
+        rest = substring(rest, 0, hashAt)
+    }
+    var query = ""
+    var queryAt = indexOf(rest, "?")
+    if (queryAt >= 0) {
+        query = substring(rest, queryAt + 1, len(rest))
+        rest = substring(rest, 0, queryAt)
+    }
+    var scheme = ""
+    var schemeAt = indexOf(rest, "://")
+    if (schemeAt > 0) {
+        scheme = lower(substring(rest, 0, schemeAt))
+        rest = substring(rest, schemeAt + 3, len(rest))
+    } else if (!startsWith(rest, "//")) {
+        return Url { scheme: "", user: "", host: "", port: -1, path: rest, query: query, fragment: fragment }
+    } else {
+        rest = substring(rest, 2, len(rest))
+    }
+    var path = ""
+    var slashAt = indexOf(rest, "/")
+    if (slashAt >= 0) {
+        path = substring(rest, slashAt, len(rest))
+        rest = substring(rest, 0, slashAt)
+    }
+    var user = ""
+    var atAt = indexOf(rest, "@")
+    if (atAt >= 0) {
+        user = substring(rest, 0, atAt)
+        rest = substring(rest, atAt + 1, len(rest))
+    }
+    var host = rest
+    var port = -1
+    var colonAt = -1
+    for i, ch in rest {
+        if (ch == ":") {
+            colonAt = i
+        } else if (ch == "]") {
+            colonAt = -1
+        }
+    }
+    if (colonAt >= 0) {
+        host = substring(rest, 0, colonAt)
+        var portText = substring(rest, colonAt + 1, len(rest))
+        if (len(portText) > 0) {
+            if (!isInt(portText)) {
+                return null
+            }
+            port = parseInt(portText)
+        }
+    }
+    return Url { scheme: scheme, user: user, host: lower(host), port: port, path: path, query: query, fragment: fragment }
+}
+
+/**
+ * Puts a URL back together from its parts.
+ *
+ * @param u the parts
+ * @return the URL text
+ * @since 26.1
+ */
+pub fun formatUrl(u: Url): string {
+    var out = ""
+    if (len(u.scheme) > 0) {
+        out += u.scheme + "://"
+    } else if (len(u.host) > 0) {
+        out += "//"
+    }
+    if (len(u.user) > 0) {
+        out += u.user + "@"
+    }
+    out += u.host
+    if (u.port >= 0) {
+        out += ":" + u.port
+    }
+    out += u.path
+    if (len(u.query) > 0) {
+        out += "?" + u.query
+    }
+    if (len(u.fragment) > 0) {
+        out += "#" + u.fragment
+    }
+    return out
+}
+
+/**
+ * Decodes a query string such as `q=burn+lang&page=2`.
+ *
+ * `+` counts as a space. A key without `=` gets the value `""`; when a key repeats, the last value wins.
+ *
+ * @param query the query string, with or without a leading `?`
+ * @return the keys and values, decoded
+ * @since 26.1
+ * @example
+ *     parseQuery("q=burn+lang&page=2")  // {"q": "burn lang", "page": "2"}
+ */
+pub fun parseQuery(query: string): {string: string} {
+    var out: {string: string} = {}
+    var q = query
+    if (startsWith(q, "?")) {
+        q = substring(q, 1, len(q))
+    }
+    for part in split(q, "&") {
+        if (len(part) == 0) {
+            continue
+        }
+        var eq = indexOf(part, "=")
+        var key = part
+        var value = ""
+        if (eq >= 0) {
+            key = substring(part, 0, eq)
+            value = substring(part, eq + 1, len(part))
+        }
+        out[urlDecode(key, true) ?? key] = urlDecode(value, true) ?? value
+    }
+    return out
+}
+
+/**
+ * Encodes keys and values as a query string.
+ *
+ * @param params the keys and values, in the order they should appear
+ * @return the query string, without a leading `?`
+ * @since 26.1
+ * @example
+ *     buildQuery({"q": "burn lang", "page": "2"})  // "q=burn%20lang&page=2"
+ */
+pub fun buildQuery(params: {string: string}): string {
+    var parts: [string] = []
+    for k, v in params {
+        parts.push(urlEncode(k) + "=" + urlEncode(v))
+    }
+    return join(parts, "&")
+}

@@ -1,0 +1,157 @@
+/**
+ * Checksums and hashes: SHA-256, CRC-32 and FNV-1a.
+ *
+ * Text is hashed as its UTF-8 bytes. Results are lowercase hex or unsigned integers.
+ * None of these is a password hash: for passwords use a dedicated slow hash.
+ */
+
+priv const SHA_K: [uint32] = [1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221, 3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580, 3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986, 2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895, 666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037, 2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344, 430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779, 1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298]
+
+priv fun rotr(x: uint32, n: uint32): uint32 {
+    return (x >>> n) | (x << (32 - n))
+}
+
+/**
+ * Computes the SHA-256 digest of bytes.
+ *
+ * @param data the bytes
+ * @return the 32-byte digest
+ * @since 26.1
+ */
+pub fun sha256Bytes(data: [uint8]): [uint8] {
+    uint32 h0 = 1779033703
+    uint32 h1 = 3144134277
+    uint32 h2 = 1013904242
+    uint32 h3 = 2773480762
+    uint32 h4 = 1359893119
+    uint32 h5 = 2600822924
+    uint32 h6 = 528734635
+    uint32 h7 = 1541459225
+    var msg = copy(data)
+    var bitLen = len(data) * 8
+    msg.push(128 as uint8)
+    while (len(msg) % 64 != 56) {
+        msg.push(0 as uint8)
+    }
+    for i in 0..8 {
+        msg.push(((bitLen >> (56 - 8 * i)) & 255) as uint8)
+    }
+    var w: [uint32] = []
+    for i in 0..64 {
+        w.push(0 as uint32)
+    }
+    var chunk = 0
+    while (chunk < len(msg)) {
+        for i in 0..16 {
+            var p = chunk + 4 * i
+            w[i] = ((msg[p] as uint32) << 24) | ((msg[p + 1] as uint32) << 16) | ((msg[p + 2] as uint32) << 8) | (msg[p + 3] as uint32)
+        }
+        for i in 16..64 {
+            var x = w[i - 15]
+            var y = w[i - 2]
+            var s0 = rotr(x, 7) ^ rotr(x, 18) ^ (x >>> 3)
+            var s1 = rotr(y, 17) ^ rotr(y, 19) ^ (y >>> 10)
+            w[i] = wrappingAdd(wrappingAdd(w[i - 16], s0), wrappingAdd(w[i - 7], s1))
+        }
+        var a = h0
+        var b = h1
+        var c = h2
+        var d = h3
+        var e = h4
+        var f = h5
+        var g = h6
+        var h = h7
+        for i in 0..64 {
+            var S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)
+            var ch = (e & f) ^ (~e & g)
+            var t1 = wrappingAdd(wrappingAdd(wrappingAdd(h, S1), wrappingAdd(ch, SHA_K[i])), w[i])
+            var S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)
+            var maj = (a & b) ^ (a & c) ^ (b & c)
+            var t2 = wrappingAdd(S0, maj)
+            h = g
+            g = f
+            f = e
+            e = wrappingAdd(d, t1)
+            d = c
+            c = b
+            b = a
+            a = wrappingAdd(t1, t2)
+        }
+        h0 = wrappingAdd(h0, a)
+        h1 = wrappingAdd(h1, b)
+        h2 = wrappingAdd(h2, c)
+        h3 = wrappingAdd(h3, d)
+        h4 = wrappingAdd(h4, e)
+        h5 = wrappingAdd(h5, f)
+        h6 = wrappingAdd(h6, g)
+        h7 = wrappingAdd(h7, h)
+        chunk += 64
+    }
+    var out: [uint8] = []
+    for v in [h0, h1, h2, h3, h4, h5, h6, h7] {
+        out.push(((v >>> 24) & 255) as uint8)
+        out.push(((v >>> 16) & 255) as uint8)
+        out.push(((v >>> 8) & 255) as uint8)
+        out.push((v & 255) as uint8)
+    }
+    return out
+}
+
+/**
+ * Computes the SHA-256 digest of text, as lowercase hex.
+ *
+ * @param text the text
+ * @return 64 hex digits
+ * @since 26.1
+ * @example
+ *     sha256("abc")  // "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+ */
+pub fun sha256(text: string): string {
+    var out = ""
+    for b in sha256Bytes(bytes(text)) {
+        var v = b as int
+        out += "0123456789abcdef"[v >> 4] + "0123456789abcdef"[v & 15]
+    }
+    return out
+}
+
+/**
+ * Computes the CRC-32 checksum of bytes, as used by zip, gzip and PNG.
+ *
+ * @param data the bytes
+ * @return the checksum
+ * @since 26.1
+ * @example
+ *     crc32(bytes("123456789"))  // 3421780262
+ */
+pub fun crc32(data: [uint8]): uint32 {
+    uint32 crc = 4294967295
+    for b in data {
+        crc = crc ^ (b as uint32)
+        for k in 0..8 {
+            if ((crc & 1) != 0) {
+                crc = (crc >>> 1) ^ 3988292384
+            } else {
+                crc = crc >>> 1
+            }
+        }
+    }
+    return ~crc
+}
+
+/**
+ * Computes the 64-bit FNV-1a hash of text: fast and well spread, for hash tables and fingerprints.
+ *
+ * @param text the text
+ * @return the hash
+ * @since 26.1
+ * @example
+ *     fnv1a("a")  // 12638187200555641996
+ */
+pub fun fnv1a(text: string): uint64 {
+    uint64 h = 14695981039346656037
+    for b in bytes(text) {
+        h = wrappingMul(h ^ (b as uint64), 1099511628211)
+    }
+    return h
+}

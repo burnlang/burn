@@ -660,7 +660,7 @@ priv fun cmdRun(rest: [string], opts: Options): int {
         }
         if (file == null && !selection.named()) {
             file = a
-        } else if (!(len(progArgs) == 0 && a == "--" && selection.named())) {
+        } else if (!(len(progArgs) == 0 && a == "--" && (selection.named() || file != null))) {
             progArgs.push(a)
         }
         i += 1

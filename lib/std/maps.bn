@@ -1,0 +1,103 @@
+/**
+ * Helpers for maps: transforming, filtering, merging and grouping.
+ *
+ * Every function returns a new map and keeps the order of the keys it was given.
+ */
+
+/**
+ * Applies a function to every value.
+ *
+ * @param m the map
+ * @param f the function to apply
+ * @return a map with the same keys and the new values
+ * @since 26.1
+ */
+pub fun mapValues<K, V, R>(m: {K: V}, f: fun(V): R): {K: R} {
+    var out: {K: R} = {}
+    for k, v in m {
+        out[k] = f(v)
+    }
+    return out
+}
+
+/**
+ * Keeps the entries for which a test is true.
+ *
+ * @param m the map
+ * @param keep the test, given each key and value
+ * @return a map with the kept entries
+ * @since 26.1
+ */
+pub fun filterMap<K, V>(m: {K: V}, keep: fun(K, V): bool): {K: V} {
+    var out: {K: V} = {}
+    for k, v in m {
+        if (keep(k, v)) {
+            out[k] = v
+        }
+    }
+    return out
+}
+
+/**
+ * Joins two maps; where both have a key, the value from `b` wins.
+ *
+ * @param a the first map
+ * @param b the second map
+ * @return the joined map
+ * @since 26.1
+ */
+pub fun merge<K, V>(a: {K: V}, b: {K: V}): {K: V} {
+    var out: {K: V} = {}
+    for k, v in a {
+        out[k] = v
+    }
+    for k, v in b {
+        out[k] = v
+    }
+    return out
+}
+
+/**
+ * Swaps keys and values; when values repeat, the last key wins.
+ *
+ * @param m the map
+ * @return the swapped map
+ * @since 26.1
+ */
+pub fun invert<K, V>(m: {K: V}): {V: K} {
+    var out: {V: K} = {}
+    for k, v in m {
+        out[v] = k
+    }
+    return out
+}
+
+/**
+ * Counts how often each value appears in an array.
+ *
+ * @param items the array
+ * @return a map from each value to its count, in order of first appearance
+ * @since 26.1
+ * @example
+ *     countBy(["a", "b", "a"])  // {"a": 2, "b": 1}
+ */
+pub fun countBy<T>(items: [T]): {T: int} {
+    var out: {T: int} = {}
+    for x in items {
+        out[x] = (out[x] ?? 0) + 1
+    }
+    return out
+}
+
+/**
+ * Returns the keys of a map in sorted order.
+ *
+ * @param m the map
+ * @return the sorted keys
+ * @since 26.1
+ */
+pub fun sortedKeys<K, V>(m: {K: V}): [K] {
+    var ks = keys(m)
+    sort(ks)
+    return ks
+}

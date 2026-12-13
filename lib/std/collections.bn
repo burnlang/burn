@@ -359,3 +359,109 @@ pub def struct Counter<T>() {
         return len(counts)
     }
 }
+
+/**
+ * A priority queue: values come out smallest first, by a comparison you give.
+ *
+ * Adding and taking take time in proportion to the logarithm of the size (a binary heap).
+ *
+ * @param less tells whether its first value comes out before its second
+ * @since 26.1
+ * @example
+ *     var tasks = new PriorityQueue<int>(fun(a: int, b: int): bool { return a < b })
+ *     tasks.push(5)
+ *     tasks.push(1)
+ *     tasks.push(3)
+ *     print(tasks.pop())  // 1
+ */
+pub def struct PriorityQueue<T>(less: fun(T, T): bool) {
+    [T] heap = []
+
+    /**
+     * Adds a value.
+     *
+     * @param value the value to add
+     */
+    fun push(value: T) {
+        heap.push(value)
+        var i = len(heap) - 1
+        while (i > 0) {
+            var parent = (i - 1) / 2
+            if (!less(heap[i], heap[parent])) {
+                break
+            }
+            var t = heap[i]
+            heap[i] = heap[parent]
+            heap[parent] = t
+            i = parent
+        }
+    }
+
+    /**
+     * Takes the value that comes first.
+     *
+     * @return the smallest value by `less`, or `null` if the queue is empty
+     */
+    fun pop(): T? {
+        var n = len(heap)
+        if (n == 0) {
+            return null
+        }
+        var top = heap[0]
+        var last = pop(heap)
+        n -= 1
+        if (n > 0) {
+            heap[0] = last
+            var i = 0
+            while (true) {
+                var l = 2 * i + 1
+                var r = l + 1
+                var best = i
+                if (l < n && less(heap[l], heap[best])) {
+                    best = l
+                }
+                if (r < n && less(heap[r], heap[best])) {
+                    best = r
+                }
+                if (best == i) {
+                    break
+                }
+                var t = heap[i]
+                heap[i] = heap[best]
+                heap[best] = t
+                i = best
+            }
+        }
+        return top
+    }
+
+    /**
+     * Looks at the value that comes first without taking it.
+     *
+     * @return the smallest value by `less`, or `null` if the queue is empty
+     */
+    fun peek(): T? {
+        if (len(heap) == 0) {
+            return null
+        }
+        return heap[0]
+    }
+
+    /**
+     * Counts the values.
+     *
+     * @return the number of values waiting
+     */
+    fun size(): int {
+        return len(heap)
+    }
+
+    /**
+     * Tells whether the queue has no values.
+     *
+     * @return `true` if it is empty
+     */
+    fun isEmpty(): bool {
+        return len(heap) == 0
+    }
+}

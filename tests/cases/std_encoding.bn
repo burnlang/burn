@@ -1,0 +1,29 @@
+import "std/csv"
+import "std/encoding"
+
+fun main() {
+    var rows = parseCSV("name,note\nada,\"says \"\"hi\"\", ok\"\r\nbob,\"two\nlines\"\n,\n", ",")
+    print(len(rows))
+    for r in rows {
+        print(r)
+    }
+    print(parseCSV("", ","))
+    print(parseCSV("a;b", ";"))
+    var recs = parseCSVRecords("name,score\nada,9\nbob", ",")
+    for r in recs {
+        print(r["name"], r["score"])
+    }
+    var text = toCSV(rows, ",")
+    print(text == "name,note\nada,\"says \"\"hi\"\", ok\"\nbob,\"two\nlines\"\n,\n")
+    print(parseCSV(text, ",") == rows)
+    for s in ["", "f", "fo", "foo", "foob", "fooba", "foobar", "héllo wörld"] {
+        var e = base64Encode(bytes(s))
+        var back = base64Decode(e)
+        print("[" + e + "]", base64UrlEncode(bytes(s)), fromBytes(back!!) == s)
+    }
+    print(base64Decode("aGk"), base64Decode("a$=="), base64Decode("aGk=x"))
+    print(fromBytes(base64Decode("Zm9v\nYmFy")!!))
+    print(hexEncode(bytes("hi\n")), hexDecode("6869FF"), hexDecode("abc"), hexDecode("zz"))
+    print(urlEncode("a b&c=é~_.-"))
+    print(urlDecode("a%20b+c%C3%A9", true), urlDecode("a+b", false), urlDecode("%4", true), urlDecode("%zz", false))
+}

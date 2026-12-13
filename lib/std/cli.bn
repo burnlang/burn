@@ -1,0 +1,280 @@
+import "std/strings"
+
+/**
+ * Parses command line arguments: flags, options with values, and positional arguments, with a generated `--help`.
+ *
+ * @example
+ *     var cli = new Cli("wc", "Counts the words in files.")
+ *     cli.flag("lines", "l", "count lines instead")
+ *     cli.option("min", "m", "skip words shorter than this", "1")
+ *     cli.positional("files", "the files to read")
+ *     var a = cli.parse(args())
+ *     if (a.flag("lines")) { ... }
+ */
+
+priv def type CliSpec {
+    string name
+    string short
+    string help
+    bool takesValue
+    string fallback
+}
+
+/**
+ * The result of parsing: which flags were given, the option values, and the remaining arguments.
+ */
+pub def struct CliArgs {
+    {string: bool} flags = {}
+    {string: string} options = {}
+    [string] positionals = []
+    string? error = null
+    bool helpWanted = false
+
+    /**
+     * Reports whether a flag was given.
+     *
+     * @param name the flag's long name
+     * @return `true` if it was given
+     * @since 26.1
+     */
+    fun flag(name: string): bool {
+        return flags[name] ?? false
+    }
+
+    /**
+     * Returns an option's value: the given one, or its default.
+     *
+     * @param name the option's long name
+     * @return the value
+     * @since 26.1
+     */
+    fun option(name: string): string {
+        return options[name] ?? ""
+    }
+
+    /**
+     * Returns an option's value as an integer.
+     *
+     * @param name the option's long name
+     * @return the value, or `null` if it is not an integer
+     * @since 26.1
+     */
+    fun intOption(name: string): int? {
+        var v = option(name)
+        if (!isInt(v)) {
+            return null
+        }
+        return parseInt(v)
+    }
+}
+
+/**
+ * Describes a program's command line and parses it.
+ */
+pub def struct Cli(name: string, about: string) {
+    [CliSpec] specs = []
+    [string] positionalNames = []
+    [string] positionalHelp = []
+
+    /**
+     * Adds a flag: `--name` or `-s`, on or off.
+     *
+     * @param name the long name, used as `--name`
+     * @param short a one-letter short name used as `-s`, or `""` for none
+     * @param help one line for `--help`
+     * @since 26.1
+     */
+    fun flag(name: string, short: string, help: string) {
+        specs.push(CliSpec { name: name, short: short, help: help, takesValue: false, fallback: "" })
+    }
+
+    /**
+     * Adds an option that takes a value: `--name value`, `--name=value`, `-s value` or `-svalue`.
+     *
+     * @param name the long name
+     * @param short a one-letter short name, or `""` for none
+     * @param help one line for `--help`
+     * @param fallback the value when the option isn't given
+     * @since 26.1
+     */
+    fun option(name: string, short: string, help: string, fallback: string) {
+        specs.push(CliSpec { name: name, short: short, help: help, takesValue: true, fallback: fallback })
+    }
+
+    /**
+     * Names a positional argument, for `--help`.
+     *
+     * Positional arguments are not checked: all of them end up in `positionals`.
+     *
+     * @param name the name shown in the usage line
+     * @param help one line for `--help`
+     * @since 26.1
+     */
+    fun positional(name: string, help: string) {
+        positionalNames.push(name)
+        positionalHelp.push(help)
+    }
+
+    /**
+     * Returns the help text: a usage line, the description, the arguments and the options.
+     *
+     * @return the help text
+     * @since 26.1
+     */
+    fun help(): string {
+        var out = "usage: " + name
+        if (len(specs) > 0) {
+            out += " [options]"
+        }
+        for p in positionalNames {
+            out += " <" + p + ">..."
+        }
+        out += "\n"
+        if (len(about) > 0) {
+            out += "\n" + about + "\n"
+        }
+        if (len(positionalNames) > 0) {
+            out += "\narguments:\n"
+            for i, p in positionalNames {
+                out += "  " + padRight("<" + p + ">", 22, " ") + positionalHelp[i] + "\n"
+            }
+        }
+        out += "\noptions:\n"
+        for s in specs {
+            var left = "    "
+            if (len(s.short) > 0) {
+                left = "-" + s.short + ", "
+            }
+            left += "--" + s.name
+            if (s.takesValue) {
+                left += " <value>"
+            }
+            var line = "  " + padRight(left, 22, " ") + s.help
+            if (s.takesValue && len(s.fallback) > 0) {
+                line += " (default: " + s.fallback + ")"
+            }
+            out += line + "\n"
+        }
+        out += "  " + padRight("-h, --help", 22, " ") + "show this help\n"
+        return out
+    }
+
+    priv fun find(long: string, short: string): CliSpec? {
+        for s in specs {
+            if ((len(long) > 0 && s.name == long) || (len(short) > 0 && s.short == short)) {
+                return s
+            }
+        }
+        return null
+    }
+
+    /**
+     * Parses arguments without printing or exiting.
+     *
+     * @param argv the arguments, usually `args()`
+     * @return the result; `error` says what was wrong, and `helpWanted` is set for `-h` or `--help`
+     * @since 26.1
+     */
+    fun tryParse(argv: [string]): CliArgs {
+        var out = new CliArgs()
+        for s in specs {
+            if (s.takesValue) {
+                out.options[s.name] = s.fallback
+            }
+        }
+        var i = 0
+        var onlyPositional = false
+        while (i < len(argv)) {
+            var a = argv[i]
+            i += 1
+            if (onlyPositional || a == "-" || !startsWith(a, "-")) {
+                out.positionals.push(a)
+                continue
+            }
+            if (a == "--") {
+                onlyPositional = true
+                continue
+            }
+            if (a == "-h" || a == "--help") {
+                out.helpWanted = true
+                continue
+            }
+            if (startsWith(a, "--")) {
+                var body = substring(a, 2, len(a))
+                var value: string? = null
+                var eq = indexOf(body, "=")
+                if (eq >= 0) {
+                    value = substring(body, eq + 1, len(body))
+                    body = substring(body, 0, eq)
+                }
+                var spec = find(body, "")
+                if (spec == null) {
+                    out.error = "unknown option `--" + body + "`"
+                    return out
+                }
+                if (!spec.takesValue) {
+                    if (value != null) {
+                        out.error = "`--" + body + "` takes no value"
+                        return out
+                    }
+                    out.flags[spec.name] = true
+                } else if (value != null) {
+                    out.options[spec.name] = value
+                } else if (i < len(argv)) {
+                    out.options[spec.name] = argv[i]
+                    i += 1
+                } else {
+                    out.error = "`--" + body + "` needs a value"
+                    return out
+                }
+                continue
+            }
+            var j = 1
+            while (j < len(a)) {
+                var letter = a[j]
+                var spec = find("", letter)
+                if (spec == null) {
+                    out.error = "unknown option `-" + letter + "`"
+                    return out
+                }
+                if (!spec.takesValue) {
+                    out.flags[spec.name] = true
+                    j += 1
+                    continue
+                }
+                if (j + 1 < len(a)) {
+                    out.options[spec.name] = substring(a, j + 1, len(a))
+                } else if (i < len(argv)) {
+                    out.options[spec.name] = argv[i]
+                    i += 1
+                } else {
+                    out.error = "`-" + letter + "` needs a value"
+                    return out
+                }
+                break
+            }
+        }
+        return out
+    }
+
+    /**
+     * Parses arguments. With `-h` or `--help` it prints the help and exits with code 0; on a mistake it prints the
+     * error and the usage to standard error and exits with code 2.
+     *
+     * @param argv the arguments, usually `args()`
+     * @return the result
+     * @since 26.1
+     */
+    fun parse(argv: [string]): CliArgs {
+        var out = tryParse(argv)
+        if (out.error != null) {
+            eprint(name + ": " + out.error!! + "\n" + "try `" + name + " --help`")
+            exit(2)
+        }
+        if (out.helpWanted) {
+            write(help())
+            exit(0)
+        }
+        return out
+    }
+}
