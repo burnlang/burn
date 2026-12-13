@@ -8,6 +8,7 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Tools to cross-compile and run arm64 executables
@@ -34,6 +35,7 @@ jobs:
   apple-silicon:
     name: Native executables on Apple silicon
     runs-on: macos-15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Build the toolchain
@@ -50,6 +52,7 @@ jobs:
   windows-build:
     name: Build the Windows toolchain
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: mingw-w64, the C compiler for Windows
@@ -69,6 +72,7 @@ jobs:
     name: Burn on Windows
     needs: windows-build
     runs-on: windows-latest
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
@@ -122,6 +126,7 @@ jobs:
   bootstrap:
     name: The Burn compiler builds itself from the seed
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: The C compiler assembles the seed, which builds compiler/src until it is stable
