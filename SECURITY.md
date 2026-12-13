@@ -2,13 +2,14 @@
 
 ## Supported versions
 
-Burn is still experimental (`26.1.0-experimental-N`). Security fixes go into `master` and ship in the next release.
-Older releases are not patched, so update with `burnup update` to get a fix.
+Security fixes go into `master` and ship as a patch release of the newest stable release (`26.1.1`, `26.1.2`, …).
+Update with `burnup update` to get a fix.
 
 | Version | Gets security fixes |
 | --- | --- |
 | `master` | yes |
-| the latest `26.1.0-experimental` release | yes, through the next release |
+| the newest stable release (`26.1.x`) | yes, as patch releases |
+| `-experimental-N` pre-releases | no; move to the stable release |
 | older releases | no |
 
 This policy also covers the other repositories of the [burnlang](https://github.com/burnlang) organization: burnup,
