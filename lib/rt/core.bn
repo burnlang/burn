@@ -84,7 +84,7 @@ pub unsafe fun argsValue(): int {
 
 @Extern("burn_print")
 pub unsafe fun printLine(s: int): int {
-    var n = ld64(s + STR_LEN)
+    var n = ld32(s + STR_LEN)
     var tmp = zalloc(n + 1)
     cMemcpy(tmp, s + STR_BYTES, n)
     st8(tmp + n, 10)
@@ -95,14 +95,14 @@ pub unsafe fun printLine(s: int): int {
 
 @Extern("burn_print_raw")
 pub unsafe fun printRaw(s: int): int {
-    writeOut(s + STR_BYTES, ld64(s + STR_LEN))
+    writeOut(s + STR_BYTES, ld32(s + STR_LEN))
     return 0
 }
 
 @Extern("burn_print_err")
 pub unsafe fun printErr(s: int): int {
     flush()
-    writeAll(2, s + STR_BYTES, ld64(s + STR_LEN))
+    writeAll(2, s + STR_BYTES, ld32(s + STR_LEN))
     var nl = zalloc(8)
     st8(nl, 10)
     writeAll(2, nl, 1)
@@ -141,7 +141,7 @@ pub unsafe fun readStdin(): int {
 
 @Extern("burn_input")
 pub unsafe fun inputLine(prompt: int): int {
-    writeOut(prompt + STR_BYTES, ld64(prompt + STR_LEN))
+    writeOut(prompt + STR_BYTES, ld32(prompt + STR_LEN))
     flush()
     var cap = 256
     var buf = zalloc(cap)

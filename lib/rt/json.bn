@@ -48,7 +48,7 @@ unsafe fun skipSpace(st: int) {
 
 unsafe fun literal(st: int, word: string): bool {
     var w = word
-    var n = ld64(__addr(w) + STR_LEN)
+    var n = ld32(__addr(w) + STR_LEN)
     if (pos(st) + n > ld64(st + P_LEN)) {
         return false
     }
@@ -281,7 +281,7 @@ unsafe fun valueAt(st: int): int {
 pub unsafe fun jsonParse(s: int, loc: int): int {
     var st = zalloc(32)
     st64(st + P_DATA, s + STR_BYTES)
-    st64(st + P_LEN, ld64(s + STR_LEN))
+    st64(st + P_LEN, ld32(s + STR_LEN))
     st64(st + P_LOC, loc)
     var v = valueAt(st)
     skipSpace(st)

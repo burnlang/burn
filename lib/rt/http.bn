@@ -220,7 +220,7 @@ unsafe fun splitResponse(p: int, n: int): int {
 /** The body of a `Transfer-Encoding: chunked` response without the chunk sizes, as a new string object. */
 unsafe fun dechunk(body: int): int {
     var p = body + STR_BYTES
-    var n = ld64(body + STR_LEN)
+    var n = ld32(body + STR_LEN)
     var out = bufNew()
     var crlf = "\r\n"
     var i = 0
@@ -272,7 +272,7 @@ unsafe fun responseResult(res: int, chunked: bool): int {
         release(body)
         body = plain
     }
-    var text = lossyText(body + STR_BYTES, ld64(body + STR_LEN))
+    var text = lossyText(body + STR_BYTES, ld32(body + STR_LEN))
     var out = stringArray()
     var status = "${ld64(res + RESP_STATUS)}"
     arrayPush(out, retain(__addr(status)))
@@ -360,13 +360,13 @@ unsafe fun plainRequest(method: string, host: string, port: string, path: string
     for h in headers {
         req += h + "\r\n"
     }
-    var n = ld64(body + STR_LEN)
+    var n = ld32(body + STR_LEN)
     if (n > 0 || method != "GET") {
         req += "Content-Length: ${n}\r\n"
     }
     req += "\r\n"
     var rq = req
-    if (!sockWriteAll(fd, __addr(rq) + STR_BYTES, ld64(__addr(rq) + STR_LEN)) || !sockWriteAll(fd, body + STR_BYTES, n)) {
+    if (!sockWriteAll(fd, __addr(rq) + STR_BYTES, ld32(__addr(rq) + STR_LEN)) || !sockWriteAll(fd, body + STR_BYTES, n)) {
         var e = osError(sockErrno())
         cCloseSocket(fd)
         return result(0, e, "")
@@ -416,7 +416,7 @@ unsafe fun curlRequest(method: string, url: string, body: int, headers: [string]
         args.push("-H")
         args.push(h)
     }
-    var n = ld64(body + STR_LEN)
+    var n = ld32(body + STR_LEN)
     if (n > 0) {
         args.push("--data-binary")
         args.push("@-")
@@ -431,12 +431,12 @@ unsafe fun curlRequest(method: string, url: string, body: int, headers: [string]
         return result(0, "https requires curl: ${e}", "")
     }
     var out = ld64(res + 8)
-    if (processCode(res) != 0 && ld64(out + STR_LEN) == 0) {
+    if (processCode(res) != 0 && ld32(out + STR_LEN) == 0) {
         var e = trim(__str(ld64(res + 16)))
         processFree(res)
         return result(0, e, "")
     }
-    var split = splitResponse(out + STR_BYTES, ld64(out + STR_LEN))
+    var split = splitResponse(out + STR_BYTES, ld32(out + STR_LEN))
     processFree(res)
     return responseResult(split, false)
 }

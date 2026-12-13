@@ -200,7 +200,7 @@ unsafe fun hashBits(v: int): int {
 unsafe fun keyHash(mode: int, k: int): int {
     if (keyIsText(mode, k)) {
         var s = keyBits(mode, k)
-        return hashBytes(s + STR_BYTES, ld64(s + STR_LEN)) | 4294967296
+        return hashBytes(s + STR_BYTES, ld32(s + STR_LEN)) | 4294967296
     }
     return hashBits(keyBits(mode, k)) | 4294967296
 }
@@ -218,8 +218,8 @@ unsafe fun keysEqual(mode: int, a: int, b: int): bool {
     if (x == y) {
         return true
     }
-    var n = ld64(x + STR_LEN)
-    if (n != ld64(y + STR_LEN)) {
+    var n = ld32(x + STR_LEN)
+    if (n != ld32(y + STR_LEN)) {
         return false
     }
     return sameBytes(x + STR_BYTES, y + STR_BYTES, n)
@@ -267,10 +267,10 @@ pub unsafe fun mapFind(m: int, k: int): int {
  * x86-64, hashing the key and probing the table are hand-written assembly that does what `findTextBurn` does.
  */
 unsafe fun findText(d: int, k: int): int {
-    var n = ld64(k + STR_LEN)
+    var n = ld32(k + STR_LEN)
     var last = ld64(d + D_LAST_KEY)
     if (last != 0 && ld64(d + D_LAST_FOUND) == k) {
-        if (last == k || (ld64(last + STR_LEN) == n && sameBytes(last + STR_BYTES, k + STR_BYTES, n))) {
+        if (last == k || (ld32(last + STR_LEN) == n && sameBytes(last + STR_BYTES, k + STR_BYTES, n))) {
             return ld64(d + D_LAST_POS)
         }
     }
@@ -281,8 +281,8 @@ unsafe fun findText(d: int, k: int): int {
         asm {
             x86_64 {
                 mov r8, {k}
-                mov r10, qword ptr [r8 + 16]
-                lea rcx, [r8 + 24]
+                mov r10d, dword ptr [r8 + 8]
+                lea rcx, [r8 + 16]
                 movabs rax, -3750763034362895579
                 xor rax, r10
                 cmp r10, 8
@@ -365,7 +365,7 @@ unsafe fun findText(d: int, k: int): int {
                 mov rdx, qword ptr [r9 + rax + 8]
                 cmp rdx, r8
                 je 40f
-                cmp qword ptr [rdx + 16], r10
+                cmp dword ptr [rdx + 8], r10d
                 jne 39f
                 xor eax, eax
                 cmp r10, 8
@@ -374,30 +374,30 @@ unsafe fun findText(d: int, k: int): int {
                 lea r8, [rax + 8]
                 cmp r8, r10
                 jge 44f
-                mov r8, qword ptr [rdx + rax + 24]
+                mov r8, qword ptr [rdx + rax + 16]
                 cmp r8, qword ptr [rcx + rax]
                 jne 45f
                 add rax, 8
                 jmp 42b
             44:
-                mov r8, qword ptr [rdx + r10 + 16]
+                mov r8, qword ptr [rdx + r10 + 8]
                 cmp r8, qword ptr [rcx + r10 - 8]
                 jne 45f
                 jmp 46f
             43:
                 cmp r10, 4
                 jb 48f
-                mov r8d, dword ptr [rdx + 24]
+                mov r8d, dword ptr [rdx + 16]
                 cmp r8d, dword ptr [rcx]
                 jne 45f
-                mov r8d, dword ptr [rdx + r10 + 20]
+                mov r8d, dword ptr [rdx + r10 + 12]
                 cmp r8d, dword ptr [rcx + r10 - 4]
                 jne 45f
                 jmp 46f
             48:
                 cmp rax, r10
                 jge 46f
-                movzx r8d, byte ptr [rdx + rax + 24]
+                movzx r8d, byte ptr [rdx + rax + 16]
                 cmp r8b, byte ptr [rcx + rax]
                 jne 45f
                 inc rax
@@ -498,10 +498,10 @@ unsafe fun findPlain(d: int, k: int): int {
 
 /** `findText` in Burn, for targets without its assembly. */
 unsafe fun findTextBurn(d: int, k: int): int {
-    var n = ld64(k + STR_LEN)
+    var n = ld32(k + STR_LEN)
     var last = ld64(d + D_LAST_KEY)
     if (last != 0 && ld64(d + D_LAST_FOUND) == k) {
-        if (last == k || (ld64(last + STR_LEN) == n && sameBytes(last + STR_BYTES, k + STR_BYTES, n))) {
+        if (last == k || (ld32(last + STR_LEN) == n && sameBytes(last + STR_BYTES, k + STR_BYTES, n))) {
             return ld64(d + D_LAST_POS)
         }
     }
@@ -517,7 +517,7 @@ unsafe fun findTextBurn(d: int, k: int): int {
         }
         if (((w ^ h) & HIGH_HALF) == 0) {
             var x = ld64(e + 8)
-            if (x == k || (ld64(x + STR_LEN) == n && sameBytes(x + STR_BYTES, k + STR_BYTES, n))) {
+            if (x == k || (ld32(x + STR_LEN) == n && sameBytes(x + STR_BYTES, k + STR_BYTES, n))) {
                 var pos = (w & 4294967295) - 1
                 st64(d + D_LAST_KEY, x)
                 st64(d + D_LAST_FOUND, k)

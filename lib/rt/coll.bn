@@ -344,10 +344,10 @@ pub unsafe fun arrIndexOf(a: int, v: int, et: int): int {
     }
     if (ld8(a + 3) == 0 && et == TID_STR && v != 0) {
         var d = ld64(a + ARR_DATA)
-        var vl = ld64(v + STR_LEN)
+        var vl = ld32(v + STR_LEN)
         for i in 0..n {
             var x = ld64(d + 8 * i)
-            if (x == v || x != 0 && ld64(x + STR_LEN) == vl && sameBytes(x + STR_BYTES, v + STR_BYTES, vl)) {
+            if (x == v || x != 0 && ld32(x + STR_LEN) == vl && sameBytes(x + STR_BYTES, v + STR_BYTES, vl)) {
                 return i
             }
         }
@@ -419,7 +419,7 @@ unsafe fun joinStrings(a: int, sep: int): int {
                 cmp r10, r9
                 jge 81f
                 mov rcx, qword ptr [r8 + r10*8]
-                mov rdx, qword ptr [rcx + 16]
+                mov edx, dword ptr [rcx + 8]
                 add rax, rdx
                 test rdx, rdx
                 jz 82f
@@ -440,7 +440,7 @@ unsafe fun joinStrings(a: int, sep: int): int {
     if (total < 0) {
         return 0
     }
-    var sl = ld64(sep + STR_LEN)
+    var sl = ld32(sep + STR_LEN)
     if (n > 1) {
         total += sl * (n - 1)
     }
@@ -476,8 +476,8 @@ unsafe fun joinStrings(a: int, sep: int): int {
                 prefetcht0 byte ptr [rax]
             93:
                 mov rcx, qword ptr [r8 + r11*8]
-                mov rdx, qword ptr [rcx + 16]
-                add rcx, 24
+                mov edx, dword ptr [rcx + 8]
+                add rcx, 16
                 cmp rdx, 8
                 jae 75f
                 cmp rdx, 4
@@ -779,8 +779,8 @@ pub unsafe fun mapAddInt(m: int, k: int, d: int, e: int, loc: int): int {
                 cmp qword ptr [r9 + 48], 1
                 jne 59f
                 mov r8, {k}
-                mov r10, qword ptr [r8 + 16]
-                lea rcx, [r8 + 24]
+                mov r10d, dword ptr [r8 + 8]
+                lea rcx, [r8 + 16]
                 movabs rax, -3750763034362895579
                 xor rax, r10
                 cmp r10, 8
@@ -861,7 +861,7 @@ pub unsafe fun mapAddInt(m: int, k: int, d: int, e: int, loc: int): int {
                 mov rdx, qword ptr [r9 + rax + 8]
                 cmp rdx, r8
                 je 46f
-                cmp qword ptr [rdx + 16], r10
+                cmp dword ptr [rdx + 8], r10d
                 jne 39f
                 xor eax, eax
                 cmp r10, 8
@@ -870,30 +870,30 @@ pub unsafe fun mapAddInt(m: int, k: int, d: int, e: int, loc: int): int {
                 lea r8, [rax + 8]
                 cmp r8, r10
                 jge 44f
-                mov r8, qword ptr [rdx + rax + 24]
+                mov r8, qword ptr [rdx + rax + 16]
                 cmp r8, qword ptr [rcx + rax]
                 jne 45f
                 add rax, 8
                 jmp 42b
             44:
-                mov r8, qword ptr [rdx + r10 + 16]
+                mov r8, qword ptr [rdx + r10 + 8]
                 cmp r8, qword ptr [rcx + r10 - 8]
                 jne 45f
                 jmp 46f
             43:
                 cmp r10, 4
                 jb 48f
-                mov r8d, dword ptr [rdx + 24]
+                mov r8d, dword ptr [rdx + 16]
                 cmp r8d, dword ptr [rcx]
                 jne 45f
-                mov r8d, dword ptr [rdx + r10 + 20]
+                mov r8d, dword ptr [rdx + r10 + 12]
                 cmp r8d, dword ptr [rcx + r10 - 4]
                 jne 45f
                 jmp 46f
             48:
                 cmp rax, r10
                 jge 46f
-                movzx r8d, byte ptr [rdx + rax + 24]
+                movzx r8d, byte ptr [rdx + rax + 16]
                 cmp r8b, byte ptr [rcx + rax]
                 jne 45f
                 inc rax
@@ -1389,7 +1389,7 @@ pub unsafe fun anyIndex(v: int, key: int, keyTid: int, loc: int): int {
         }
         for i in 0..fieldCount(t) {
             var nl = fieldNameLen(t, i)
-            if (nl == ld64(name + STR_LEN) && cMemcmp(fieldNameAt(t, i), name + STR_BYTES, nl) == 0) {
+            if (nl == ld32(name + STR_LEN) && cMemcmp(fieldNameAt(t, i), name + STR_BYTES, nl) == 0) {
                 return boxValue(fieldOf(inner, i), fieldType(t, i))
             }
         }

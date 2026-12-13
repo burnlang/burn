@@ -17,7 +17,7 @@ var stackBase = 0
 
 unsafe fun writeText(s: string) {
     var t = s
-    writeAll(2, __addr(t) + STR_BYTES, ld64(__addr(t) + STR_LEN))
+    writeAll(2, __addr(t) + STR_BYTES, ld32(__addr(t) + STR_LEN))
 }
 
 /** The signal handler: says what went wrong and ends the program. */

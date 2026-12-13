@@ -513,8 +513,8 @@ priv fun dapWrite(j: Json) {
     var body = encode(j)
     var all = "Content-Length: ${len(body.bytes())}\r\n\r\n" + body
     unsafe {
-        var p = __addr(all) + 24
-        var n = Memory.load64(__addr(all) + 16)
+        var p = __addr(all) + 16
+        var n = Memory.load32(__addr(all) + 8)
         var done = 0
         while (done < n) {
             var w = cWrite(dapOut, p + done, n - done)
@@ -743,13 +743,13 @@ pub fun dapStart(outPath: string): DapLaunch? {
         dapIn = cDup(0) as int
         dapOut = cDup(1) as int
         var p = outPath
-        var w = cOpen(__addr(p) + 24, 1 + binary) as int
-        outRead = cOpen(__addr(p) + 24, binary) as int
+        var w = cOpen(__addr(p) + 16, 1 + binary) as int
+        outRead = cOpen(__addr(p) + 16, binary) as int
         var nul = "/dev/null"
         if (win) {
             nul = "NUL"
         }
-        var empty = cOpen(__addr(nul) + 24, binary) as int
+        var empty = cOpen(__addr(nul) + 16, binary) as int
         if (empty >= 0) {
             cDup2(empty, 0)
         }

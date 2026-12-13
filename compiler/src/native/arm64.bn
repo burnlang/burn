@@ -455,8 +455,7 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
             put("${glob("bs_${i}")}bs_${i}:\n")
             put("    .byte 1, 0, ${flags}, 0\n")
             out += "    .long 6\n"
-            put("    .long ${24 + n + 1}, 0\n")
-            put("    .quad ${n}\n")
+            put("    .long ${n}, 0\n")
             textBytes(s)
         }
         if (t.macos) {
@@ -1950,7 +1949,7 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
         e("ldrb w9, [x0, #2]")
         e("tst w9, #2")
         e("b.eq ${slow}")
-        e("ldr x0, [x0, #16]")
+        e("ldr w0, [x0, #8]")
         lbl(done)
         addCold("${slow}:\n    bl ${sym(rtSym("StrLen") + "__b")}\n    b ${done}\n")
         return true

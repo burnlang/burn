@@ -50,7 +50,7 @@ unsafe fun fromC(p: int): string {
 
 unsafe fun toC(s: string): int {
     var t = s
-    return cString(__addr(t) + STR_BYTES, ld64(__addr(t) + STR_LEN))
+    return cString(__addr(t) + STR_BYTES, ld32(__addr(t) + STR_LEN))
 }
 
 unsafe fun systemError(): string {
@@ -194,7 +194,7 @@ pub unsafe fun dlClose(handle: int): int {
 @Extern("burn_dl_error")
 pub unsafe fun dlError(): int {
     var t = dlLast
-    var n = ld64(__addr(t) + STR_LEN)
+    var n = ld32(__addr(t) + STR_LEN)
     var c = memAlloc(n + 1)
     if (c != 0) {
         cMemcpyDl(c, __addr(t) + STR_BYTES, n)

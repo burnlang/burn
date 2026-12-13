@@ -689,8 +689,8 @@ pub unsafe fun asFloat(v: int, t: int): float {
 }
 
 unsafe fun bytesEqual(a: int, b: int): bool {
-    var n = ld64(a + STR_LEN)
-    if (n != ld64(b + STR_LEN)) {
+    var n = ld32(a + STR_LEN)
+    if (n != ld32(b + STR_LEN)) {
         return false
     }
     return sameBytes(a + STR_BYTES, b + STR_BYTES, n)
@@ -845,8 +845,8 @@ pub unsafe fun valuesCompare(a: int, b: int, t: int): int {
         return usign(a, b)
     }
     if (k == D_STR) {
-        var na = ld64(a + STR_LEN)
-        var nb = ld64(b + STR_LEN)
+        var na = ld32(a + STR_LEN)
+        var nb = ld32(b + STR_LEN)
         var n = na
         if (nb < n) {
             n = nb

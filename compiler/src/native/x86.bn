@@ -664,8 +664,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             put("${glob("bs_${i}")}bs_${i}:\n")
             put("    .byte 1, 0, ${flags}, 0\n")
             put("    .long 6\n")
-            put("    .long ${24 + n + 1}, 0\n")
-            put("    .quad ${n}\n")
+            put("    .long ${n}, 0\n")
             textBytes(s)
         }
         if (t.macos) {
@@ -4357,7 +4356,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         var done = l()
         e("test byte ptr [rax + 2], 2")
         e("jz ${slow}")
-        e("mov rax, qword ptr [rax + 16]")
+        e("mov eax, dword ptr [rax + 8]")
         lbl(done)
         addCold("${slow}:\n    call ${stub("StrLen")}\n    jmp ${done}\n")
         return true
@@ -4380,9 +4379,9 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             var done = l()
             e("test byte ptr [rax + 2], 2")
             e("jz ${slow}")
-            e("cmp qword ptr [rax + 16], 0")
+            e("cmp dword ptr [rax + 8], 0")
             e("je ${neg}")
-            e("movzx eax, byte ptr [rax + 24]")
+            e("movzx eax, byte ptr [rax + 16]")
             lbl(done)
             addCold("${neg}:\n    mov rax, -1\n    jmp ${done}\n${slow}:\n    call ${stub("StrCode")}\n    jmp ${done}\n")
             return true
@@ -4420,9 +4419,10 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         var done = l()
         e("test byte ptr [rax + 2], 2")
         e("jz ${slow}")
-        e("cmp rcx, qword ptr [rax + 16]")
+        e("mov edx, dword ptr [rax + 8]")
+        e("cmp rcx, rdx")
         e("jae ${neg}")
-        e("movzx eax, byte ptr [rax + rcx + 24]")
+        e("movzx eax, byte ptr [rax + rcx + 16]")
         lbl(done)
         if (temp >= 0) {
             knownNull(temp)

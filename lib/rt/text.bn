@@ -109,7 +109,7 @@ unsafe fun posFor(s: int, n: int): bool {
 }
 
 pub unsafe fun charCount(s: int): int {
-    var n = ld64(s + STR_LEN)
+    var n = ld32(s + STR_LEN)
     if (strIsAscii(s)) {
         return n
     }
@@ -132,7 +132,7 @@ pub unsafe fun charCount(s: int): int {
 
 /** The byte offset of character `ci` of string `s`, or its length when `ci` is past the end. */
 pub unsafe fun byteOffset(s: int, ci: int): int {
-    var n = ld64(s + STR_LEN)
+    var n = ld32(s + STR_LEN)
     if (strIsAscii(s)) {
         if (ci < n) {
             return ci
@@ -186,8 +186,8 @@ pub unsafe fun asciiChar(c: int): int {
     if (asciiChars == 0) {
         var t = zalloc(8 * 128)
         for i in 0..128 {
-            var s = allocObj(K_STR, TID_STR, HDR + 8 + 2)
-            st64(s + STR_LEN, 1)
+            var s = allocObj(K_STR, TID_STR, HDR + 2)
+            st32(s + STR_LEN, 1)
             st8(s + STR_BYTES, i)
             setFlags(s, flagsOf(s) | F_ASCII | F_STATIC)
             st64(t + 8 * i, s)
@@ -216,8 +216,8 @@ pub unsafe fun sliceBytes(s: int, from: int, to: int): int {
 
 @Extern("burn_str_concat")
 pub unsafe fun strConcat(a: int, b: int): int {
-    var na = ld64(a + STR_LEN)
-    var nb = ld64(b + STR_LEN)
+    var na = ld32(a + STR_LEN)
+    var nb = ld32(b + STR_LEN)
     if (na == 0) {
         return retain(b)
     }
@@ -255,18 +255,23 @@ pub unsafe fun strAppend(a: int, c: int): int {
                 je 99f
                 cmp dword ptr [r8 + 12], 1
                 jne 99f
-                mov rcx, qword ptr [r9 + 16]
+                mov ecx, dword ptr [r9 + 8]
                 test rcx, rcx
                 jz 98f
-                mov rdx, qword ptr [r8 + 16]
-                lea r10, [rdx + rcx + 25]
-                mov r11d, dword ptr [r8 + 8]
-                cmp r10, r11
+                mov edx, dword ptr [r8 + 8]
+                lea r10, [rdx + rcx + 17]
+                movzx r11d, byte ptr [r8 + 3]
+                test r11d, r11d
+                jz 91f
+                xor eax, eax
+                bts rax, r11
+                cmp r10, rax
                 ja 99f
-                lea rdi, [r8 + rdx + 24]
-                lea rsi, [r9 + 24]
+            92:
+                lea rdi, [r8 + rdx + 16]
+                lea rsi, [r9 + 16]
                 lea r10, [rdx + rcx]
-                mov qword ptr [r8 + 16], r10
+                mov dword ptr [r8 + 8], r10d
                 mov byte ptr [rdi + rcx], 0
                 cmp rcx, 16
                 ja 95f
@@ -303,6 +308,13 @@ pub unsafe fun strAppend(a: int, c: int): int {
                 and byte ptr [r8 + 2], 253
             98:
                 mov {done}, 1
+                jmp 99f
+            91:
+                lea r11, [rdx + 32]
+                and r11, -16
+                cmp r10, r11
+                ja 99f
+                jmp 92b
             99:
             }
             else {
@@ -318,24 +330,26 @@ pub unsafe fun strAppend(a: int, c: int): int {
         release(a)
         return r
     }
-    var nc = ld64(c + STR_LEN)
+    var nc = ld32(c + STR_LEN)
     if (nc == 0) {
         return a
     }
-    var n = ld64(a + STR_LEN)
-    var need = HDR + 8 + n + nc + 1
+    var n = ld32(a + STR_LEN)
+    var need = HDR + n + nc + 1
     var p = a
     var size = sizeOf(p)
     if (need > size) {
-        var want = size * 2
-        if (need > want) {
-            want = need
+        var bits = 5
+        while ((1 << bits) < need || (1 << bits) < 2 * size) {
+            bits += 1
         }
-        p = resizeObj(p, want)
+        p = resizeObj(p, 1 << bits)
+        st32(p + STR_LEN, n)
+        st8(p + 3, bits)
     }
     cMemcpy(p + STR_BYTES + n, c + STR_BYTES, nc)
     st8(p + STR_BYTES + n + nc, 0)
-    st64(p + STR_LEN, n + nc)
+    st32(p + STR_LEN, n + nc)
     if (!strIsAscii(c)) {
         setFlags(p, flagsOf(p) & (255 - F_ASCII))
     }
@@ -396,8 +410,8 @@ pub fun clamp(v: int, lo: int, hi: int): int {
 
 /** The byte position of `sub` in `s` at or after byte `from`, or -1. */
 pub unsafe fun findBytes(s: int, sub: int, from: int): int {
-    var n = ld64(s + STR_LEN)
-    var m = ld64(sub + STR_LEN)
+    var n = ld32(s + STR_LEN)
+    var m = ld32(sub + STR_LEN)
     if (m == 0) {
         if (from <= n) {
             return from
@@ -485,7 +499,7 @@ pub unsafe fun bufAdd(b: int, p: int, n: int) {
 }
 
 pub unsafe fun bufAddStr(b: int, s: int) {
-    bufAdd(b, s + STR_BYTES, ld64(s + STR_LEN))
+    bufAdd(b, s + STR_BYTES, ld32(s + STR_LEN))
 }
 
 pub unsafe fun bufAddCode(b: int, c: int) {
@@ -509,7 +523,7 @@ pub unsafe fun bufFinish(b: int): int {
 
 @Extern("burn_str_replace")
 pub unsafe fun strReplace(s: int, from: int, to: int): int {
-    var m = ld64(from + STR_LEN)
+    var m = ld32(from + STR_LEN)
     if (m == 0) {
         return retain(s)
     }
@@ -524,13 +538,13 @@ pub unsafe fun strReplace(s: int, from: int, to: int): int {
         bufAddStr(b, to)
         at = i + m
     }
-    bufAdd(b, s + STR_BYTES + at, ld64(s + STR_LEN) - at)
+    bufAdd(b, s + STR_BYTES + at, ld32(s + STR_LEN) - at)
     return bufFinish(b)
 }
 
 @Extern("burn_str_split")
 pub unsafe fun strSplit(s: int, sep: int): int {
-    var m = ld64(sep + STR_LEN)
+    var m = ld32(sep + STR_LEN)
     if (m == 0) {
         return strChars(s)
     }
@@ -547,7 +561,7 @@ pub unsafe fun strSplit(s: int, sep: int): int {
         arrayPush(out, sliceBytes(s, at, i))
         at = i + m
     }
-    arrayPush(out, sliceBytes(s, at, ld64(s + STR_LEN)))
+    arrayPush(out, sliceBytes(s, at, ld32(s + STR_LEN)))
     return out
 }
 
@@ -558,7 +572,7 @@ pub unsafe fun strSplit(s: int, sep: int): int {
  * `asciiPiece`.
  */
 unsafe fun splitAscii(s: int, c: int): int {
-    var n = ld64(s + STR_LEN)
+    var n = ld32(s + STR_LEN)
     var p = s + STR_BYTES
     var count = -1
     unsafe {
@@ -674,7 +688,7 @@ unsafe fun splitAscii(s: int, c: int): int {
                     sub rcx, r11
                     cmp rcx, 1
                     je 78f
-                    lea rax, [rcx + 40]
+                    lea rax, [rcx + 32]
                     and rax, -16
                     cmp rax, 256
                     jg 78f
@@ -703,52 +717,51 @@ unsafe fun splitAscii(s: int, c: int): int {
                     movabs rdx, 25769934849
                     mov qword ptr [r10], rdx
                     movabs rdx, 4294967296
-                    or rdx, rax
+                    or rdx, rcx
                     mov qword ptr [r10 + 8], rdx
-                    mov qword ptr [r10 + 16], rcx
                     lea rdx, [r8 + r11]
                     cmp rcx, 8
                     jb 70f
                     cmp rcx, 16
                     ja 72f
                     mov rax, qword ptr [rdx]
-                    mov qword ptr [r10 + 24], rax
+                    mov qword ptr [r10 + 16], rax
                     mov rax, qword ptr [rdx + rcx - 8]
-                    mov qword ptr [r10 + rcx + 16], rax
+                    mov qword ptr [r10 + rcx + 8], rax
                     jmp 74f
                 72:
                     push r9
                     xor r9d, r9d
                 73:
                     mov rax, qword ptr [rdx + r9]
-                    mov qword ptr [r10 + r9 + 24], rax
+                    mov qword ptr [r10 + r9 + 16], rax
                     add r9, 8
                     lea rax, [r9 + 8]
                     cmp rax, rcx
                     jb 73b
                     mov rax, qword ptr [rdx + rcx - 8]
-                    mov qword ptr [r10 + rcx + 16], rax
+                    mov qword ptr [r10 + rcx + 8], rax
                     pop r9
                     jmp 74f
                 70:
                     cmp rcx, 4
                     jb 71f
                     mov eax, dword ptr [rdx]
-                    mov dword ptr [r10 + 24], eax
+                    mov dword ptr [r10 + 16], eax
                     mov eax, dword ptr [rdx + rcx - 4]
-                    mov dword ptr [r10 + rcx + 20], eax
+                    mov dword ptr [r10 + rcx + 12], eax
                     jmp 74f
                 71:
                     test rcx, rcx
                     jz 74f
                     movzx eax, byte ptr [rdx]
-                    mov byte ptr [r10 + 24], al
+                    mov byte ptr [r10 + 16], al
                     movzx eax, byte ptr [rdx + 1]
-                    mov byte ptr [r10 + 25], al
+                    mov byte ptr [r10 + 17], al
                     movzx eax, byte ptr [rdx + rcx - 1]
-                    mov byte ptr [r10 + rcx + 23], al
+                    mov byte ptr [r10 + rcx + 15], al
                 74:
-                    mov byte ptr [r10 + rcx + 24], 0
+                    mov byte ptr [r10 + rcx + 16], 0
                     mov rax, {k}
                     mov rdx, {d}
                     mov qword ptr [rdx + rax*8], r10
@@ -783,7 +796,7 @@ unsafe fun splitAscii(s: int, c: int): int {
 
 /** `splitAscii` in Burn, for targets without its assembly. */
 unsafe fun splitAsciiBurn(s: int, c: int): int {
-    var n = ld64(s + STR_LEN)
+    var n = ld32(s + STR_LEN)
     var p = s + STR_BYTES
     var count = 1
     var at = 0
@@ -840,7 +853,7 @@ unsafe fun asciiPiece(src: int, n: int): int {
 @Extern("burn_str_chars")
 pub unsafe fun strChars(s: int): int {
     var out = stringArray()
-    var n = ld64(s + STR_LEN)
+    var n = ld32(s + STR_LEN)
     var i = 0
     while (i < n) {
         var l = seqLen(ld8(s + STR_BYTES + i))
@@ -866,7 +879,7 @@ pub fun isSpaceCode(c: int): bool {
 
 @Extern("burn_str_trim")
 pub unsafe fun strTrim(s: int): int {
-    var n = ld64(s + STR_LEN)
+    var n = ld32(s + STR_LEN)
     var p = s + STR_BYTES
     var start = 0
     while (start < n) {
@@ -1003,7 +1016,7 @@ pub fun lowerCode(c: int): int {
 }
 
 unsafe fun mapCase(s: int, upper: bool): int {
-    var n = ld64(s + STR_LEN)
+    var n = ld32(s + STR_LEN)
     var p = s + STR_BYTES
     if (strIsAscii(s)) {
         var out = strAlloc(n)
@@ -1051,8 +1064,8 @@ pub unsafe fun strLower(s: int): int {
 
 @Extern("burn_str_starts")
 pub unsafe fun strStarts(s: int, pre: int): int {
-    var m = ld64(pre + STR_LEN)
-    if (m <= ld64(s + STR_LEN) && cMemcmp(s + STR_BYTES, pre + STR_BYTES, m) == 0) {
+    var m = ld32(pre + STR_LEN)
+    if (m <= ld32(s + STR_LEN) && cMemcmp(s + STR_BYTES, pre + STR_BYTES, m) == 0) {
         return 1
     }
     return 0
@@ -1060,8 +1073,8 @@ pub unsafe fun strStarts(s: int, pre: int): int {
 
 @Extern("burn_str_ends")
 pub unsafe fun strEnds(s: int, suf: int): int {
-    var n = ld64(s + STR_LEN)
-    var m = ld64(suf + STR_LEN)
+    var n = ld32(s + STR_LEN)
+    var m = ld32(suf + STR_LEN)
     if (m <= n && cMemcmp(s + STR_BYTES + n - m, suf + STR_BYTES, m) == 0) {
         return 1
     }
@@ -1070,7 +1083,7 @@ pub unsafe fun strEnds(s: int, suf: int): int {
 
 @Extern("burn_str_repeat")
 pub unsafe fun strRepeat(s: int, count: int): int {
-    var n = ld64(s + STR_LEN)
+    var n = ld32(s + STR_LEN)
     var times = count
     if (times < 0) {
         times = 0
@@ -1097,7 +1110,7 @@ pub unsafe fun strRepeat(s: int, count: int): int {
 
 @Extern("burn_str_to_bytes")
 pub unsafe fun strToBytes(s: int, t: int): int {
-    var n = ld64(s + STR_LEN)
+    var n = ld32(s + STR_LEN)
     var a = arrayNew(t, n)
     var code = ld8(a + 3)
     if (code == NUM_U8 || code == NUM_I8) {
@@ -1301,7 +1314,7 @@ pub fun isNumberCode(c: int): bool {
 
 @Extern("burn_char_class")
 pub unsafe fun charClass(s: int, kind: int): int {
-    var n = ld64(s + STR_LEN)
+    var n = ld32(s + STR_LEN)
     if (n == 0) {
         return 0
     }
@@ -1329,7 +1342,7 @@ pub unsafe fun charClass(s: int, kind: int): int {
 
 @Extern("burn_str_code")
 pub unsafe fun strCode(s: int): int {
-    var n = ld64(s + STR_LEN)
+    var n = ld32(s + STR_LEN)
     if (n == 0) {
         return -1
     }
@@ -1342,7 +1355,7 @@ pub unsafe fun strCodeAt(s: int, i: int): int {
     if (i < 0 || i >= charCount(s)) {
         return -1
     }
-    return decodeAt(s + STR_BYTES, ld64(s + STR_LEN), byteOffset(s, i))
+    return decodeAt(s + STR_BYTES, ld32(s + STR_LEN), byteOffset(s, i))
 }
 
 @Extern("burn_str_from_code")
@@ -1388,7 +1401,7 @@ pub unsafe fun parseI64(t: string, radix: int): int {
     parsedOk = false
     var s = t
     var p = __addr(s) + STR_BYTES
-    var n = ld64(__addr(s) + STR_LEN)
+    var n = ld32(__addr(s) + STR_LEN)
     var i = 0
     var neg = false
     if (n > 0 && (ld8(p) == 43 || ld8(p) == 45)) {
@@ -1433,7 +1446,7 @@ pub unsafe fun parseI64(t: string, radix: int): int {
 pub unsafe fun floatSyntax(t: string): bool {
     var s = t
     var p = __addr(s) + STR_BYTES
-    var n = ld64(__addr(s) + STR_LEN)
+    var n = ld32(__addr(s) + STR_LEN)
     var i = 0
     if (n > 0 && (ld8(p) == 43 || ld8(p) == 45)) {
         i = 1
@@ -1477,7 +1490,7 @@ pub unsafe fun floatSyntax(t: string): bool {
 /** The float written in `t`, which must pass `floatSyntax`. */
 pub unsafe fun parseF64(t: string): float {
     var s = t
-    var c = cString(__addr(s) + STR_BYTES, ld64(__addr(s) + STR_LEN))
+    var c = cString(__addr(s) + STR_BYTES, ld32(__addr(s) + STR_LEN))
     var v = cStrtod(c, 0)
     cFree(c)
     return v
