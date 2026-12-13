@@ -9,7 +9,7 @@
  * @since 26.1
  * @example
  *     Files.makeDir("build/cache")
- *     for (name in Files.list("src")) {
+ *     for name in Files.list("src") {
  *         print(name)
  *     }
  */
@@ -24,6 +24,9 @@ pub def static struct Files {
      *     Files.makeDir("build/cache")
      */
     static fun makeDir(path: string): bool {
+        if (path == "") {
+            return false
+        }
         return __fsOp("mkdir", path, "")
     }
 
@@ -37,6 +40,9 @@ pub def static struct Files {
      *     Files.remove("build")
      */
     static fun remove(path: string): bool {
+        if (path == "") {
+            return false
+        }
         return __fsOp("remove", path, "")
     }
 

@@ -57,7 +57,8 @@ priv const F_VALUE = 264
 priv const F_EXC = 272
 priv const F_EXC_LOC = 280
 priv const F_EXC_SEEN = 288
-priv const F_SIZE = 296
+priv const F_SEQ = 296
+priv const F_SIZE = 304
 
 @Extern("pthread_key_create")
 
@@ -206,10 +207,14 @@ pub unsafe fun futureFree(p: int) {
     var d = ld64(p + HDR)
     if (d != 0) {
         var exc = ld64(d + F_EXC)
-        if (exc != 0 && ld64(d + F_EXC_SEEN) == 0) {
-            fatalError("uncaught exception ${typeName(tidOf(exc))} in an async task that nothing awaited: ${textOf(ld64(exc + HDR))}", ld64(d + F_EXC_LOC))
-        }
-        if (exc != 0) {
+        if (exc != 0 && ld64(d + F_EXC_SEEN) == 0 && (unawaitedExc == 0 || ld64(d + F_SEQ) < unawaitedSeq)) {
+            if (unawaitedExc != 0) {
+                release(unawaitedExc)
+            }
+            unawaitedExc = exc
+            unawaitedLoc = ld64(d + F_EXC_LOC)
+            unawaitedSeq = ld64(d + F_SEQ)
+        } else if (exc != 0) {
             release(exc)
         }
         cFree(d)
@@ -291,6 +296,8 @@ unsafe fun startTask(f: int, args: int, argc: int, t: int): int {
     }
     taskStarted()
     var fut = futureNew(t)
+    taskSeq += 1
+    st64(ld64(fut + HDR) + F_SEQ, taskSeq)
     var job = zalloc(32)
     st64(job, f)
     st64(job + 8, args)
@@ -327,6 +334,21 @@ pub unsafe fun awaitFuture(fut: int): int {
         return retainT(v, descA(t))
     }
     return v
+}
+
+/** The first exception of a task that nothing awaited, kept until the program ends; 0 for none. */
+var unawaitedExc = 0
+var unawaitedLoc = 0
+var unawaitedSeq = 0
+var taskSeq = 0
+
+/** Stops the program if a task that nothing awaited threw: called when the program ends. */
+pub unsafe fun reportUnawaited() {
+    if (unawaitedExc != 0) {
+        var exc = unawaitedExc
+        unawaitedExc = 0
+        fatalError("uncaught exception ${typeName(tidOf(exc))} in an async task that nothing awaited: ${textOf(ld64(exc + HDR))}", unawaitedLoc)
+    }
 }
 
 /** Waits until every task has finished. */

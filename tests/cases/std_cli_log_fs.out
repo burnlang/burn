@@ -1,0 +1,14 @@
+false true false false false
+true false
+true
+usage: ls2 [options]
+
+Lists files.
+
+options:
+  -l, --long            use a long listing format
+  -h, --human-readable  print sizes like 1K
+  -c, --color <value>   when to color (default: auto)
+      --help            show this help
+
+true true never

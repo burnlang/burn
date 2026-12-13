@@ -62,6 +62,7 @@ pub unsafe fun rtSetArgs(argc: int, argv: int): int {
 pub unsafe fun rtExit(code: int): int {
     waitAll()
     drainZombies()
+    reportUnawaited()
     flush()
     return code
 }
@@ -74,6 +75,7 @@ pub unsafe fun exitNow(code: int): int {
     }
     waitAll()
     drainZombies()
+    reportUnawaited()
     flush()
     cExit(code)
     return 0

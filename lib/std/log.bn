@@ -91,7 +91,7 @@ pub def static struct Log {
      */
     static fun enabled(name: string): bool {
         var n = levelNumber(name)
-        return n >= 0 && n >= currentLevel()
+        return n >= 0 && n < 4 && n >= currentLevel()
     }
 
     /**

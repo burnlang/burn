@@ -84,6 +84,15 @@ pub def struct Cli(name: string, about: string) {
      * @param help one line for `--help`
      * @since 26.1
      */
+    priv fun shortTaken(letter: string): bool {
+        for s in specs {
+            if (s.short == letter) {
+                return true
+            }
+        }
+        return false
+    }
+
     fun flag(name: string, short: string, help: string) {
         specs.push(CliSpec { name: name, short: short, help: help, takesValue: false, fallback: "" })
     }
@@ -155,7 +164,11 @@ pub def struct Cli(name: string, about: string) {
             }
             out += line + "\n"
         }
-        out += "  " + padRight("-h, --help", 22, " ") + "show this help\n"
+        var helpLeft = "-h, --help"
+        if (self.shortTaken("h")) {
+            helpLeft = "    --help"
+        }
+        out += "  " + padRight(helpLeft, 22, " ") + "show this help\n"
         return out
     }
 
@@ -172,7 +185,7 @@ pub def struct Cli(name: string, about: string) {
      * Parses arguments without printing or exiting.
      *
      * @param argv the arguments, usually `args()`
-     * @return the result; `error` says what was wrong, and `helpWanted` is set for `-h` or `--help`
+     * @return the result; `error` says what was wrong, and `helpWanted` is set for `--help`, and for `-h` unless a flag or option uses that letter
      * @since 26.1
      */
     fun tryParse(argv: [string]): CliArgs {
@@ -195,7 +208,7 @@ pub def struct Cli(name: string, about: string) {
                 onlyPositional = true
                 continue
             }
-            if (a == "-h" || a == "--help") {
+            if (a == "--help" || (a == "-h" && !self.shortTaken("h"))) {
                 out.helpWanted = true
                 continue
             }
@@ -258,8 +271,8 @@ pub def struct Cli(name: string, about: string) {
     }
 
     /**
-     * Parses arguments. With `-h` or `--help` it prints the help and exits with code 0; on a mistake it prints the
-     * error and the usage to standard error and exits with code 2.
+     * Parses arguments. With `--help` (or `-h`, unless a flag uses that letter) it prints the help and exits with
+     * code 0; on a mistake it prints the error and the usage to standard error and exits with code 2.
      *
      * @param argv the arguments, usually `args()`
      * @return the result

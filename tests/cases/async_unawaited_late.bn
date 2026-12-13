@@ -1,0 +1,13 @@
+import "std/time"
+async fun boom(n: int): int {
+    throw new Exception("boom ${n}")
+}
+
+fun dropLate(): void {
+    var f = boom(1)
+    sleep(0.2)
+}
+dropLate()
+print("after drop")
+boom(2)
+print("main ends")
