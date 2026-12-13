@@ -2430,7 +2430,7 @@ fun asExpr(c: Checker, x: Expr, te: TypeExpr, span: SrcSpan): HExpr {
         return convertNum(c, h, t, span)
     }
     if (fk is Ty.Float && tk is Ty.Int) {
-        return hexpr(HKind.Conv(Conv.FloatToInt, h), T_INT)
+        return floatToInt(c, h, span)
     }
     if (fk is Ty.Int && tk is Ty.Float) {
         return coerce(c, h, T_FLOAT, span)

@@ -1,0 +1,15 @@
+1.4142135623730951 3.0 2 3 9
+Infinity 1e20 0.1 0.00 3.142
+1e300 2.35
+2 6
+3 3 -3 true
+false 1
+true -808
+false -2
+-2
+runtime error: cannot convert 9.3e18 to int
+ --> tests/cases/float_to_int.bn:7:13
+  |
+7 |         t = x as int
+  |             ^
+  = help: int holds values from -9223372036854775808 to 9223372036854775807; check the value before converting it with `as`

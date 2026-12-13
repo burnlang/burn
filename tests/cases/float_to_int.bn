@@ -1,0 +1,25 @@
+import "std/math"
+import "std/strings"
+
+fun conv(xs: [float]): int {
+    var t = 0
+    for x in xs {
+        t = x as int
+        print(t == -9223372036854775807 - 1, t % 1000)
+    }
+    return t
+}
+
+fun once(x: float): int {
+    return toInt(x)
+}
+
+float32 f = 2.0
+uint8 b = 9
+print(sqrt(f), sqrt(b), floor(f), round(2.5), ceil(b))
+print(formatFloat(1.0 / 0.0, 2), formatFloat(1e20, 2), formatFloat(0.1, 20), formatFloat(-0.004, 2), formatFloat(3.14159, 3))
+print(Math.roundTo(1e300, 2), Math.roundTo(2.345, 2))
+print(Math.gcd(-9223372036854775807 - 1, 6), Math.gcd(12, -18))
+print(toInt(3.9), 3.9 as int, -3.9 as int, once(-9223372036854775808.0) < 0)
+print(conv([1.5, -9223372036854775808.0, -2.5]) % 1000)
+print(conv([9.3e18]))

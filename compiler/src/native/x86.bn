@@ -5175,6 +5175,20 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             }
             return true
         }
+        if (f == "F2Num" && len(args) == 3 && toIntCode(args[1])) {
+            expr(args[0])
+            e("movq xmm0, rax")
+            e("cvttsd2si rax, xmm0")
+            e("cmp rax, 1")
+            var chk = l()
+            var ok = l()
+            var bad = l()
+            e("jo ${chk}")
+            lbl(ok)
+            addCold("${chk}:\n    movq rax, xmm0\n    mov rcx, 0xC3E0000000000000\n    cmp rax, rcx\n    jne ${bad}\n    mov rax, 0x8000000000000000\n    jmp ${ok}\n")
+            rtCold(bad, "    movq rdi, xmm0\n    xor esi, esi\n    mov edx, ${locArg(args[2])}\n", "F2Num")
+            return true
+        }
         if (f == "F32Round") {
             var ak = args[0].kind
             if (ak is HKind.Conv && ak.conv == Conv.IntToFloat && rangeOf(p.checker, ak.value, 0) != null) {

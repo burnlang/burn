@@ -223,7 +223,7 @@ unsafe fun shortestDigits(mant: int, exp: int, lowest: int, minExp: int, value: 
         bnSet(mp, 2)
         bnSet(mm, 1)
     }
-    var k = toInt(cCeil(cLog10(value) - 0.0000000001))
+    var k = truncInt(cCeil(cLog10(value) - 0.0000000001))
     if (k >= 0) {
         bnPow10(s, k)
     } else {
@@ -312,7 +312,7 @@ unsafe fun expDecimal(digits: string, k: int): string {
 
 /** The digits of the integral float with bits `bits` and magnitude below 2^63. */
 unsafe fun integralText(f: float): string {
-    return intText(toInt(f))
+    return intText(truncInt(f))
 }
 
 /** A float as Burn prints it, like `float_str`: `NaN`, `Infinity`, `3.0`, `0.1`, `1e16`, `1.5e-7`. */
@@ -341,8 +341,8 @@ pub unsafe fun floatText(bits: int): string {
     if (biased == 0 && frac == 0) {
         return sign + "0.0"
     }
-    if (mag < 10000000000000000.0 && mag == toFloat(toInt(mag))) {
-        return sign + intText(toInt(mag)) + ".0"
+    if (mag < 10000000000000000.0 && mag == toFloat(truncInt(mag))) {
+        return sign + intText(truncInt(mag)) + ".0"
     }
     var mant = frac
     var exp = -1074
@@ -384,8 +384,8 @@ pub unsafe fun float32Text(bits: int): string {
     if (biased == 0 && frac == 0) {
         return sign + "0.0"
     }
-    if (mag < 10000000000000000.0 && mag == toFloat(toInt(mag))) {
-        return sign + intText(toInt(mag)) + ".0"
+    if (mag < 10000000000000000.0 && mag == toFloat(truncInt(mag))) {
+        return sign + intText(truncInt(mag)) + ".0"
     }
     var mant = frac
     var exp = -149

@@ -1524,7 +1524,7 @@ pub unsafe fun truncToInt(f: float): int {
     if (f <= -9223372036854775808.0) {
         return -9223372036854775807 - 1
     }
-    return toInt(f)
+    return truncInt(f)
 }
 
 unsafe fun radixOf(r: int, loc: int): int {
