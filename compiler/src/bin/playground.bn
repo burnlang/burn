@@ -1,0 +1,125 @@
+import "../check/body.bn"
+import "../check/check.bn"
+import "../diag/diag.bn"
+import "../js/js.bn"
+import "../project/loader.bn"
+import "std/fs"
+import "std/process"
+
+/**
+ * The compiler of the playground on the documentation site: the front end and the JavaScript backend, and nothing
+ * native, so that `scripts/playground.sh` can compile the compiler itself to JavaScript for a browser.
+ *
+ * `playground <file.bn>` compiles one program, whose imports can only be standard library modules, and prints one
+ * line of JSON: `{"ok":true,"js":"...","diags":[...]}` with the JavaScript of the program, or
+ * `{"ok":false,"js":null,"diags":[...]}` when it does not compile. Each diagnostic has its `severity`, its `message`,
+ * where it starts and ends in the file as 1-based `line`, `col`, `endLine` and `endCol`, and `text`, the
+ * diagnostic as `burn check` prints it. Errors come first, each group in the order of the file.
+ */
+
+priv fun jsonDiag(f: SourceFile, d: Diag): string {
+    var start = f.lineCol(d.start)
+    var end = f.lineCol(d.end)
+    var severity = "error"
+    if (d.severity == Severity.Warning) {
+        severity = "warning"
+    }
+    var fields = [
+        "\"severity\":${jsStr(severity)}",
+        "\"message\":${jsStr(d.message)}",
+        "\"line\":${start[0]}",
+        "\"col\":${start[1]}",
+        "\"endLine\":${end[0]}",
+        "\"endCol\":${end[1]}",
+        "\"text\":${jsStr(renderIn(f, d, false))}"
+    ]
+    return "{${join(fields, ",")}}"
+}
+
+priv fun messageDiag(message: string): string {
+    var fields = [
+        "\"severity\":\"error\"",
+        "\"message\":${jsStr(message)}",
+        "\"line\":0",
+        "\"col\":0",
+        "\"endLine\":0",
+        "\"endCol\":0",
+        "\"text\":${jsStr("error: ${message}\n")}"
+    ]
+    return "{${join(fields, ",")}}"
+}
+
+priv fun result(js: string?, diags: [string]): string {
+    var code = "null"
+    if (js != null) {
+        code = jsStr(js)
+    }
+    return "{\"ok\":${js != null},\"js\":${code},\"diags\":[${join(diags, ",")}]}"
+}
+
+priv fun before(a: LoadDiag, b: LoadDiag): bool {
+    var ae = a.diag.severity == Severity.Error
+    var be = b.diag.severity == Severity.Error
+    if (ae != be) {
+        return ae
+    }
+    if (a.file != b.file) {
+        return a.file < b.file
+    }
+    return a.diag.start < b.diag.start
+}
+
+/**
+ * Compiles the program `src` to JavaScript.
+ *
+ * @param name the name of the file in diagnostics and runtime errors
+ * @param src the program
+ * @return the result as one line of JSON, described above
+ */
+pub fun compilePlayground(name: string, src: string): string {
+    var loader = new Loader()
+    var loaded = loader.finish(loader.loadSource(name, src, null))
+    var r = checkProgram(loaded)
+    [LoadDiag] found = []
+    for d in loaded.diags {
+        found.push(d)
+    }
+    for d in r.diags {
+        found.push(d)
+    }
+    [LoadDiag] all = []
+    for d in found {
+        var at = len(all)
+        while (at > 0 && before(d, all[at - 1])) {
+            at -= 1
+        }
+        insert(all, at, d)
+    }
+    var failed = false
+    [string] diags = []
+    for d in all {
+        if (d.diag.severity == Severity.Error) {
+            failed = true
+        }
+        diags.push(jsonDiag(loaded.files[d.file], d.diag))
+    }
+    var p = r.program
+    if (failed || p == null) {
+        return result(null, diags)
+    }
+    var problem = jsProblem(r.checker, p)
+    if (problem != null) {
+        diags.push(messageDiag(problem))
+        return result(null, diags)
+    }
+    return result(generateJs(r.checker, p), diags)
+}
+
+fun main() {
+    var given = args()
+    if (len(given) != 1) {
+        eprint("usage: playground <file.bn>")
+        exit(2)
+    }
+    print(compilePlayground("main.bn", readFile(given[0])))
+}
