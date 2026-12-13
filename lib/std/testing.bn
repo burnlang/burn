@@ -20,7 +20,8 @@ priv fun fail(message: string) {
  *
  * A test fails when one of the `expect` functions fails inside it, or when
  * it throws an exception that it does not catch. The other tests still run;
- * call `finish` at the end to get the exit code.
+ * call `finish` at the end to get the exit code. A test can run other tests
+ * inside it; when one of them fails, the outer test fails too.
  *
  * @param name what the test checks
  * @param body the test
@@ -32,6 +33,8 @@ priv fun fail(message: string) {
  *     })
  */
 pub fun test(name: string, body: fun()) {
+    var outer = running
+    var outerFailed = currentFailed
     running = name
     currentFailed = false
     try {
@@ -46,7 +49,8 @@ pub fun test(name: string, body: fun()) {
         passed += 1
         print("ok   " + name)
     }
-    running = ""
+    running = outer
+    currentFailed = outerFailed || (outer != "" && currentFailed)
 }
 
 /**

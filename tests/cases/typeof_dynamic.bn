@@ -1,0 +1,23 @@
+def struct ParseError(msg: string) : Exception(msg) {}
+
+def struct Shape() {}
+
+def struct Circle() : Shape() {}
+
+fun name(s: Shape): string {
+    return typeOf(s)
+}
+
+fun maybeName(s: Shape?): string {
+    return typeOf(s)
+}
+
+try {
+    throw new ParseError("bad")
+} catch (e) {
+    print(typeOf(e))
+}
+print(name(new Circle()))
+print(name(new Shape()))
+print(maybeName(new Circle()))
+print(maybeName(null))

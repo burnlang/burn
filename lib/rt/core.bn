@@ -506,7 +506,14 @@ unsafe fun unsignedMod(a: int, b: int): int {
 
 @Extern("burn_seed")
 pub unsafe fun seed(s: int): int {
-    rng = s | 1
+    var z = wrappingAdd(s, -7046029254386353131)
+    z = wrappingMul(z ^ (z >>> 30), -4658895280553007687)
+    z = wrappingMul(z ^ (z >>> 27), -7723592293110705685)
+    z = z ^ (z >>> 31)
+    if (z == 0) {
+        z = 1
+    }
+    rng = z
     return 0
 }
 
