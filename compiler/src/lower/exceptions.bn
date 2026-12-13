@@ -50,6 +50,7 @@ def struct ExcPass(c: Checker, prog: HProgram) {
     int retSlot = -1
     int excTy = 0
     int leaves = 0
+    int inside = 0
 }
 
 /** The program with exceptions lowered into ordinary control flow. */
@@ -321,6 +322,9 @@ fun hasThrow(p: ExcPass, e: HExpr): bool {
 
 fun hasThrowL(p: ExcPass, l: [HStmt]): bool {
     for s in l {
+        if (p.inside > 0 && s is HStmt.Return) {
+            return true
+        }
         for i in 0..stmtExprCount(s) {
             if (hasThrow(p, stmtExprAt(s, i))) {
                 return true
@@ -538,7 +542,9 @@ fun lowerTry(p: ExcPass, exSlot: int, body: [HStmt], handler: [HStmt], r: Region
     var code = newSlot(p, T_INT)
     out.push(HStmt.Eval(setLocal(code, hint(0), T_INT)))
     var r2 = Region { code: code, fin: r.fin, loops: 0, seen: [false, false, false, false, false] }
+    p.inside += 1
     var b2 = lowerStmts(p, body, r2)
+    p.inside -= 1
     b2.push(HStmt.Break)
     out.push(HStmt.Loop(null, b2, []))
     if (r2.seen[EXC]) {
@@ -557,7 +563,9 @@ fun lowerFin(p: ExcPass, inner: [HStmt], fin: [HStmt], r: Region, out: [HStmt]) 
     var code = newSlot(p, T_INT)
     out.push(HStmt.Eval(setLocal(code, hint(0), T_INT)))
     var r2 = Region { code: code, fin: true, loops: 0, seen: [false, false, false, false, false] }
+    p.inside += 1
     var b2 = lowerStmts(p, inner, r2)
+    p.inside -= 1
     b2.push(HStmt.Break)
     out.push(HStmt.Loop(null, b2, []))
     var save = -1

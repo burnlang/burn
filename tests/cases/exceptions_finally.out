@@ -1,0 +1,19 @@
+finally runs for b
+null
+finally runs for a
+2
+cleanup
+1
+caught first
+outer first
+     uncaught exception Exception: boom
+FAIL throws
+     expected 1.0 (within 0.1) but got NaN
+FAIL near NaN
+ok   fine
+caught first
+runtime error: uncaught exception Exception: first
+  --> tests/cases/exceptions_finally.bn:22:9
+   |
+22 |         throw new Exception("first")
+   |         ^

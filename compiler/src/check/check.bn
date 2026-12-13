@@ -206,6 +206,7 @@ pub def type FnCtx {
     int unsafeDepth
     int unsafeUses
     int debugSlot = -1
+    int rethrowSlot = -1
 }
 
 /** An `asm` block of the program: the targets it has code for, whether it has an `else` section, and where it is. */

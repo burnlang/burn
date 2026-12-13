@@ -207,6 +207,7 @@ def struct Parser(toks: [Token]) {
     int speculative = 0
     bool noStruct = false
     bool hasDestroy = false
+    bool usesExceptions = false
     [int] splits = []
     {string: bool} aliases = {}
     [ImportPath] nested = []
@@ -278,6 +279,9 @@ def struct Parser(toks: [Token]) {
 
     fun advance(): Token {
         var t = peek()
+        if (t.kind == Kind.Ident && t.text == "Exception") {
+            usesExceptions = true
+        }
         if (pos < last()) {
             pos += 1
         }
@@ -1632,6 +1636,7 @@ def struct Parser(toks: [Token]) {
             }
             kind = StmtKind.Unsafe(b)
         } else if (t.kind == Kind.Ident && t.text == "throw" && throwValueNext()) {
+            usesExceptions = true
             advance()
             var value = expr()
             if (value == null) {
@@ -1640,6 +1645,7 @@ def struct Parser(toks: [Token]) {
             endStmt()
             kind = StmtKind.Throw(value)
         } else if (t.kind == Kind.Ident && t.text == "try" && peekAt(1).kind == Kind.LBrace && !peekAt(1).nl) {
+            usesExceptions = true
             kind = tryStmt()
             if (kind == null) {
                 return null
@@ -2932,5 +2938,5 @@ pub fun parse(src: string): Parsed {
     for d in p.diags {
         diags.push(d)
     }
-    return Parsed { module: Module { items: items, hasDestroy: p.hasDestroy, nested: p.nested }, diags: diags }
+    return Parsed { module: Module { items: items, hasDestroy: p.hasDestroy, nested: p.nested, usesExceptions: p.usesExceptions }, diags: diags }
 }

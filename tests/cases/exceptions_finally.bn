@@ -1,0 +1,46 @@
+import "std/testing"
+
+fun first(m: {string: int}, k: string): int? {
+    try {
+        var v = m[k]?
+        return v + 1
+    } finally {
+        print("finally runs for", k)
+    }
+}
+
+fun cleanup(): int {
+    try {
+        return 1
+    } finally {
+        print("cleanup")
+    }
+}
+
+fun again() {
+    try {
+        throw new Exception("first")
+    } catch (e) {
+        print("caught", e.message)
+        throw e
+    }
+}
+
+print(first({"a": 1}, "b"))
+print(first({"a": 1}, "a"))
+print(cleanup())
+try {
+    again()
+} catch (e) {
+    print("outer", e.message)
+}
+test("throws", fun() {
+    throw new Exception("boom")
+})
+test("near NaN", fun() {
+    expectNear(0.0 / 0.0, 1.0, 0.1)
+})
+test("fine", fun() {
+    expectEqual(1 + 1, 2)
+})
+again()
