@@ -142,6 +142,10 @@ pub unsafe fun callBurn(f: int, args: int, n: int): int {
     return callC3(trampoline, f, args, n)
 }
 
+/**
+ * The lock and condition that tasks signal when they finish. It is made by the first `spawn`, before any task thread
+ * exists, so two threads can never each make their own.
+ */
 unsafe fun doneBlock(): int {
     if (doneSync == 0) {
         var b = zalloc(256)
@@ -297,6 +301,7 @@ unsafe fun startTask(f: int, args: int, argc: int, t: int): int {
         cExcKeyCreate(k, 0)
         excKey = k
         excCell()
+        doneBlock()
     }
     taskStarted()
     var fut = futureNew(t)
