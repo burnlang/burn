@@ -1,0 +1,13 @@
+import "std/strings"
+for s in ["0x10", "NaN", "inf", "-inf", "Infinity", "1e3", " 12", "12 ", "1_000", "+5", "-0", "9223372036854775807", "9223372036854775808", "1.5e400", "", "."] {
+    print("[${s}] isInt=${isInt(s)} isNumber=${isNumber(s)}")
+}
+print(0.1 + 0.2, 1e21, 1.0e-7, 123456789.0 * 1000.0, -0.0, 2.0 / 3.0)
+print("é" < "z", "\u{1F600}" < "\u{FF61}", "a" < "B", "Z" < "a")
+for c in ["é", "1", "٣", " ", "\t", "ß", "_", "Ⅷ", "\u{00A0}"] {
+    print("[${c}] letter=${isLetter(c)} digit=${isDigit(c)} alnum=${isAlphanumeric(c)} space=${isWhitespace(c)}")
+}
+print(upper("straße ı i"), lower("İSTANBUL ÀÉ"))
+var xs = ["b", "é", "a", "\u{1F600}", "\u{FF61}", "Z"]
+sort(xs)
+print(xs)
