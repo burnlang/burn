@@ -6410,7 +6410,7 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
  * runtime entry stubs the code calls.
  */
 pub fun rxFunction(c: Checker, f: HFunc, fid: int, t: AsmTarget, symbols: {string: string}, stubs: {string: bool}, globals: string, inlineAlloc: bool, finals: [bool]): string? {
-    if (f.params > len(RX_ARGS) || f.external != null || f.isAsync || t.windows) {
+    if (f.params > len(RX_ARGS) || f.external != null || f.isAsync) {
         return null
     }
     if (rxLo < -1) {

@@ -580,8 +580,14 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
         } else {
             var entry = ENTRY
             if (t.windows) {
-                entry = replace(entry, "    mov r13, rdi\n    mov r14, rsi\n", "    push rdi\n    push rsi\n    mov r13, rcx\n    mov r14, rdx\n")
-                entry = replace(entry, "    mov rsp, r12\n    add rsp, 8\n    pop r15\n", "    mov rsp, r12\n    pop rsi\n    pop rdi\n    add rsp, 8\n    pop r15\n")
+                var keep = ""
+                var back = ""
+                for k in 0..10 {
+                    keep += "    movaps xmmword ptr [rsp + ${16 * k}], xmm${6 + k}\n"
+                    back += "    movaps xmm${6 + k}, xmmword ptr [rsp + ${16 * k}]\n"
+                }
+                entry = replace(entry, "    mov r13, rdi\n    mov r14, rsi\n", "    push rdi\n    push rsi\n    sub rsp, 160\n${keep}    mov r13, rcx\n    mov r14, rdx\n")
+                entry = replace(entry, "    mov rsp, r12\n    add rsp, 8\n    pop r15\n", "    mov rsp, r12\n${back}    add rsp, 160\n    pop rsi\n    pop rdi\n    add rsp, 8\n    pop r15\n")
             }
             put(replace(replace(replace(entry, "{P}", t.prefix), "{PLT}", plt()), "{PRE_ENTRY}", preEntry(exps)))
             put(".set burn_entry, bf_${p.entry}\n")
@@ -1033,13 +1039,19 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             put(".globl ${sym(name)}_w64\n${sym(name)}_w64:\n")
             e("push rdi")
             e("push rsi")
-            e("sub rsp, 8")
+            e("sub rsp, 168")
+            for k in 0..10 {
+                e("movaps xmmword ptr [rsp + ${16 * k}], xmm${6 + k}")
+            }
             e("mov rdi, rcx")
             e("mov rsi, rdx")
             e("mov rdx, r8")
             e("mov rcx, r9")
             e("call ${sym(name)}")
-            e("add rsp, 8")
+            for k in 0..10 {
+                e("movaps xmm${6 + k}, xmmword ptr [rsp + ${16 * k}]")
+            }
+            e("add rsp, 168")
             e("pop rsi")
             e("pop rdi")
             e("ret")
@@ -1331,7 +1343,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             if (pinSlot < 0 && pinnedLoop(s)) {
                 return
             }
-            if (capture == 0 && !t.windows && promotedLoop(s)) {
+            if (capture == 0 && promotedLoop(s)) {
                 return
             }
             plainLoop(s)
@@ -3218,9 +3230,6 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
      * another kept field: its own, or a free one; -1 when there is none.
      */
     fun fcTarget(key: string): int {
-        if (t.windows) {
-            return -1
-        }
         for j in 0..len(fcKeys) {
             if (fcKeys[j] == key) {
                 return j
@@ -3293,9 +3302,6 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
 
     /** Keeps the float32 field with key `key`, just stored from register `r`, the way `fcStore` does. */
     fun fcStoreFrom(key: string, r: string) {
-        if (t.windows) {
-            return
-        }
         var j = fcStoreSlot(key)
         if ("xmm${6 + j}" != r) {
             e("movaps xmm${6 + j}, ${r}")
@@ -3340,7 +3346,7 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
      * `fcSafe`), reads the float32 field at `pl` of the element that `args` names, so keeping it is worth a copy.
      */
     fun fcWanted(args: [HExpr], pl: FieldPlace): bool {
-        if (stIdx < 0 || t.windows) {
+        if (stIdx < 0) {
             return false
         }
         var key = fcKey(args, pl)
