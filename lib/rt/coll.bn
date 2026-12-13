@@ -50,7 +50,7 @@ pub unsafe fun arrReserve(a: int, need: int): int {
     unsafe {
         asm {
             x86_64 {
-                cmp byte ptr [rip + burn_rc_mt], 0
+                cmp {rcMt}, 0
                 jne 79f
                 mov r8, {a}
                 mov r9, qword ptr [r8 + 24]
@@ -104,7 +104,7 @@ pub unsafe fun arrReserve(a: int, need: int): int {
                 and rdx, -16
                 cmp rdx, 256
                 ja 79f
-                mov rsi, qword ptr [rip + burn_free_lists]
+                mov rsi, {freeLists}
                 test rsi, rsi
                 jz 79f
                 mov rdi, rdx
@@ -117,11 +117,11 @@ pub unsafe fun arrReserve(a: int, need: int): int {
                 mov qword ptr [rsi], rax
                 jmp 69f
             68:
-                mov rdi, qword ptr [rip + burn_slab_next]
+                mov rdi, {slabNext}
                 lea rax, [rdi + rdx]
-                cmp rax, qword ptr [rip + burn_slab_end]
+                cmp rax, {slabEnd}
                 ja 79f
-                mov qword ptr [rip + burn_slab_next], rax
+                mov {slabNext}, rax
             69:
                 mov rsi, qword ptr [r8 + 32]
                 xor eax, eax
@@ -131,7 +131,7 @@ pub unsafe fun arrReserve(a: int, need: int): int {
                 add rax, 8
                 cmp rax, rcx
                 jb 71b
-                mov rdx, qword ptr [rip + burn_free_lists]
+                mov rdx, {freeLists}
                 mov rax, rcx
                 shr rax, 4
                 lea rdx, [rdx + rax*8]
