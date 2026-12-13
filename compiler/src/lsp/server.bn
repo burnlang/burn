@@ -9,6 +9,7 @@ import "../project/loader.bn"
 import "../project/paths.bn"
 import "../project/project.bn"
 import "../project/stdlib.bn"
+import "../syntax/parser.bn"
 import "analysis.bn"
 import "assist.bn"
 import "complete.bn"
@@ -680,10 +681,23 @@ priv fun endsWithNew(b: [uint8], end: int): bool {
     return e >= 3 && b[e - 3] == 110 && b[e - 2] == 101 && b[e - 1] == 119
 }
 
+/** Whether `text` has a syntax error; formatting such text could change what it means, so the server leaves it alone. */
+fun hasSyntaxErrors(text: string): bool {
+    for d in parse(text).diags {
+        if (d.severity == Severity.Error) {
+            return true
+        }
+    }
+    return false
+}
+
 pub fun formatting(s: Server, uri: string): Json {
     var text = s.docs[uri]
     if (text == null) {
         return Json.Null
+    }
+    if (hasSyntaxErrors(text)) {
+        return ja([])
     }
     var formatted = format(text)
     if (formatted == text) {

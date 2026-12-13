@@ -109,6 +109,19 @@ pub fun formatterIsIdempotent() {
     Files.remove(tmp)
 }
 
+/** The formatter keeps comments inside a line, strings inside interpolations and `!!`, and skips broken files. */
+pub fun formatterKeepsCommentsStringsAndBrokenFiles() {
+    var kept = "var a = 1 /* c a*b */ + 2\nfun f(a: int /* x */, b: int) {\n    return a\n}\nvar m = \"\${{\"k\": 1}[\"k\"]} x\"\nvar t = !!a\n"
+    var r = runWith(".", [], tool("burn"), ["fmt"], kept)
+    same(r.out, kept, "burn fmt on comments, interpolations and `!!`")
+    var broken = runWith(".", [], tool("burn"), ["fmt"], "fun f( {\n")
+    check(broken.code == 1 && contains(broken.err, "error"), both(broken))
+    var v = burn(".", ["fmt", "--version"])
+    check(v.code == 0 && startsWith(v.out, "burn fmt "), both(v))
+    var bad = burn(".", ["fmt", "--nope"])
+    check(bad.code == 2, both(bad))
+}
+
 /** The Burn sources of the repository are formatted. */
 pub fun repositorySourcesAreFormatted() {
     [string] files = []
@@ -191,7 +204,7 @@ pub fun fixAppliesTheCompilerSuggestions() {
     var file = "${tmp}/input.bn"
     put(file, readFile("tests/fix/input.bn"))
     var r = burn(".", ["fix", file])
-    check(r.code == 0 && contains(both(r), "fixed 8 problems"), both(r))
+    check(r.code == 0 && contains(both(r), "fixed 7 problems"), both(r))
     same(readFile(file), readFile("tests/fix/expected.bn"), "the fixed file")
     Files.remove(tmp)
 }

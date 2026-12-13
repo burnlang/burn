@@ -290,26 +290,62 @@ pub fun gateBuiltin(c: Checker, name: string, at: SrcSpan) {
     if (home == null) {
         return
     }
-    var m = c.curModule()
+    gateStd(c, c.curModule(), name, home, at)
+}
+
+/** The `std` module that declares the type `name`, for a hint when it is used without the import. */
+pub fun stdTypeHome(name: string): string? {
+    if (name == "Result") {
+        return "result"
+    }
+    if (contains(["Set", "Queue", "Stack", "Counter", "PriorityQueue"], name)) {
+        return "collections"
+    }
+    if (name == "Cli" || name == "CliArgs") {
+        return "cli"
+    }
+    if (name == "Date") {
+        return "date"
+    }
+    if (name == "Time") {
+        return "time"
+    }
+    if (name == "Library") {
+        return "dynlib"
+    }
+    if (name == "HTTPResponse") {
+        return "http"
+    }
+    if (name == "ProcessOutput") {
+        return "process"
+    }
+    if (name == "Url") {
+        return "url"
+    }
+    return null
+}
+
+/** Reports that `name` lives in `std/<home>`, with a fix that adds the import, once per module and std module. */
+pub fun gateStd(c: Checker, m: int, name: string, home: string, at: SrcSpan): bool {
     var scope = c.mods[m]
     if (scope.stdName != null || scope.snippet) {
-        return
+        return false
     }
     for i in c.importsOf(m) {
         if (c.mods[i].stdName == home) {
-            return
+            return false
         }
     }
     var key = "${m} ${home}"
     if (c.isDry() || has(c.gated, key)) {
-        return
+        return true
     }
     c.gated[key] = true
     if (c.loaded.noStd) {
         var d = c.errorDiag(at, "`${name}` is in the standard library module `std/${home}`")
         d.diag.helps.push(NO_STD_HELP)
         c.emit(d)
-        return
+        return true
     }
     var text = "import \"std/${home}\"\n\n"
     var where = scope.importAt
@@ -326,6 +362,7 @@ pub fun gateBuiltin(c: Checker, name: string, at: SrcSpan) {
     var d = c.errorDiag(at, "`${name}` is in the standard library module `std/${home}`")
     addFix(d.diag, "import it with `import \"std/${home}\"`", where, where, text, true)
     c.emit(d)
+    return true
 }
 
 pub fun builtinCall(c: Checker, name: string, recv: HExpr?, args: [Expr], span: SrcSpan, expected: int?): HExpr? {

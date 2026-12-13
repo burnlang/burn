@@ -467,7 +467,7 @@ pub fun stmtOf(c: Checker, s: Stmt): [HStmt] {
             var d = c.warnAt(espan, "comparison result is unused")
             var i = byteIndexOf(text, "==")
             if (i >= 0) {
-                addFix(d.diag, "to assign a value, use `=`", between.start + i, between.start + i + 2, "=", true)
+                addFix(d.diag, "to assign a value, use `=`", between.start + i, between.start + i + 2, "=", false)
             }
             c.emit(d)
         }

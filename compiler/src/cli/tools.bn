@@ -2,7 +2,9 @@ import "../check/body.bn"
 import "../diag/diag.bn"
 import "../project/loader.bn"
 import "../project/project.bn"
+import "../syntax/parser.bn"
 import "compile.bn"
+import "host.bn"
 import "std/fs"
 import "tools/fmt"
 
@@ -54,12 +56,31 @@ pub fun cmdFmt(args: [string]): int {
             writeBack = true
         } else if (a == "--check") {
             check = true
+        } else if (a == "-h" || a == "--help") {
+            print("Usage: burn fmt [-w] [--check] [files or folders...]\n")
+            print("Formats Burn source: four spaces per level, spacing around operators and commas, blank lines")
+            print("between declarations. With no files it formats the project, or standard input outside a project.\n")
+            print("  -w, --write     write the result back to the files")
+            print("  --check         list the files that are not formatted, and exit with 1 if there are any")
+            return 0
+        } else if (a == "-V" || a == "--version") {
+            print("burn fmt ${toolchainVersion()}")
+            return 0
+        } else if (startsWith(a, "-") && a != "-") {
+            eprint("error: `burn fmt` has no option `${a}`; see `burn fmt --help`")
+            return 2
         } else {
             files.push(a)
         }
     }
     if (len(files) == 0 && !writeBack && !check) {
-        write(format(readStdin()))
+        var input = readStdin()
+        var bad = firstSyntaxError("<stdin>", input)
+        if (bad != null) {
+            eprint(bad)
+            return 1
+        }
+        write(format(input))
         return 0
     }
     var paths = sourcesOf(files, "format")
@@ -71,6 +92,13 @@ pub fun cmdFmt(args: [string]): int {
         var src = readText(f)
         if (src == null) {
             eprint("error: ${readError(f)}")
+            code = 1
+            continue
+        }
+        var bad = firstSyntaxError(f, src)
+        if (bad != null) {
+            eprint(bad)
+            eprint("note: ${f} is left as it is; fix the syntax error and format it again")
             code = 1
             continue
         }
@@ -90,6 +118,17 @@ pub fun cmdFmt(args: [string]): int {
         }
     }
     return code
+}
+
+/** The first syntax error in `src`, rendered for the terminal, or `null` when it parses. Formatting code that does not parse could change what it means. */
+pub fun firstSyntaxError(name: string, src: string): string? {
+    var parsed = parse(src)
+    for d in parsed.diags {
+        if (d.severity == Severity.Error) {
+            return render(new SourceFile(name, src), d)
+        }
+    }
+    return null
 }
 
 /** The edits `burn fix` makes to one file. */

@@ -48,7 +48,7 @@ pub fun manifestText(name: string, kind: ProjectKind, target: string): string {
     if (kind == ProjectKind.Lib) {
         kindName = "lib"
         main = "src/lib.bn"
-        scripts = "test = \"burni tests/main.bn\"\n"
+        scripts = "test = \"burn test\"\n"
     } else {
         scripts = "dev = \"burni ${main}\"\nrelease = \"${buildCommand(short, target, main)}\"\nstart = \"${startCommand(short, target)}\"\n"
     }
