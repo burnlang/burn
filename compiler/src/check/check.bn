@@ -4,6 +4,7 @@ import "../doc/comment.bn"
 import "../project/loader.bn"
 import "../syntax/ast.bn"
 import "body.bn"
+import "builtins.bn"
 import "hir.bn"
 import "std/strings"
 import "types.bn"
@@ -1500,6 +1501,13 @@ pub def struct Checker(loaded: Loaded) {
             if (n == 1 && (name == "Optional" || name == "Option")) {
                 return types.optional(a[0])
             }
+            if (indexOf(name, ".") < 0 && lookupTypeName(module, name, span) == null && primitive(name) == null) {
+                var home = stdTypeHome(name)
+                if (home == null || !gateStd(self, module, name, home, span)) {
+                    error(span, "unknown type `${name}`")
+                }
+                return T_ERROR
+            }
             error(span, "type `${name}` does not take ${n} type argument(s)")
             return T_ERROR
         }
@@ -1553,6 +1561,10 @@ pub def struct Checker(loaded: Loaded) {
         }
         var s = suggest(name, cands)
         var via = throughAlias(module, name)
+        var home = stdTypeHome(name)
+        if (home != null && via == null && !isPrivateElsewhere(module, name) && gateStd(self, module, name, home, span)) {
+            return T_ERROR
+        }
         if (via != null) {
             errorFix(span, "unknown type `${name}`", via)
         } else if (s != null) {

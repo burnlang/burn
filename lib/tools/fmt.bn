@@ -5,7 +5,7 @@ import "std/fs"
 
 priv const VERSION = "2.0.0"
 
-priv def enum Kind { Word, Num, Str, Comment, Op, Open, Close, Comma, Semi, Colon, Dot, GOpen, GClose }
+priv def enum Kind { Word, Num, Str, Comment, Block, Op, Open, Close, Comma, Semi, Colon, Dot, GOpen, GClose }
 
 priv def type Tok {
     Kind kind
@@ -77,6 +77,40 @@ priv fun genericMarks(cs: [string], open: int): [int] {
     return none
 }
 
+/** The index just after the string literal that starts at `cs[i]`, with `${...}` parts and the strings and braces inside them skipped whole. */
+priv fun stringEnd(cs: [string], i: int): int {
+    var n = len(cs)
+    var q = cs[i]
+    var j = i + 1
+    while (j < n) {
+        var c = cs[j]
+        if (c == "\\") {
+            j += 2
+        } else if (c == q) {
+            return j + 1
+        } else if (c == "$" && j + 1 < n && cs[j + 1] == "{") {
+            j += 2
+            var depth = 1
+            while (j < n && depth > 0) {
+                var d = cs[j]
+                if (d == "\"" || d == "'") {
+                    j = stringEnd(cs, j)
+                    continue
+                }
+                if (d == "{") {
+                    depth += 1
+                } else if (d == "}") {
+                    depth -= 1
+                }
+                j += 1
+            }
+        } else {
+            j += 1
+        }
+    }
+    return n
+}
+
 priv fun lexLine(line: string): [Tok] {
     var cs = chars(line)
     var n = len(cs)
@@ -111,31 +145,19 @@ priv fun lexLine(line: string): [Tok] {
             out.push(tok(Kind.Comment, join(slice(cs, i, n), "")))
             break
         }
-        if (c == "\"" || c == "'") {
+        if (c == "/" && i + 1 < n && cs[i + 1] == "*") {
             var start = i
-            i += 1
-            var depth = 0
-            while (i < n) {
-                if (cs[i] == "\\") {
-                    i += 2
-                    continue
-                }
-                if (cs[i] == "$" && i + 1 < n && cs[i + 1] == "{") {
-                    depth += 1
-                    i += 2
-                    continue
-                }
-                if (depth > 0 && cs[i] == "}") {
-                    depth -= 1
-                    i += 1
-                    continue
-                }
-                if (depth == 0 && cs[i] == c) {
-                    i += 1
-                    break
-                }
+            i += 2
+            while (i < n && !(cs[i] == "*" && i + 1 < n && cs[i + 1] == "/")) {
                 i += 1
             }
+            i = min(i + 2, n)
+            out.push(tok(Kind.Block, join(slice(cs, start, i), "")))
+            continue
+        }
+        if (c == "\"" || c == "'") {
+            var start = i
+            i = stringEnd(cs, i)
             out.push(tok(Kind.Str, join(slice(cs, start, min(i, n)), "")))
             continue
         }
@@ -259,6 +281,15 @@ priv fun isStructHead(toks: [Tok]): bool {
     return false
 }
 
+/** Whether `toks[i]` stands where an operand begins, so an operator there is a prefix operator. */
+priv fun prefixAt(toks: [Tok], i: int): bool {
+    if (i == 0) {
+        return true
+    }
+    var p = toks[i - 1]
+    return p.kind == Kind.Op || p.kind == Kind.Open || p.kind == Kind.Comma || p.kind == Kind.Colon || p.kind == Kind.Semi || (p.kind == Kind.Word && contains(KEYWORDS_SPACE, p.text))
+}
+
 priv fun renderLine(toks: [Tok]): string {
     var parts: [string] = []
     var genericDepth = 0
@@ -276,8 +307,10 @@ priv fun renderLine(toks: [Tok]): string {
                 space = false
             } else if (t.kind == Kind.Colon && head && parens == 0) {
                 space = true
-            } else if (t.kind == Kind.Comment) {
+            } else if (t.kind == Kind.Comment || t.kind == Kind.Block) {
                 space = true
+            } else if (p.kind == Kind.Block) {
+                space = !(isPunct(t) || t.kind == Kind.Close)
             } else if (p.kind == Kind.Op && p.text == "@") {
                 space = false
             } else if (isOpen(p, "{")) {
@@ -297,7 +330,7 @@ priv fun renderLine(toks: [Tok]): string {
             } else if (isRange(p) || isRange(t)) {
                 space = false
             } else if (p.kind == Kind.Op && p.text == "!!") {
-                space = !(t.kind == Kind.Dot || isOpen(t, "(") || isOpen(t, "["))
+                space = !(t.kind == Kind.Dot || isOpen(t, "(") || isOpen(t, "[") || prefixAt(toks, idx - 1))
             } else if (t.kind == Kind.Op && (t.text == "!!" || t.text == "?")) {
                 space = false
             } else if (p.kind == Kind.Op && (p.text == "!" || p.text == "~") && isOpen(t, "(")) {
@@ -607,7 +640,14 @@ pub fun format(src: string): string {
         }
         var first = started && blank > 0
         blank = 0
-        for si, seg in splitSegments(lexLine(line)) {
+        var lexed = lexLine(line)
+        if (len(lexed) > 0) {
+            var lastTok = lexed[len(lexed) - 1]
+            if (lastTok.kind == Kind.Block && !endsWith(lastTok.text, "*/")) {
+                inBlockComment = true
+            }
+        }
+        for si, seg in splitSegments(lexed) {
             var leadingClose = 0
             while (leadingClose < len(seg) && seg[leadingClose].kind == Kind.Close) {
                 leadingClose += 1
