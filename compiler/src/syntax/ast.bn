@@ -59,6 +59,7 @@ pub def type Module {
     [Item] items
     bool hasDestroy
     [ImportPath] nested
+    bool usesExceptions = false
 }
 
 pub def type AnnArg {

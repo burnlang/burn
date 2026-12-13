@@ -747,9 +747,9 @@ pub unsafe fun f2num(bits: int, code: int, loc: int): int {
         fatalError("cannot convert ${floatText(bits)} to ${name}", loc)
     }
     if (n == NUM_U64 && t >= 9223372036854775808.0) {
-        return toInt(t - 9223372036854775808.0) ^ (-9223372036854775807 - 1)
+        return truncInt(t - 9223372036854775808.0) ^ (-9223372036854775807 - 1)
     }
-    return toInt(t)
+    return truncInt(t)
 }
 
 @Extern("burn_f32_round")

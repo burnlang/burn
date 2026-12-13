@@ -444,3 +444,16 @@ pub unsafe fun callC3(f: int, a: int, b: int, c: int): int {
     }
     return r
 }
+
+@Extern("trunc")
+
+fun cTruncFloat(x: float): float
+
+@Extern("llrint")
+
+fun cRoundToInt(x: float): int
+
+/** The whole part of `x` as an int, without the range check of `as int`; `x` must be finite and fit in an int. */
+pub unsafe fun truncInt(x: float): int {
+    return cRoundToInt(cTruncFloat(x))
+}

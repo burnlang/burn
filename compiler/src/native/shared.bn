@@ -509,6 +509,12 @@ pub fun structBytes(c: Checker, ty: int, n: int): int {
 }
 
 /** The checker code of a numeric type given as an `Int` argument, or -1, like `Num::from_code`. */
+/** Whether `x`, the type code of an `F2Num`, is the one for `int` (no flags), whose result needs no narrowing. */
+pub fun toIntCode(x: HExpr): bool {
+    var k = x.kind
+    return k is HKind.Int && k.value == 0
+}
+
 pub fun numCodeArg(x: HExpr): int {
     var k = x.kind
     if (k is HKind.Int) {

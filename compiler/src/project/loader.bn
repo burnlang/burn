@@ -371,7 +371,7 @@ pub def struct Loader() {
         for ip in parsed.module.nested {
             items.push(ip)
         }
-        if (!isStd && usesExceptions(src)) {
+        if (!isStd && parsed.module.usesExceptions) {
             var ex = stdlibName("exception")
             if (ex != null) {
                 var m = loadStd(ex)
@@ -416,38 +416,6 @@ pub def struct Loader() {
             }
         }
         return idx
-    }
-
-    /** Whether source `src` may use `throw`, `catch` or `Exception`, which every module gets without an import. */
-    fun usesExceptions(src: string): bool {
-        if (contains(src, "throw ") || contains(src, "catch (") || contains(src, "catch {")) {
-            return true
-        }
-        var parts = split(src, "Exception")
-        for i in 1..len(parts) {
-            var before = parts[i - 1]
-            var after = parts[i]
-            var b = ""
-            if (len(before) > 0) {
-                b = charAt(before, len(before) - 1)
-            }
-            var a = ""
-            if (len(after) > 0) {
-                a = charAt(after, 0)
-            }
-            if (!wordChar(b) && !wordChar(a)) {
-                return true
-            }
-        }
-        return false
-    }
-
-    fun wordChar(c: string): bool {
-        if (c == "") {
-            return false
-        }
-        var b = charCode(c)
-        return b >= 128 || b == 95 || (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
     }
 
     fun listed(refs: [ImportRef], target: int, alias: string?, local: bool): bool {

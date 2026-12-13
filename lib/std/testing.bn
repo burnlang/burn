@@ -1,3 +1,5 @@
+import "std/exception"
+
 priv var passed = 0
 priv var failed = 0
 priv var running = ""
@@ -16,8 +18,9 @@ priv fun fail(message: string) {
 /**
  * Runs one named test and prints whether it passed.
  *
- * A test fails when one of the `expect` functions fails inside it. The
- * other tests still run; call `finish` at the end to get the exit code.
+ * A test fails when one of the `expect` functions fails inside it, or when
+ * it throws an exception that it does not catch. The other tests still run;
+ * call `finish` at the end to get the exit code.
  *
  * @param name what the test checks
  * @param body the test
@@ -31,7 +34,11 @@ priv fun fail(message: string) {
 pub fun test(name: string, body: fun()) {
     running = name
     currentFailed = false
-    body()
+    try {
+        body()
+    } catch (e) {
+        fail("uncaught exception ${typeOf(e)}: ${e.message}")
+    }
     if currentFailed {
         failed += 1
         print("FAIL " + name)
@@ -90,7 +97,7 @@ pub fun expectNotEqual<T>(actual: T, unwanted: T) {
  * @since 26.1
  */
 pub fun expectNear(actual: float, expected: float, tolerance: float) {
-    if abs(actual - expected) > tolerance {
+    if !(abs(actual - expected) <= tolerance) {
         fail("expected ${expected} (within ${tolerance}) but got ${actual}")
     }
 }

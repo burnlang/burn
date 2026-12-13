@@ -568,11 +568,11 @@ pub fun formatFloat(value: float, decimals: int): string {
     for _ in 0..decimals {
         scale *= 10.0
     }
-    var scaled = round(x * scale)
-    if (scaled > 9007199254740992.0) {
+    if (!(x * scale < 9007199254740992.0)) {
         return sign + str(x)
     }
-    var digits = str(toInt(scaled))
+    var scaled = round(x * scale)
+    var digits = str(scaled)
     if (decimals <= 0) {
         if (digits == "0") {
             return "0"
@@ -584,7 +584,7 @@ pub fun formatFloat(value: float, decimals: int): string {
     }
     var whole = substring(digits, 0, len(digits) - decimals)
     var frac = substring(digits, len(digits) - decimals, len(digits))
-    if (toInt(scaled) == 0) {
+    if (scaled == 0) {
         sign = ""
     }
     return sign + whole + "." + frac

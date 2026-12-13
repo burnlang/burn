@@ -274,6 +274,9 @@ fun floatArg(c: Checker, a: BArg): HExpr {
     if (h.ty == T_INT || h.ty == T_FLOAT || h.ty == T_ERROR) {
         return coerce(c, h, T_FLOAT, a.span)
     }
+    if (isNumeric(c, h.ty)) {
+        return convertNum(c, h, T_FLOAT, a.span)
+    }
     c.error(a.span, "expected a number but found ${c.show(h.ty)}")
     return errExpr()
 }
@@ -501,7 +504,7 @@ fun builtinWith(c: Checker, name: string, recv: HExpr?, recvSpan: SrcSpan, args:
             return rt("ParseInt", [h, l], T_INT)
         }
         if (k is Ty.Float) {
-            return hexpr(HKind.Conv(Conv.FloatToInt, h), T_INT)
+            return floatToInt(c, h, span)
         }
         if (k is Ty.Int) {
             return h
@@ -916,7 +919,7 @@ fun builtinWith(c: Checker, name: string, recv: HExpr?, recvSpan: SrcSpan, args:
         } else if (name == "ceil") {
             op = 2
         }
-        return hexpr(HKind.Conv(Conv.FloatToInt, rt("FMath", [hint(op), x], T_FLOAT)), T_INT)
+        return floatToInt(c, rt("FMath", [hint(op), x], T_FLOAT), span)
     }
     if (name == "abs") {
         if (!arity(c, name, n, 1, 1, span)) {

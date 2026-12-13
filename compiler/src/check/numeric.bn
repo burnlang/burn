@@ -260,7 +260,7 @@ pub fun convertNum(c: Checker, h: HExpr, to: int, span: SrcSpan): HExpr {
     }
     if (isFloating(c, from) && c.types.isInteger(to)) {
         if (to == T_INT) {
-            return hexpr(HKind.Conv(Conv.FloatToInt, retype(h, T_FLOAT)), T_INT)
+            return floatToInt(c, h, span)
         }
         var code = numCodeOf(c, to)
         var l = c.locExpr(span)
@@ -604,4 +604,9 @@ pub fun wrappingOp(c: Checker, name: string, recv: HExpr, arg: HExpr, span: SrcS
         return wrapTo(c, e, t)
     }
     return e
+}
+
+/** `h`, a float, as an int: the whole part, or a runtime error when it is NaN or does not fit. */
+pub fun floatToInt(c: Checker, h: HExpr, span: SrcSpan): HExpr {
+    return rt("F2Num", [retype(h, T_FLOAT), hint(0), c.locExpr(span)], T_INT)
 }

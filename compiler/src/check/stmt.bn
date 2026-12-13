@@ -655,6 +655,10 @@ fun throwStmt(c: Checker, value: Expr, span: SrcSpan): [HStmt] {
         c.emit(d)
         return []
     }
+    var hk = h.kind
+    if (hk is HKind.Local && hk.slot == c.ctx().rethrowSlot) {
+        return [HStmt.Eval(rt("ExcRethrow", [coerce(c, h, et, span)], T_VOID))]
+    }
     return [HStmt.Eval(rt("ExcThrow", [coerce(c, h, et, span), c.locExpr(span)], T_VOID))]
 }
 
@@ -678,6 +682,7 @@ fun tryStmt(c: Checker, body: Block, catches: [CatchClause], fin: Block?, span: 
     }
     forgetAssigned(c, assigned)
     var before = copyNarrow(c.ctx().narrow)
+    c.ctx().rethrowSlot = -1
     var out = blockStmts(c, body.stmts)
     if (len(catches) > 0) {
         var exSlot = c.newLocal(et)
@@ -710,10 +715,14 @@ fun tryStmt(c: Checker, body: Block, catches: [CatchClause], fin: Block?, span: 
             if (name != null && ct != T_ERROR) {
                 var slot = c.declareLocal(name.name, ct, c.sp(name.span), false, c.sp(cc.body.span))
                 hb.push(HStmt.Eval(setLocal(slot, retype(ex, ct), ct)))
+                if (!has(assigned, name.name)) {
+                    c.ctx().rethrowSlot = slot
+                }
             }
             for x in blockStmts(c, cc.body.stmts) {
                 hb.push(x)
             }
+            c.ctx().rethrowSlot = -1
             popScope(c)
             if (ct == et && all < 0) {
                 all = i

@@ -118,6 +118,8 @@ priv const X_ARRDATA = 40
  * calls the runtime and loads the other two again.
  */
 priv const X_PPUSH = 41
+/** `a` = float `b` cut to an integer, or a runtime error at location `d` when it is NaN or does not fit. */
+priv const X_F2IC = 42
 
 priv const B_ADD = 1
 priv const B_SUB = 2
@@ -2021,6 +2023,16 @@ def struct RxLower(c: Checker, f: HFunc) {
             put(x)
             return t
         }
+        if (name == "F2Num" && len(args) == 3 && toIntCode(args[1])) {
+            var fv = exprF(args[0])
+            var t = newV()
+            var x = ins(X_F2IC)
+            x.a = t
+            x.b = fv
+            x.d = locArgOf(args[2])
+            put(x)
+            return t
+        }
         if (name == "NumWrap" && len(args) == 2) {
             var n = numCodeArg(args[1])
             if (n < 0 || n == U64 || n == F32) {
@@ -3271,7 +3283,7 @@ def struct RxLower(c: Checker, f: HFunc) {
 /** How many operand slots instruction `x` reads (see `useAt`; a slot may hold -1, which reads nothing). */
 priv fun nUses(x: RxIns): int {
     var op = x.op
-    if (op == X_MOV || op == X_UN || op == X_ARRLEN || op == X_FIT || op == X_WRAP || op == X_RET || op == X_BRZ || op == X_GSTORE || op == X_FLOAD || op == X_RETAIN || op == X_RELEASE || op == X_FMOV || op == X_FUN || op == X_I2F || op == X_F2I || op == X_F2G || op == X_G2F) {
+    if (op == X_MOV || op == X_UN || op == X_ARRLEN || op == X_FIT || op == X_WRAP || op == X_RET || op == X_BRZ || op == X_GSTORE || op == X_FLOAD || op == X_RETAIN || op == X_RELEASE || op == X_FMOV || op == X_FUN || op == X_I2F || op == X_F2I || op == X_F2G || op == X_G2F || op == X_F2IC) {
         return 1
     }
     if (op == X_LOAD || op == X_ELEM) {
@@ -3349,7 +3361,7 @@ priv fun useAt(x: RxIns, k: int): int {
 /** The virtual register that instruction `x` sets, or -1. */
 priv fun defOf(x: RxIns): int {
     var op = x.op
-    if (op == X_MOVI || op == X_MOV || op == X_BIN || op == X_UN || op == X_CMPSET || op == X_CALL || op == X_LOAD || op == X_ARRLEN || op == X_FIT || op == X_WRAP || op == X_ELEM || op == X_ADDR || op == X_GLOAD || op == X_FLOAD || op == X_RT || op == X_NEWSTRUCT || op == X_NEWARR || op == X_UOP || op == X_FCONST || op == X_FMOV || op == X_FBIN || op == X_FUN || op == X_I2F || op == X_F2I || op == X_F2G || op == X_G2F || op == X_FCMPSET || op == X_ARRDATA || op == X_VPUSH) {
+    if (op == X_MOVI || op == X_MOV || op == X_BIN || op == X_UN || op == X_CMPSET || op == X_CALL || op == X_LOAD || op == X_ARRLEN || op == X_FIT || op == X_WRAP || op == X_ELEM || op == X_ADDR || op == X_GLOAD || op == X_FLOAD || op == X_RT || op == X_NEWSTRUCT || op == X_NEWARR || op == X_UOP || op == X_FCONST || op == X_FMOV || op == X_FBIN || op == X_FUN || op == X_I2F || op == X_F2I || op == X_F2G || op == X_G2F || op == X_FCMPSET || op == X_ARRDATA || op == X_VPUSH || op == X_F2IC) {
         return x.a
     }
     return -1
@@ -5160,6 +5172,21 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             var r = regOr(d)
             e("cvttsd2si ${r}, ${loc(x.b)}")
             movTo(d, r)
+        } else if (op == X_F2IC) {
+            var sl = loc(x.b)
+            e("cvttsd2si rax, ${sl}")
+            e("cmp rax, 1")
+            var chk = coldLabel()
+            var ok = coldLabel()
+            var bad = coldLabel()
+            e("jo ${chk}")
+            e("${ok}:")
+            var bits = "mov rax, ${sl}"
+            if (startsWith(sl, "xmm")) {
+                bits = "movq rax, ${sl}"
+            }
+            cold += "${chk}:\n    ${bits}\n    mov rcx, 0xC3E0000000000000\n    cmp rax, rcx\n    jne ${bad}\n    mov rax, 0x8000000000000000\n    jmp ${ok}\n${bad}:\n    mov rdi, rax\n    xor esi, esi\n    mov edx, ${x.d}\n    and rsp, -16\n    ${callRt("F2Num")}\n    ud2\n"
+            movTo(loc(x.a), "rax")
         } else if (op == X_F2G) {
             var d = loc(x.a)
             var sl = loc(x.b)
@@ -6917,6 +6944,21 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             var r = regOr(d)
             e("fcvtzs ${r}, ${afreg(x.b, "d0")}")
             amovTo(d, r)
+        } else if (op == X_F2IC) {
+            var f = afreg(x.b, "d0")
+            var chk = coldLabel()
+            var ok = coldLabel()
+            var bad = coldLabel()
+            e("fcvtzs x16, ${f}")
+            e("fcmp ${f}, ${f}")
+            e("b.vs ${bad}")
+            e("eor x14, x16, x16, asr #63")
+            e("cmn x14, #1")
+            e("b.vs ${chk}")
+            e("${ok}:")
+            cold += "${chk}:\n    fmov x14, ${f}\n    movz x17, #0xc3e0, lsl #48\n    cmp x14, x17\n    b.eq ${ok}\n"
+            cold += atrap(bad, "    fmov x0, ${f}\n    mov x1, #0\n" + aimmText("x2", x.d), "F2Num")
+            amovTo(loc(x.a), "x16")
         } else if (op == X_F2G) {
             var d = loc(x.a)
             var sl = loc(x.b)

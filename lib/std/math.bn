@@ -142,14 +142,14 @@ pub def static struct Math {
      *     Math.gcd(12, 18)  // 6
      */
     static fun gcd(a: int, b: int): int {
-        var x = abs(a)
-        var y = abs(b)
+        var x = a
+        var y = b
         while (y != 0) {
             var t = x % y
             x = y
             y = t
         }
-        return x
+        return abs(x)
     }
 
     /**
@@ -307,6 +307,9 @@ pub def static struct Math {
      */
     static fun roundTo(x: float, decimals: int): float {
         var scale = pow(10.0, toFloat(decimals))
+        if (!(abs(x * scale) < 9007199254740992.0)) {
+            return x
+        }
         return round(x * scale) / scale
     }
 
