@@ -45,7 +45,119 @@ pub unsafe fun arrGet(a: int, i: int, loc: int): int {
 /** Makes room in array `a` for `need` elements, for code that writes elements in place; gives `a` back. */
 @Extern("burn_arr_reserve")
 pub unsafe fun arrReserve(a: int, need: int): int {
-    arrayReserve(a, need)
+    var done = 0
+    var delta = 0
+    unsafe {
+        asm {
+            x86_64 {
+                cmp byte ptr [rip + burn_rc_mt], 0
+                jne 79f
+                mov r8, {a}
+                mov r9, qword ptr [r8 + 24]
+                mov r10, {need}
+                cmp r10, r9
+                jle 70f
+                movzx eax, byte ptr [r8 + 3]
+                test eax, eax
+                jnz 61f
+                mov eax, 8
+                jmp 64f
+            61:
+                cmp eax, 9
+                jne 62f
+                mov eax, dword ptr [r8 + 40]
+                test eax, eax
+                jz 79f
+                jmp 64f
+            62:
+                cmp eax, 2
+                ja 63f
+                mov eax, 1
+                jmp 64f
+            63:
+                cmp eax, 4
+                ja 65f
+                mov eax, 2
+                jmp 64f
+            65:
+                mov eax, 4
+            64:
+                lea r11, [r9 + r9]
+                cmp r11, r10
+                cmovl r11, r10
+                mov r10, rax
+                mov rcx, r9
+                imul rcx, rax
+                mov rdx, r11
+                imul rdx, rax
+                cmp rcx, 8
+                jge 66f
+                mov ecx, 8
+            66:
+                cmp rdx, 8
+                jge 67f
+                mov edx, 8
+            67:
+                add rcx, 15
+                and rcx, -16
+                add rdx, 15
+                and rdx, -16
+                cmp rdx, 256
+                ja 79f
+                mov rsi, qword ptr [rip + burn_free_lists]
+                test rsi, rsi
+                jz 79f
+                mov rdi, rdx
+                shr rdi, 4
+                lea rsi, [rsi + rdi*8]
+                mov rdi, qword ptr [rsi]
+                test rdi, rdi
+                jz 68f
+                mov rax, qword ptr [rdi]
+                mov qword ptr [rsi], rax
+                jmp 69f
+            68:
+                mov rdi, qword ptr [rip + burn_slab_next]
+                lea rax, [rdi + rdx]
+                cmp rax, qword ptr [rip + burn_slab_end]
+                ja 79f
+                mov qword ptr [rip + burn_slab_next], rax
+            69:
+                mov rsi, qword ptr [r8 + 32]
+                xor eax, eax
+            71:
+                mov rdx, qword ptr [rsi + rax]
+                mov qword ptr [rdi + rax], rdx
+                add rax, 8
+                cmp rax, rcx
+                jb 71b
+                mov rdx, qword ptr [rip + burn_free_lists]
+                mov rax, rcx
+                shr rax, 4
+                lea rdx, [rdx + rax*8]
+                mov rax, qword ptr [rdx]
+                mov qword ptr [rsi], rax
+                mov qword ptr [rdx], rsi
+                mov qword ptr [r8 + 32], rdi
+                mov qword ptr [r8 + 24], r11
+                mov rax, r11
+                sub rax, r9
+                imul rax, r10
+                mov {delta}, rax
+            70:
+                mov {done}, 1
+            79:
+            }
+            else {
+                done = 0
+            }
+        }
+    }
+    if (done == 0) {
+        arrayReserve(a, need)
+    } else if (delta != 0) {
+        account(delta)
+    }
     return a
 }
 
