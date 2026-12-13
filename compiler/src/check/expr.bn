@@ -2387,15 +2387,16 @@ pub fun typeAgainst(c: Checker, te: TypeExpr, operand: int): int {
     var k = te.kind
     if (k is TypeKind.Named && len(k.args) == 0) {
         var parts = split(k.name, ".")
-        if (len(parts) == 2) {
+        if (len(parts) == 2 || len(parts) == 3) {
+            var variant = parts[len(parts) - 1]
             var base = c.types.unwrapOptional(operand)
             var io = c.instanceOf[base]
-            var gid = c.lookupGenericType(c.curModule(), parts[0])
+            var gid = c.lookupGenericType(c.curModule(), substring(k.name, 0, len(k.name) - len(variant) - 1))
             if (io != null && gid != null && io.gid == gid) {
                 var en = c.types.variantsOf(base)
                 if (en != null) {
                     for v in en.variants {
-                        if (v.name == parts[1]) {
+                        if (v.name == variant) {
                             return c.types.records[v.record].ty
                         }
                     }

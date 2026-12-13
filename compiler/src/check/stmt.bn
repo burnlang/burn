@@ -718,6 +718,8 @@ fun tryStmt(c: Checker, body: Block, catches: [CatchClause], fin: Block?, span: 
                 if (!has(assigned, name.name)) {
                     c.ctx().rethrowSlot = slot
                 }
+            } else if (name != null) {
+                c.declareLocal(name.name, T_ERROR, c.sp(name.span), false, c.sp(cc.body.span))
             }
             for x in blockStmts(c, cc.body.stmts) {
                 hb.push(x)
@@ -917,7 +919,7 @@ fun varDecl(c: Checker, name: Ident, ty: TypeExpr?, init: Expr?, isConst: bool, 
     }
     var slot = c.declareLocal(name.name, t, nspan, isConst, SrcSpan { file: span.file, start: span.start, end: 4294967295 })
     bindFutures(c, mark, slot, t)
-    if (has(ctx.cellNames, name.name)) {
+    if (needsCell(c, name.name, t)) {
         var ct = makeCellLocal(c, slot)
         var cell = hexpr(HKind.NewStruct(ct, [value]), ct)
         return [HStmt.Eval(setLocal(slot, cell, t))]

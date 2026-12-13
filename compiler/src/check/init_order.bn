@@ -72,7 +72,7 @@ fun walk(e: HExpr, u: Uses, slots: [IfaceSlot], taken: {int: bool}): void {
         }
         walkAll(k.args, u, slots, taken)
     } else if (k is HKind.CallIndirect) {
-        u.indirect.push(len(k.args))
+        u.indirect.push(len(k.args) - 1)
         walk(k.callee, u, slots, taken)
         walkAll(k.args, u, slots, taken)
     } else if (k is HKind.SetLocal) {

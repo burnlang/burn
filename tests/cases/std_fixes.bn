@@ -1,0 +1,74 @@
+import "std/strings"
+import "std/url"
+import "std/json"
+import "std/time"
+import "std/date"
+import "std/math"
+
+def value V {
+    int x
+    int y
+}
+
+def struct Box(v: V) {
+}
+
+fun capturedValue(): void {
+    var p = V { x: 1, y: 2 }
+    var bump = fun(): void {
+        p.x += 10
+    }
+    bump()
+    bump()
+    print("value field through closure: ${p.x} ${p.y}")
+    var b = new Box(V { x: 3, y: 4 })
+    var setB = fun(): void {
+        b.v.y = 40
+    }
+    setB()
+    print("struct value field: ${b.v.x} ${b.v.y}")
+}
+
+fun padding(): void {
+    print("[${padLeft("7", 3, "0")}] [${padRight("ab", 5, ".")}] [${padLeft("x", 4, "ab")}] [${padLeft("long", 2, "-")}] [${padRight("z", 3, "")}]")
+}
+
+fun urls(): void {
+    for u in ["http://a.com:8080/x", "http://a.com:80:90/", "http://a.com:99999/", "http://a.com:-1/", "http://[::1]:8080/p", "http://a.com:/x"] {
+        var r = parseUrl(u)
+        if (r == null) {
+            print("${u} -> invalid")
+        } else {
+            print("${u} -> host=${r!!.host} port=${r!!.port}")
+        }
+    }
+}
+
+fun jsonChecks(): void {
+    for t in ["\"a\\u00e9b\"", "\"\\ud83d\\ude00\"", "1.5", "2", "1e3", "-0.25", "[1,2.0]"] {
+        print("${t} -> ${toJSON(JSON.parse(t))}")
+    }
+    for bad in ["\"a\tb\"", "\"\\q\"", "01", "1.", ".5", "1e", "-", "+1"] {
+        try {
+            JSON.parse(bad)
+            print("${bad} accepted")
+        } catch (e: JsonError) {
+            print("${bad} rejected at ${e.offset}: ${e.message}")
+        }
+    }
+}
+
+fun numbers(): void {
+    print(formatBytes(1048575))
+    print(formatBytes(1536))
+    print(formatBytes(1023))
+    print(Math.powInt(3, 4))
+    print(Date.create(5, 3, 7).format())
+    print(Date.create(2024, 12, 31).format())
+}
+
+capturedValue()
+padding()
+urls()
+jsonChecks()
+numbers()

@@ -173,7 +173,11 @@ pub def struct Date(year: int, month: int, day: int) {
      *     Date.formatDate(Date.create(2024, 3, 5))  // "2024-03-05"
      */
     static fun formatDate(date: Date): string {
-        return "${date.year}-${pad2(date.month)}-${pad2(date.day)}"
+        var y = "${date.year}"
+        if (date.year >= 0 && date.year < 1000) {
+            y = substring("000" + y, len(y) - 1, len(y) + 3)
+        }
+        return "${y}-${pad2(date.month)}-${pad2(date.day)}"
     }
 
     /**
