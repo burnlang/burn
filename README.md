@@ -100,38 +100,38 @@ Burn compiles fast. Twelve benchmark programs, nine from the suite of
 
 | Language | All twelve programs |
 | --- | ---: |
-| **Burn** | **0.49 s** |
-| Go (standard library cached) | 1.69 s |
-| Rust (`-O`) | 2.06 s |
-| Goose (to C, then `clang -O2`) | 3.30 s |
+| **Burn** | **0.38 s** |
+| Go (standard library cached) | 1.24 s |
+| Rust (`-O`) | 1.66 s |
+| Goose (to C, then `clang -O2`) | 2.73 s |
 
 That is the whole way from source to an optimized native executable. Burn has its own code generator and assembles in
 parallel; Go uses its own toolchain; Rust and Goose hand their code to LLVM or a C compiler. Goose's own front end is
 quick, and most of its time is spent in clang.
 
-The compiler (60,000 lines of Burn) builds itself into a native executable in about 1.2 seconds and type-checks itself
-in 0.38 seconds.
+The compiler (69,000 lines of Burn) builds itself into a native executable in about 1.5 seconds and type-checks itself
+in 0.45 seconds.
 
-At run time, Burn is faster than Go on eleven of the twelve programs and faster than Rust on six. It is the fastest of
-the four on `push` and as fast as Goose and Rust on `sum`; Goose, which compiles through clang, is ahead on the rest.
-Each program does the same work in every language and prints the same checksum (best of 5 runs on one x86-64 Linux
-machine, the better of two such rounds, all measured together, so the numbers compare within a row but not with
-earlier runs):
+At run time, Burn is faster than Go on eleven of the twelve programs and faster than Rust on nine. It is the fastest of
+the four on `sum`, `push` and `tree`, and faster than Goose on `sieve` too; Goose, which compiles through clang, is
+ahead on the rest. Each program does the same work in every language and prints the same checksum (best of 5 runs on
+one x86-64 Linux machine, the better of two such rounds, all measured together, so the numbers compare within a row but
+not with earlier runs):
 
 | Benchmark | Rust | Go | Goose | Burn |
 | --- | ---: | ---: | ---: | ---: |
-| sum: build and scan an int array | 111 ms | 172 ms | 108 ms | **109 ms** |
-| push: 16M small records | 112 ms | 124 ms | 110 ms | **95 ms** |
-| strlist: split and scan 2M words | 270 ms | 395 ms | 155 ms | **206 ms** |
-| words: count words in a map | 678 ms | 938 ms | 339 ms | **522 ms** |
-| particles: float32 vector math | 311 ms | 458 ms | 325 ms | **378 ms** |
-| bintrees: build and drop binary trees | 621 ms | 907 ms | 99 ms | **189 ms** |
-| tree: walk a 2M-node tree recursively | 74 ms | 308 ms | 69 ms | **93 ms** |
-| interp: evaluate an expression tree | 14 ms | 50 ms | 11 ms | **17 ms** |
-| graph: breadth-first search, 4M edges | 214 ms | 244 ms | 179 ms | **239 ms** |
-| sieve: primes up to 50M | 303 ms | 280 ms | 282 ms | **290 ms** |
-| intmap: 10M updates of an int-keyed map | 481 ms | 574 ms | 291 ms | **434 ms** |
-| nbody: 5 bodies, 5M steps of `float` math | 216 ms | 482 ms | 298 ms | **343 ms** |
+| sum: build and scan an int array | 75 ms | 130 ms | 73 ms | **68 ms** |
+| push: 16M small records | 94 ms | 107 ms | 92 ms | **69 ms** |
+| strlist: split and scan 2M words | 230 ms | 358 ms | 126 ms | **144 ms** |
+| words: count words in a map | 526 ms | 652 ms | 267 ms | **407 ms** |
+| particles: float32 vector math | 275 ms | 389 ms | 271 ms | **303 ms** |
+| bintrees: build and drop binary trees | 505 ms | 752 ms | 80 ms | **162 ms** |
+| tree: walk a 2M-node tree recursively | 54 ms | 254 ms | 51 ms | **50 ms** |
+| interp: evaluate an expression tree | 12 ms | 41 ms | 10 ms | **13 ms** |
+| graph: breadth-first search, 4M edges | 183 ms | 215 ms | 162 ms | **171 ms** |
+| sieve: primes up to 50M | 254 ms | 229 ms | 257 ms | **242 ms** |
+| intmap: 10M updates of an int-keyed map | 366 ms | 411 ms | 238 ms | **319 ms** |
+| nbody: 5 bodies, 5M steps of `float` math | 176 ms | 407 ms | 250 ms | **272 ms** |
 
 `push`, `particles`, `bintrees`, `tree` and `nbody` keep their records inline in arrays with
 [`def value`](https://burn.opengl.tech/language/types#def-value), like the Goose versions (`bintrees` and `tree` build
