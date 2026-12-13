@@ -5,6 +5,7 @@ import "../check/wide.bn"
 import "../lower/borrow.bn"
 import "../vm/bits.bn"
 import "../vm/runtime.bn"
+import "rx.bn"
 import "shared.bn"
 
 /**
@@ -78,6 +79,8 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
     int coldSince = 0
     int label = 0
     [bool] finals = finalRecords(p.checker)
+    bool rxOn = rxEnabled()
+    {string: bool} rxStubs = {}
     int fid = 0
     int frame = 0
     [string] regs = []
@@ -384,6 +387,9 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
         if (!p.library) {
             put(entryText(exps))
         }
+        if (rxOn) {
+            rxNoteReadOnly(p.funcs)
+        }
         for i in 0..len(p.funcs) {
             fid = i
             func(p.funcs[i])
@@ -571,6 +577,14 @@ priv def struct ArmGen(p: NativeProgram, t: AsmTarget) {
         dropNullReleases(f)
         dropDeadInits(p.checker, f)
         returnTemps(p.checker, f)
+        if (rxOn) {
+            var rx = rxFunction(p.checker, f, fid, t, symbols, rxStubs, sym(globalsName(p)), !p.library, finals)
+            if (rx != null) {
+                put(rx)
+                lines += rxLines
+                return
+            }
+        }
         regs = []
         for i in 0..n {
             regs.push("")

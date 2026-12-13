@@ -150,6 +150,20 @@ priv const RX_REGS = ["rax", "rbx", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10
 /** The registers that calls keep. */
 priv const RX_CALLEE = ["rbx", "r12", "r13", "r14", "r15"]
 
+/** On arm64: the argument registers; x14 to x17 stay free for the instructions themselves (like rax, rcx and rdx). */
+priv const ARM_ARGS = ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"]
+/** On arm64: the registers that calls change and that hold values. */
+priv const ARM_CALLER = ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13"]
+/** On arm64: the registers that calls keep. */
+priv const ARM_CALLEE = ["x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28"]
+/** On arm64: the float registers; Burn code keeps none of them across calls. d0 and d1 stay free. */
+priv const ARM_FREGS = ["d2", "d3", "d4", "d5", "d6", "d7", "d16", "d17", "d18", "d19", "d20", "d21", "d22", "d23", "d24", "d25", "d26", "d27", "d28", "d29", "d30", "d31"]
+priv const ARM_SCC = ["eq", "ne", "lt", "le", "gt", "ge"]
+priv const ARM_UCC = ["eq", "ne", "lo", "ls", "hi", "hs"]
+/** The conditions of float comparisons, false when either side is NaN (except `!=`), and their opposites. */
+priv const ARM_FCC = ["eq", "ne", "mi", "ls", "gt", "ge"]
+priv const ARM_FNCC = ["ne", "eq", "pl", "hi", "le", "lt"]
+
 pub def type RxIns {
     int op
     int a
@@ -3868,6 +3882,13 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
     string lastMovFrom = ""
     int lastMovEnd = -1
     bool inlineAlloc = true
+    [string] callerRegs = []
+    [string] calleeRegs = []
+    [string] floatRegs = []
+    [string] argRegs = []
+    string fpre = "xmm"
+    bool arm = false
+    {string: bool} armShared = {}
     [string] stubsUsed = []
     [int] start = []
     [int] end = []
@@ -4175,20 +4196,20 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             }
         }
         [int] active = []
-        [string] freeCaller = slice(RX_CALLER, 0, len(RX_CALLER))
-        [string] freeCallee = slice(RX_CALLEE, 0, len(RX_CALLEE))
-        [string] freeF = slice(RX_FREGS, 0, len(RX_FREGS))
+        [string] freeCaller = slice(callerRegs, 0, len(callerRegs))
+        [string] freeCallee = slice(calleeRegs, 0, len(calleeRegs))
+        [string] freeF = slice(floatRegs, 0, len(floatRegs))
         for v in order {
             var ai = 0
             while (ai < len(active)) {
                 var a = active[ai]
                 if (end[a] < start[v]) {
                     var wa = where[a]
-                    if (contains(RX_CALLER, wa)) {
+                    if (contains(callerRegs, wa)) {
                         freeCaller.push(wa)
-                    } else if (contains(RX_CALLEE, wa)) {
+                    } else if (contains(calleeRegs, wa)) {
                         freeCallee.push(wa)
-                    } else if (startsWith(wa, "xmm")) {
+                    } else if (startsWith(wa, fpre)) {
                         freeF.push(wa)
                     }
                     active[ai] = active[len(active) - 1]
@@ -4210,7 +4231,7 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
                 } else {
                     var fvict = -1
                     for a in active {
-                        if (startsWith(where[a], "xmm") && (fvict < 0 || weight[a] < weight[fvict])) {
+                        if (startsWith(where[a], fpre) && (fvict < 0 || weight[a] < weight[fvict])) {
                             fvict = a
                         }
                     }
@@ -4233,8 +4254,8 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             }
             var r = donor(v, active)
             if (r != "") {
-            } else if (v < params && v < len(RX_ARGS) && !crosses[v] && contains(freeCaller, RX_ARGS[v])) {
-                r = RX_ARGS[v]
+            } else if (v < params && v < len(argRegs) && !crosses[v] && contains(freeCaller, argRegs[v])) {
+                r = argRegs[v]
                 remove(freeCaller, indexOf(freeCaller, r))
             } else if (!crosses[v] && len(freeCaller) > 0) {
                 r = freeCaller[len(freeCaller) - 1]
@@ -4251,7 +4272,7 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             if (r == "") {
                 var victim = -1
                 for a in active {
-                    if (contains(RX_CALLEE, where[a]) || !crosses[v] && contains(RX_CALLER, where[a])) {
+                    if (contains(calleeRegs, where[a]) || !crosses[v] && contains(callerRegs, where[a])) {
                         if (victim < 0 || weight[a] < weight[victim] || weight[a] == weight[victim] && end[a] > end[victim]) {
                             victim = a
                         }
@@ -4267,7 +4288,7 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
                 }
             }
             where[v] = r
-            if (contains(RX_CALLEE, r) && !contains(used, r)) {
+            if (contains(calleeRegs, r) && !contains(used, r)) {
                 used.push(r)
             }
             active.push(v)
@@ -4294,7 +4315,7 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
         if (u >= 0 && u != v && end[u] == at && fl(u) && (op != X_FBIN || u != x.c)) {
             var r = where[u]
             var i = indexOf(active, u)
-            if (i >= 0 && startsWith(r, "xmm")) {
+            if (i >= 0 && startsWith(r, fpre)) {
                 remove(active, i)
                 return r
             }
@@ -4326,7 +4347,7 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             if (u >= 0 && u != v && end[u] == at) {
                 var r = where[u]
                 var i = indexOf(active, u)
-                if (i >= 0 && r != "" && isReg(r) && (contains(RX_CALLEE, r) || !crosses[v] && contains(RX_CALLER, r))) {
+                if (i >= 0 && r != "" && isReg(r) && (contains(calleeRegs, r) || !crosses[v] && contains(callerRegs, r))) {
                     remove(active, i)
                     return r
                 }
@@ -4337,6 +4358,9 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
 
     fun spillSlot(): string {
         slots += 1
+        if (arm) {
+            return "[x29, #${8 * (slots - 1)}]"
+        }
         return "qword ptr [rbp - ${8 * slots}]"
     }
 
@@ -4345,10 +4369,17 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
     }
 
     fun isReg(s: string): bool {
+        if (arm) {
+            return !startsWith(s, "[")
+        }
         return !startsWith(s, "qword")
     }
 
     fun movTo(to: string, from: string) {
+        if (arm) {
+            amovTo(to, from)
+            return
+        }
         if (to == from || to == "") {
             return
         }
@@ -4371,6 +4402,10 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
     }
 
     fun setImm(to: string, v: int) {
+        if (arm) {
+            asetImm(to, v)
+            return
+        }
         if (to == "") {
             return
         }
@@ -4411,10 +4446,16 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             }
             if (!progress) {
                 var d0 = dst[0]
-                e("mov rax, ${d0}")
+                var tmp = "rax"
+                if (arm) {
+                    tmp = "x16"
+                    amovTo(tmp, d0)
+                } else {
+                    e("mov rax, ${d0}")
+                }
                 for j in 0..len(src) {
                     if (src[j] == d0) {
-                        src[j] = "rax"
+                        src[j] = tmp
                     }
                 }
             }
@@ -4422,6 +4463,10 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
     }
 
     fun emit(name: string) {
+        if (arm) {
+            aemit()
+            return
+        }
         var frame = ((slots + len(used)) * 8 + 15) / 16 * 16
         e("push rbp")
         e("mov rbp, rsp")
@@ -4439,7 +4484,7 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
         for i in 0..params {
             if (i < nv && start[i] >= 0) {
                 tos.push(where[i])
-                froms.push(RX_ARGS[i])
+                froms.push(argRegs[i])
             }
         }
         parallel(tos, froms)
@@ -4481,19 +4526,19 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             if (early[i]) {
                 var x = code[i]
                 var dv = defOf(x)
-                if (dv >= 0 && contains(RX_CALLEE, where[dv])) {
+                if (dv >= 0 && contains(calleeRegs, where[dv])) {
                     return false
                 }
                 for k in 0..nUses(x) {
                     var v = useAt(x, k)
-                    if (v >= 0 && contains(RX_CALLEE, where[v])) {
+                    if (v >= 0 && contains(calleeRegs, where[v])) {
                         return false
                     }
                 }
             }
         }
         for v in 0..params {
-            if (v < nv && start[v] >= 0 && contains(RX_CALLEE, where[v])) {
+            if (v < nv && start[v] >= 0 && contains(calleeRegs, where[v])) {
                 return false
             }
         }
@@ -4843,7 +4888,11 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
         if (isReg(l)) {
             return l
         }
-        e("mov ${scratch}, ${l}")
+        if (arm) {
+            e("ldr ${scratch}, ${l}")
+        } else {
+            e("mov ${scratch}, ${l}")
+        }
         return scratch
     }
 
@@ -5736,7 +5785,7 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             if (v >= 0) {
                 var l = loc(v)
                 for j in 0..nArgs(x) {
-                    if (j != i && l == RX_ARGS[j]) {
+                    if (j != i && l == argRegs[j]) {
                         clash = true
                     }
                 }
@@ -5746,9 +5795,9 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             for i in 0..nArgs(x) {
                 var v = argV(x, i)
                 if (v >= 0) {
-                    movTo(RX_ARGS[i], loc(v))
+                    movTo(argRegs[i], loc(v))
                 } else {
-                    setImm(RX_ARGS[i], argImm(x, i))
+                    setImm(argRegs[i], argImm(x, i))
                 }
             }
             return
@@ -5757,14 +5806,14 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
         [string] froms = []
         for i in 0..nArgs(x) {
             if (argV(x, i) >= 0) {
-                tos.push(RX_ARGS[i])
+                tos.push(argRegs[i])
                 froms.push(loc(argV(x, i)))
             }
         }
         parallel(tos, froms)
         for i in 0..nArgs(x) {
             if (argV(x, i) < 0) {
-                setImm(RX_ARGS[i], argImm(x, i))
+                setImm(argRegs[i], argImm(x, i))
             }
         }
     }
@@ -5913,7 +5962,11 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
         if (l != null) {
             for v in l {
                 if (around[v] != "" && isReg(where[v])) {
-                    e("mov ${around[v]}, ${where[v]}")
+                    if (arm) {
+                        e("str ${where[v]}, ${around[v]}")
+                    } else {
+                        e("mov ${around[v]}, ${where[v]}")
+                    }
                 }
             }
         }
@@ -5924,7 +5977,11 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
         if (l != null) {
             for v in l {
                 if (around[v] != "" && isReg(where[v])) {
-                    e("mov ${where[v]}, ${around[v]}")
+                    if (arm) {
+                        e("ldr ${where[v]}, ${around[v]}")
+                    } else {
+                        e("mov ${where[v]}, ${around[v]}")
+                    }
                 }
             }
         }
@@ -5941,6 +5998,9 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
     fun regOr(d: string): string {
         if (isReg(d) && d != "") {
             return d
+        }
+        if (arm) {
+            return "x16"
         }
         return "rax"
     }
@@ -5977,18 +6037,18 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
     /** Sets `keepSave` and `keepRestore` to the code that saves and restores the live registers calls change (see `keepRegs`). */
     fun keepRegs(inclusive: bool) {
         if (len(onReg) == 0) {
-            for r in RX_CALLER {
+            for r in callerRegs {
                 onReg.push([])
             }
-            for r in RX_FREGS {
+            for r in floatRegs {
                 onReg.push([])
             }
             for v in order {
-                var ri = indexOf(RX_CALLER, where[v])
+                var ri = indexOf(callerRegs, where[v])
                 if (ri < 0) {
-                    ri = indexOf(RX_FREGS, where[v])
+                    ri = indexOf(floatRegs, where[v])
                     if (ri >= 0) {
-                        ri += len(RX_CALLER)
+                        ri += len(callerRegs)
                     }
                 }
                 if (ri >= 0) {
@@ -6029,15 +6089,31 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
         [string] regs = []
         for ri in 0..len(onReg) {
             if ((mask & (1 << ri)) != 0) {
-                if (ri < len(RX_CALLER)) {
-                    regs.push(RX_CALLER[ri])
+                if (ri < len(callerRegs)) {
+                    regs.push(callerRegs[ri])
                 } else {
-                    regs.push(RX_FREGS[ri - len(RX_CALLER)])
+                    regs.push(floatRegs[ri - len(callerRegs)])
                 }
             }
         }
         var save = ""
         var restore = ""
+        if (arm) {
+            if (len(regs) > 0) {
+                var size = (len(regs) * 8 + 15) / 16 * 16
+                save = "    sub sp, sp, #${size}\n"
+                for i in 0..len(regs) {
+                    save += "    str ${regs[i]}, [sp, #${8 * i}]\n"
+                    restore += "    ldr ${regs[i]}, [sp, #${8 * i}]\n"
+                }
+                restore += "    add sp, sp, #${size}\n"
+            }
+            keepSave = save
+            keepRestore = restore
+            saveCache[mask] = save
+            restoreCache[mask] = restore
+            return
+        }
         if (len(regs) % 2 == 1) {
             save = "    sub rsp, 8\n"
             restore = "    add rsp, 8\n"
@@ -6402,6 +6478,1344 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
         keepRegs(true)
         cold += "${slow}:\n${keepSave}    mov rax, ${a}\n    inc rcx\n    call burn_cs_ArrReserve\n${keepRestore}    jmp ${retry}\n"
     }
+
+    /** The w register of x register `r` (`xzr` gives `wzr`). */
+    fun aw(r: string): string {
+        return "w" + slice(r, 1, len(r))
+    }
+
+    /** Float register `r` named for float `v`'s width: `s` for a float32 kept in single precision, else `d`. */
+    fun afn(v: int, r: string): string {
+        if (sg(v)) {
+            return "s" + slice(r, 1, len(r))
+        }
+        return "d" + slice(r, 1, len(r))
+    }
+
+    fun aisF(s: string): bool {
+        return startsWith(s, "d") || startsWith(s, "s")
+    }
+
+    fun aimmText(r: string, v: int): string {
+        if (v >= -65536 && v < 65536) {
+            return "    mov ${r}, #${v}\n"
+        }
+        var s = ""
+        var first = true
+        for k in 0..4 {
+            var chunk = (v >> (16 * k)) & 65535
+            if (chunk == 0) {
+                continue
+            }
+            if (first) {
+                s += "    movz ${r}, #${chunk}, lsl #${16 * k}\n"
+                first = false
+            } else {
+                s += "    movk ${r}, #${chunk}, lsl #${16 * k}\n"
+            }
+        }
+        return s
+    }
+
+    fun aimm(r: string, v: int) {
+        out += aimmText(r, v)
+        lines += 1
+    }
+
+    fun aadrText(r: string, target: string): string {
+        if (t.macos) {
+            return "    adrp ${r}, ${target}@PAGE\n    add ${r}, ${r}, ${target}@PAGEOFF\n"
+        }
+        return "    adrp ${r}, ${target}\n    add ${r}, ${r}, :lo12:${target}\n"
+    }
+
+    fun aadr(r: string, target: string) {
+        out += aadrText(r, target)
+        lines += 2
+    }
+
+    /** Loads the byte `burn_rc_mt` into w15. */
+    fun amtText(): string {
+        var mt = mtSym()
+        if (t.macos) {
+            return "    adrp x15, ${mt}@PAGE\n    ldrb w15, [x15, ${mt}@PAGEOFF]\n"
+        }
+        return "    adrp x15, ${mt}\n    ldrb w15, [x15, :lo12:${mt}]\n"
+    }
+
+    /** The memory operand `[base, #off]` for an access of `size` bytes, computing the address in x14 when `off` does not fit. */
+    fun amem(base: string, off: int, size: int): string {
+        if (off >= 0 && off % size == 0 && off / size < 4096) {
+            if (off == 0) {
+                return "[${base}]"
+            }
+            return "[${base}, #${off}]"
+        }
+        if (off >= 0 && off < 4096) {
+            e("add x14, ${base}, #${off}")
+        } else {
+            aimm("x14", off)
+            e("add x14, ${base}, x14")
+        }
+        return "[x14]"
+    }
+
+    /** The text of a move of a general value between registers and stack slots, through x14 from slot to slot. */
+    fun amovText(to: string, from: string): string {
+        if (to == from || to == "") {
+            return ""
+        }
+        var tr = isReg(to)
+        var fr = isReg(from)
+        if (tr && fr) {
+            if (aisF(to) || aisF(from)) {
+                return "    fmov ${to}, ${from}\n"
+            }
+            return "    mov ${to}, ${from}\n"
+        }
+        if (tr) {
+            return "    ldr ${to}, ${from}\n"
+        }
+        if (fr) {
+            return "    str ${from}, ${to}\n"
+        }
+        return "    ldr x14, ${from}\n    str x14, ${to}\n"
+    }
+
+    fun amovTo(to: string, from: string) {
+        if (to == from || to == "") {
+            return
+        }
+        if (len(out) == lastMovEnd && lastMovTo == from && lastMovFrom == to) {
+            return
+        }
+        out += amovText(to, from)
+        lines += 1
+        lastMovTo = to
+        lastMovFrom = from
+        lastMovEnd = len(out)
+    }
+
+    fun asetImm(to: string, v: int) {
+        if (to == "") {
+            return
+        }
+        if (isReg(to)) {
+            aimm(to, v)
+        } else if (v == 0) {
+            e("str xzr, ${to}")
+        } else {
+            aimm("x14", v)
+            e("str x14, ${to}")
+        }
+    }
+
+    fun aframe(): int {
+        return ((slots + len(used)) * 8 + 15) / 16 * 16
+    }
+
+    fun asaveRegs() {
+        for i in 0..len(used) {
+            e("str ${used[i]}, [x29, #${8 * (slots + i)}]")
+        }
+    }
+
+    /** Frees the frame and returns, without restoring the registers calls keep. */
+    fun apop() {
+        var frame = aframe()
+        if (frame == 0) {
+            e("mov sp, x29")
+        } else if (frame < 4096) {
+            e("add sp, x29, #${frame}")
+        } else {
+            aimm("x16", frame)
+            e("add sp, x29, x16")
+        }
+        e("ldp x29, x30, [sp], #16")
+        e("ret")
+    }
+
+    fun aleave() {
+        for i in 0..len(used) {
+            e("ldr ${used[i]}, [x29, #${8 * (slots + i)}]")
+        }
+        apop()
+    }
+
+    fun aemit() {
+        var frame = aframe()
+        e("stp x29, x30, [sp, #-16]!")
+        if (frame > 0 && frame < 4096) {
+            e("sub sp, sp, #${frame}")
+        } else if (frame > 0) {
+            aimm("x16", frame)
+            e("sub sp, sp, x16")
+        }
+        e("mov x29, sp")
+        if (wrapped) {
+            wrapped = wrapOk()
+        }
+        if (!wrapped) {
+            asaveRegs()
+        }
+        [string] tos = []
+        [string] froms = []
+        for i in 0..params {
+            if (i < nv && start[i] >= 0) {
+                tos.push(where[i])
+                froms.push(argRegs[i])
+            }
+        }
+        parallel(tos, froms)
+        for i in 0..len(code) {
+            at = i
+            raxFor = ""
+            var x = code[i]
+            if (wrapped && saveHere[i]) {
+                asaveRegs()
+            }
+            aone(x)
+        }
+        if (len(code) == 0 || code[len(code) - 1].op != X_RET) {
+            e("mov x0, #0")
+            aleave()
+        }
+    }
+
+    /** The cold code that reports error `f` (a C function of the runtime) after `setup`, never returning. */
+    fun atrap(label: string, setup: string, f: string): string {
+        return "${label}:\n${setup}    bl ${sym("burn_" + (symbols[f] ?? f))}\n    brk #1\n"
+    }
+
+    fun aoverflow(loc: int) {
+        if (loc == NONE) {
+            return
+        }
+        var ov = coldLabel()
+        e("b.vs ${ov}")
+        cold += atrap(ov, aimmText("x0", loc), "ErrOverflow")
+    }
+
+    fun abl(f: string) {
+        e("bl ${sym("burn_" + (symbols[f] ?? f) + "__b")}")
+    }
+
+    fun ablText(f: string): string {
+        return "    bl ${sym("burn_" + (symbols[f] ?? f) + "__b")}\n"
+    }
+
+    fun acc(x: RxIns): string {
+        if (x.e == 1) {
+            return ARM_UCC[x.w]
+        }
+        return ARM_SCC[x.w]
+    }
+
+    fun aone(x: RxIns) {
+        var op = x.op
+        if ((op == X_MOV || op == X_FMOV || op == X_F2G || op == X_G2F || op == X_ADDR || op == X_I2F || op == X_FUN || op == X_FBIN || op == X_F2I || op == X_FCONST) && x.a >= 0 && start[x.a] == at && end[x.a] == at) {
+            return
+        }
+        if (op == X_MOVI) {
+            if (end[x.a] > at || start[x.a] < at) {
+                asetImm(loc(x.a), x.v)
+            }
+        } else if (op == X_MOV) {
+            amovTo(loc(x.a), loc(x.b))
+        } else if (op == X_BIN) {
+            abin(x)
+        } else if (op == X_UN) {
+            var d = loc(x.a)
+            var r = regOr(d)
+            var b = inReg(x.b, "x16")
+            if (x.w == U_NEG) {
+                if (x.d == NONE) {
+                    e("neg ${r}, ${b}")
+                } else {
+                    e("negs ${r}, ${b}")
+                    aoverflow(x.d)
+                }
+            } else if (x.w == U_NOT) {
+                e("eor ${r}, ${b}, #1")
+            } else {
+                e("mvn ${r}, ${b}")
+            }
+            amovTo(d, r)
+        } else if (op == X_CMPSET) {
+            acompare(x)
+            var d = loc(x.a)
+            var r = regOr(d)
+            e("cset ${r}, ${acc(x)}")
+            amovTo(d, r)
+        } else if (op == X_CBR) {
+            acompare(x)
+            e("b.${acc(x)} ${lname(x.d)}")
+        } else if (op == X_BRZ) {
+            var r = inReg(x.b, "x16")
+            if (x.w == 1) {
+                e("cbnz ${r}, ${lname(x.d)}")
+            } else {
+                e("cbz ${r}, ${lname(x.d)}")
+            }
+        } else if (op == X_JMP) {
+            e("b ${lname(x.d)}")
+        } else if (op == X_LABEL) {
+            if (x.w == 1) {
+                out += ".p2align 4\n"
+            }
+            out += "${lname(x.d)}:\n"
+        } else if (op == X_CALL) {
+            saveAround()
+            callArgs(x)
+            e("bl bf_${x.d}")
+            amovTo(loc(x.a), "x0")
+            restoreAround()
+        } else if (op == X_RET) {
+            amovTo("x0", loc(x.b))
+            if (wrapped && early[at]) {
+                apop()
+            } else {
+                aleave()
+            }
+        } else if (op == X_ARRLEN) {
+            var a = inReg(x.b, "x16")
+            var d = loc(x.a)
+            var r = regOr(d)
+            e("ldr ${r}, [${a}, #16]")
+            amovTo(d, r)
+        } else if (op == X_LOAD || op == X_STORE) {
+            aaccess(x)
+        } else if (op == X_FIT) {
+            afit(x)
+        } else if (op == X_WRAP) {
+            var b = inReg(x.b, "x16")
+            var d = loc(x.a)
+            var r = regOr(d)
+            var n = x.w
+            if (n == I8) {
+                e("sxtb ${r}, ${aw(b)}")
+            } else if (n == U8) {
+                e("uxtb ${aw(r)}, ${aw(b)}")
+            } else if (n == I16) {
+                e("sxth ${r}, ${aw(b)}")
+            } else if (n == U16) {
+                e("uxth ${aw(r)}, ${aw(b)}")
+            } else if (n == I32) {
+                e("sxtw ${r}, ${aw(b)}")
+            } else {
+                e("mov ${aw(r)}, ${aw(b)}")
+            }
+            amovTo(d, r)
+        } else if (op == X_VPUSH) {
+            avpush(x)
+        } else if (op == X_PPUSH) {
+            appush(x)
+        } else if (op == X_ELEM) {
+            aelem(x)
+        } else if (op == X_ADDR) {
+            var d = loc(x.a)
+            var r = regOr(d)
+            aadr(r, x.s)
+            amovTo(d, r)
+        } else if (op == X_GLOAD) {
+            var d = loc(x.a)
+            var r = regOr(d)
+            aadr("x16", globals)
+            e("ldr ${r}, ${amem("x16", 8 * x.v, 8)}")
+            amovTo(d, r)
+        } else if (op == X_GSTORE) {
+            var v = inReg(x.b, "x17")
+            aadr("x16", globals)
+            e("str ${v}, ${amem("x16", 8 * x.v, 8)}")
+        } else if (op == X_FLOAD && fl(x.a)) {
+            var base = inReg(x.b, "x15")
+            aloadF(x.a, amem(base, x.v, acodeSize(x.e)), x.e)
+        } else if (op == X_FLOAD) {
+            var base = inReg(x.b, "x15")
+            var d = loc(x.a)
+            var r = regOr(d)
+            aldr(r, amem(base, x.v, acodeSize(x.e)), x.e)
+            amovTo(d, r)
+        } else if (op == X_FSTORE) {
+            var base = inReg(x.b, "x15")
+            astoreVal(amem(base, x.v, acodeSize(x.e)), x.e, x.a, "x17")
+        } else if (op == X_RT) {
+            saveAround()
+            callArgs(x)
+            abl(x.s)
+            amovTo(loc(x.a), "x0")
+            restoreAround()
+        } else if (op == X_RETAIN) {
+            aretain(x)
+        } else if (op == X_RELEASE) {
+            arelease(x)
+        } else if (op == X_NEWSTRUCT) {
+            anewStruct(x)
+        } else if (op == X_NEWARR) {
+            anewArr(x)
+        } else if (op == X_ARRDATA) {
+            var d = loc(x.a)
+            var r = regOr(d)
+            e("ldr ${r}, [${inReg(x.b, "x16")}, #32]")
+            amovTo(d, r)
+        } else if (op == X_UOP) {
+            auop(x)
+        } else if (op == X_FCONST) {
+            var d = loc(x.a)
+            if (end[x.a] > at || start[x.a] < at) {
+                if (startsWith(d, "d")) {
+                    if (x.k == 0) {
+                        e("movi ${d}, #0")
+                    } else if (sg(x.a)) {
+                        aimm("x16", x.k)
+                        e("fmov ${afn(x.a, d)}, w16")
+                    } else {
+                        aimm("x16", x.k)
+                        e("fmov ${d}, x16")
+                    }
+                } else if (d != "") {
+                    asetImm(d, x.k)
+                }
+            }
+        } else if (op == X_FMOV) {
+            avmov(x.a, loc(x.a), loc(x.b))
+        } else if (op == X_FBIN) {
+            var r = afdest(x.a)
+            var rb = afreg(x.b, "d0")
+            var rc = afreg(x.c, "d1")
+            var name = "fadd"
+            if (x.w == 2) {
+                name = "fsub"
+            } else if (x.w == 3) {
+                name = "fmul"
+            } else if (x.w == 4) {
+                name = "fdiv"
+            }
+            e("${name} ${afn(x.a, r)}, ${rb}, ${rc}")
+            afstore(x.a, r)
+        } else if (op == X_FUN) {
+            var r = afdest(x.a)
+            var b = afreg(x.b, "d1")
+            var num = slice(r, 1, len(r))
+            if (x.w == 1) {
+                e("fneg ${afn(x.a, r)}, ${b}")
+            } else if (x.w == 2) {
+                e("fsqrt ${afn(x.a, r)}, ${b}")
+            } else if (x.w == 3) {
+                e("fcvt s1, ${b}")
+                e("fcvt d${num}, s1")
+            } else if (x.w == 4) {
+                e("fcvt d${num}, ${b}")
+            } else {
+                e("fcvt s${num}, ${b}")
+            }
+            afstore(x.a, r)
+        } else if (op == X_I2F) {
+            var r = afdest(x.a)
+            var g = inReg(x.b, "x16")
+            e("scvtf ${afn(x.a, r)}, ${g}")
+            afstore(x.a, r)
+        } else if (op == X_F2I) {
+            var d = loc(x.a)
+            var r = regOr(d)
+            e("fcvtzs ${r}, ${afreg(x.b, "d0")}")
+            amovTo(d, r)
+        } else if (op == X_F2G) {
+            var d = loc(x.a)
+            var sl = loc(x.b)
+            if (startsWith(sl, "d")) {
+                var r = regOr(d)
+                if (sg(x.b)) {
+                    e("fmov ${aw(r)}, ${afn(x.b, sl)}")
+                } else {
+                    e("fmov ${r}, ${sl}")
+                }
+                amovTo(d, r)
+            } else {
+                amovTo(d, sl)
+            }
+        } else if (op == X_G2F) {
+            var d = loc(x.a)
+            var sl = loc(x.b)
+            if (startsWith(d, "d")) {
+                if (isReg(sl)) {
+                    if (sg(x.a)) {
+                        e("fmov ${afn(x.a, d)}, ${aw(sl)}")
+                    } else {
+                        e("fmov ${d}, ${sl}")
+                    }
+                } else {
+                    e("ldr ${afn(x.a, d)}, ${sl}")
+                }
+            } else {
+                amovTo(d, sl)
+            }
+        } else if (op == X_FCMPSET) {
+            afcompare(x.b, x.c)
+            var d = loc(x.a)
+            var r = regOr(d)
+            e("cset ${r}, ${ARM_FCC[x.w]}")
+            amovTo(d, r)
+        } else if (op == X_FCBR) {
+            afcompare(x.b, x.c)
+            if (x.e == 1) {
+                e("b.${ARM_FCC[x.w]} ${lname(x.d)}")
+            } else {
+                e("b.${ARM_FNCC[x.w]} ${lname(x.d)}")
+            }
+        }
+    }
+
+    fun acompare(x: RxIns) {
+        var a = inReg(x.b, "x16")
+        if (x.c < 0) {
+            var v = x.v
+            if (v >= 0 && v < 4096) {
+                e("cmp ${a}, #${v}")
+            } else if (v < 0 && v > -4096) {
+                e("cmn ${a}, #${0 - v}")
+            } else {
+                aimm("x17", v)
+                e("cmp ${a}, x17")
+            }
+            return
+        }
+        e("cmp ${a}, ${inReg(x.c, "x17")}")
+    }
+
+    fun afcompare(a: int, b: int) {
+        var ra = afreg(a, "d0")
+        var rb = afreg(b, "d1")
+        e("fcmp ${ra}, ${rb}")
+    }
+
+    fun abin(x: RxIns) {
+        var w = x.w
+        var d = loc(x.a)
+        var r = regOr(d)
+        var rb = inReg(x.b, "x16")
+        if (w == B_DIV || w == B_MOD) {
+            adiv(x, r, rb)
+            amovTo(d, r)
+            return
+        }
+        if (w == B_SHL || w == B_SAR || w == B_SHR) {
+            ashift(x, r, rb)
+            amovTo(d, r)
+            return
+        }
+        var check = x.d != NONE && (w == B_ADD || w == B_SUB || w == B_MUL)
+        var rc = ""
+        if (x.c < 0) {
+            var v = x.v
+            if ((w == B_ADD || w == B_SUB) && v > -4096 && v < 4096) {
+                var sub = (w == B_SUB) != (v < 0)
+                var mag = v
+                if (v < 0) {
+                    mag = 0 - v
+                }
+                var ins = "add"
+                if (sub) {
+                    ins = "sub"
+                }
+                if (check) {
+                    ins += "s"
+                }
+                e("${ins} ${r}, ${rb}, #${mag}")
+                if (check) {
+                    aoverflow(x.d)
+                }
+                amovTo(d, r)
+                return
+            }
+            aimm("x17", v)
+            rc = "x17"
+        } else {
+            rc = inReg(x.c, "x17")
+        }
+        if (w == B_MUL) {
+            if (check) {
+                var ov = coldLabel()
+                e("mul x15, ${rb}, ${rc}")
+                e("smulh x14, ${rb}, ${rc}")
+                e("cmp x14, x15, asr #63")
+                e("b.ne ${ov}")
+                cold += atrap(ov, aimmText("x0", x.d), "ErrOverflow")
+                e("mov ${r}, x15")
+            } else {
+                e("mul ${r}, ${rb}, ${rc}")
+            }
+            amovTo(d, r)
+            return
+        }
+        var ins = match w {
+            1 => "add"
+            2 => "sub"
+            4 => "and"
+            5 => "orr"
+            else => "eor"
+        }
+        if (check) {
+            ins += "s"
+        }
+        e("${ins} ${r}, ${rb}, ${rc}")
+        if (check) {
+            aoverflow(x.d)
+        }
+        amovTo(d, r)
+    }
+
+    fun ashift(x: RxIns, r: string, rb: string) {
+        var name = "lsl"
+        if (x.w == B_SAR) {
+            name = "asr"
+        } else if (x.w == B_SHR) {
+            name = "lsr"
+        }
+        if (x.c < 0) {
+            if (x.v < 0 || x.v > 63) {
+                var bad = coldLabel()
+                e("b ${bad}")
+                cold += atrap(bad, aimmText("x1", x.v) + aimmText("x0", x.d), "ErrShift")
+                return
+            }
+            e("${name} ${r}, ${rb}, #${x.v}")
+            return
+        }
+        var rc = inReg(x.c, "x17")
+        if (x.d != NONE) {
+            var bad = coldLabel()
+            e("cmp ${rc}, #63")
+            e("b.hi ${bad}")
+            cold += atrap(bad, "    mov x1, ${rc}\n" + aimmText("x0", x.d), "ErrShift")
+        }
+        e("${name} ${r}, ${rb}, ${rc}")
+    }
+
+    fun adiv(x: RxIns, r: string, rb: string) {
+        var isMod = x.w == B_MOD
+        if (x.c < 0) {
+            var dv = x.v
+            var k = log2Exact(dv)
+            if (k > 0) {
+                e("asr x15, ${rb}, #63")
+                e("add x15, ${rb}, x15, lsr #${64 - k}")
+                if (isMod) {
+                    e("asr x15, x15, #${k}")
+                    e("sub ${r}, ${rb}, x15, lsl #${k}")
+                } else {
+                    e("asr ${r}, x15, #${k}")
+                }
+                return
+            }
+            var l = 0
+            while ((1 << l) < dv) {
+                l += 1
+            }
+            var m = wideDivU(widePow2(63 + l), wideFromInt(dv))
+            var magic = wideToI64(wideSub(wideAdd(m, wideFromInt(1)) ?? m, widePow2(64)) ?? m)
+            aimm("x15", magic)
+            e("smulh x15, ${rb}, x15")
+            e("add x15, x15, ${rb}")
+            if (l > 1) {
+                e("asr x15, x15, #${l - 1}")
+            }
+            e("add x15, x15, ${rb}, lsr #63")
+            if (isMod) {
+                aimm("x14", dv)
+                e("msub ${r}, x15, x14, ${rb}")
+            } else {
+                e("mov ${r}, x15")
+            }
+            return
+        }
+        var rc = inReg(x.c, "x17")
+        var dz = coldLabel()
+        var normal = coldLabel()
+        var done = coldLabel()
+        e("cbz ${rc}, ${dz}")
+        e("cmn ${rc}, #1")
+        e("b.ne ${normal}")
+        if (isMod) {
+            e("mov ${r}, #0")
+        } else if (x.d == NONE) {
+            e("neg ${r}, ${rb}")
+        } else {
+            e("negs ${r}, ${rb}")
+            aoverflow(x.d)
+        }
+        e("b ${done}")
+        out += "${normal}:\n"
+        e("sdiv x15, ${rb}, ${rc}")
+        if (isMod) {
+            e("msub ${r}, x15, ${rc}, ${rb}")
+        } else {
+            e("mov ${r}, x15")
+        }
+        out += "${done}:\n"
+        cold += atrap(dz, aimmText("x0", x.d), "ErrDivZero")
+    }
+
+    /** The size in bytes of a field of number code `code` (-1: 8 bytes). */
+    fun acodeSize(code: int): int {
+        if (code < 0 || code == U64) {
+            return 8
+        }
+        return NUM_WIDTH[code]
+    }
+
+    fun aldr(r: string, m: string, code: int) {
+        if (code < 0 || code == U64) {
+            e("ldr ${r}, ${m}")
+        } else if (code == I8) {
+            e("ldrsb ${r}, ${m}")
+        } else if (code == U8) {
+            e("ldrb ${aw(r)}, ${m}")
+        } else if (code == I16) {
+            e("ldrsh ${r}, ${m}")
+        } else if (code == U16) {
+            e("ldrh ${aw(r)}, ${m}")
+        } else if (code == I32) {
+            e("ldrsw ${r}, ${m}")
+        } else {
+            e("ldr ${aw(r)}, ${m}")
+        }
+    }
+
+    fun astr(v: string, m: string, code: int) {
+        var size = acodeSize(code)
+        if (size == 8) {
+            e("str ${v}, ${m}")
+        } else if (size == 1) {
+            e("strb ${aw(v)}, ${m}")
+        } else if (size == 2) {
+            e("strh ${aw(v)}, ${m}")
+        } else {
+            e("str ${aw(v)}, ${m}")
+        }
+    }
+
+    fun astoreImm(m: string, code: int, v: int, scratch: string) {
+        var size = acodeSize(code)
+        var masked = v
+        if (size < 8) {
+            masked = v & ((1 << (8 * size)) - 1)
+        }
+        if (masked == 0) {
+            astr("xzr", m, code)
+            return
+        }
+        aimm(scratch, v)
+        astr(scratch, m, code)
+    }
+
+    /** Stores virtual register `v` as a field of number code `code` at memory operand `m`. */
+    fun astoreVal(m: string, code: int, v: int, scratch: string) {
+        if (fl(v)) {
+            var src = afreg(v, "d0")
+            if (sg(v)) {
+                if (code == F32) {
+                    e("str ${src}, ${m}")
+                } else {
+                    e("fcvt d0, ${src}")
+                    e("str d0, ${m}")
+                }
+            } else if (code == F32) {
+                e("fcvt s0, ${src}")
+                e("str s0, ${m}")
+            } else {
+                e("str ${src}, ${m}")
+            }
+            return
+        }
+        astr(inReg(v, scratch), m, code)
+    }
+
+    /** The d register to compute float `v` in: its own, or d0 when it lives on the stack. */
+    fun afdest(v: int): string {
+        var l = loc(v)
+        if (startsWith(l, "d")) {
+            return l
+        }
+        return "d0"
+    }
+
+    /** Float `v` in a register named for its width: its own, or `scratch` after loading it there. */
+    fun afreg(v: int, scratch: string): string {
+        var l = loc(v)
+        if (startsWith(l, "d")) {
+            return afn(v, l)
+        }
+        e("ldr ${afn(v, scratch)}, ${l}")
+        return afn(v, scratch)
+    }
+
+    /** Puts float `v`, computed in d register `r`, in its home. */
+    fun afstore(v: int, r: string) {
+        var l = loc(v)
+        if (l == "" || l == r) {
+            return
+        }
+        if (isReg(l)) {
+            e("fmov ${afn(v, l)}, ${afn(v, r)}")
+        } else {
+            e("str ${afn(v, r)}, ${l}")
+        }
+    }
+
+    fun avmov(v: int, to: string, from: string) {
+        if (to == from || to == "") {
+            return
+        }
+        var tr = isReg(to)
+        var fr = isReg(from)
+        if (tr && fr) {
+            e("fmov ${afn(v, to)}, ${afn(v, from)}")
+        } else if (tr) {
+            e("ldr ${afn(v, to)}, ${from}")
+        } else if (fr) {
+            e("str ${afn(v, from)}, ${to}")
+        } else {
+            e("ldr x14, ${from}")
+            e("str x14, ${to}")
+        }
+    }
+
+    /** Loads a float field of number code `code` (F32, or -1 for 8 bytes) at memory operand `m` into float `v`. */
+    fun aloadF(v: int, m: string, code: int) {
+        var r = afdest(v)
+        var num = slice(r, 1, len(r))
+        if (sg(v)) {
+            e("ldr s${num}, ${m}")
+        } else if (code == F32) {
+            e("ldr s${num}, ${m}")
+            e("fcvt d${num}, s${num}")
+        } else {
+            e("ldr d${num}, ${m}")
+        }
+        afstore(v, r)
+    }
+
+    /** The cold code that reports an index out of range: `len` and `i` are registers or slots still holding them. */
+    fun aindexTrap(bad: string, lenAt: string, i: string, l: int): string {
+        return atrap(bad, amovText("x16", lenAt) + "    mov x1, ${i}\n    mov x2, x16\n" + aimmText("x0", l), "ErrIndex")
+    }
+
+    /** `r` = `p` + `i` * `w`; may use x14. */
+    fun aaddr(r: string, p: string, i: string, w: int) {
+        var k = -1
+        if (w == 1) {
+            k = 0
+        } else if (w == 2) {
+            k = 1
+        } else if (w == 4) {
+            k = 2
+        } else if (w == 8) {
+            k = 3
+        }
+        if (k == 0) {
+            e("add ${r}, ${p}, ${i}")
+        } else if (k > 0) {
+            e("add ${r}, ${p}, ${i}, lsl #${k}")
+        } else {
+            aimm("x14", w)
+            e("madd ${r}, ${i}, x14, ${p}")
+        }
+    }
+
+    /** The memory operand of the field at `off` of element `i` of `w` bytes at `p`, an access of `size` bytes. */
+    fun aelemMem(p: string, i: string, w: int, off: int, size: int): string {
+        if (off == 0 && w == size) {
+            if (w == 1) {
+                return "[${p}, ${i}]"
+            }
+            if (w == 2) {
+                return "[${p}, ${i}, lsl #1]"
+            }
+            if (w == 4) {
+                return "[${p}, ${i}, lsl #2]"
+            }
+            if (w == 8) {
+                return "[${p}, ${i}, lsl #3]"
+            }
+        }
+        aaddr("x15", p, i, w)
+        return amem("x15", off, size)
+    }
+
+    /** Checks index `i` (a register) against the length of the array in register `a`, reporting location `l`. */
+    fun acheck(a: string, i: string, l: int) {
+        if (l >= IN_BOUNDS) {
+            return
+        }
+        var bad = coldLabel()
+        e("ldr x14, [${a}, #16]")
+        e("cmp ${i}, x14")
+        e("b.hs ${bad}")
+        cold += aindexTrap(bad, "x14", i, l)
+    }
+
+    /** Checks index `i` against the length in virtual register `n` (see `pinArrays`). */
+    fun apinCheck(n: int, i: string, l: int) {
+        if (l >= IN_BOUNDS) {
+            return
+        }
+        var bad = coldLabel()
+        var nl = loc(n)
+        var nr = nl
+        if (!isReg(nl)) {
+            e("ldr x14, ${nl}")
+            nr = "x14"
+        }
+        e("cmp ${i}, ${nr}")
+        e("b.hs ${bad}")
+        cold += aindexTrap(bad, nr, i, l)
+    }
+
+    fun aaccess(x: RxIns) {
+        var code = x.e
+        var size = acodeSize(code)
+        var m = ""
+        if (x.c < 0) {
+            m = amem(inReg(x.b, "x15"), x.v, size)
+        } else if (x.s == "p") {
+            var i = inReg(x.c, "x17")
+            apinCheck(x.n, i, x.d)
+            m = aelemMem(inReg(x.b, "x15"), i, x.w, x.v, size)
+        } else {
+            var a = inReg(x.b, "x15")
+            var i = inReg(x.c, "x17")
+            acheck(a, i, x.d)
+            e("ldr x15, [${a}, #32]")
+            m = aelemMem("x15", i, x.w, x.v, size)
+        }
+        if (x.op == X_LOAD && fl(x.a)) {
+            aloadF(x.a, m, code)
+            return
+        }
+        if (x.op == X_LOAD) {
+            var d = loc(x.a)
+            var r = regOr(d)
+            aldr(r, m, code)
+            amovTo(d, r)
+            return
+        }
+        if (x.a < 0) {
+            astoreImm(m, code, x.k, "x16")
+            return
+        }
+        astoreVal(m, code, x.a, "x16")
+    }
+
+    fun aelem(x: RxIns) {
+        var d = loc(x.a)
+        var r = regOr(d)
+        var i = inReg(x.c, "x17")
+        if (x.s == "p") {
+            apinCheck(x.n, i, x.d)
+            aaddr(r, inReg(x.b, "x15"), i, x.w)
+        } else {
+            var a = inReg(x.b, "x15")
+            acheck(a, i, x.d)
+            e("ldr x15, [${a}, #32]")
+            aaddr(r, "x15", i, x.w)
+        }
+        amovTo(d, r)
+    }
+
+    fun afit(x: RxIns) {
+        var n = x.w
+        amovTo("x16", loc(x.b))
+        var bad = coldLabel()
+        if (n == U8 || n == U16) {
+            var bits = 8
+            if (n == U16) {
+                bits = 16
+            }
+            e("lsr x14, x16, #${bits}")
+            e("cbnz x14, ${bad}")
+        } else {
+            if (n == I8) {
+                e("sxtb x14, w16")
+            } else if (n == I16) {
+                e("sxth x14, w16")
+            } else if (n == I32) {
+                e("sxtw x14, w16")
+            } else {
+                e("mov w14, w16")
+            }
+            e("cmp x14, x16")
+            e("b.ne ${bad}")
+        }
+        cold += atrap(bad, "    mov x0, x16\n" + aimmText("x1", n + 1) + aimmText("x2", x.d), x.s)
+        amovTo(loc(x.a), "x16")
+    }
+
+    fun aretain(x: RxIns) {
+        var r = inReg(x.b, "x16")
+        var done = coldLabel()
+        var slow = coldLabel()
+        out += "    cbz ${r}, ${done}\n    ldrb w14, [${r}, #2]\n    tbnz w14, #0, ${done}\n${amtText()}    cbnz w15, ${slow}\n    ldr w14, [${r}, #12]\n    add w14, w14, #1\n    str w14, [${r}, #12]\n${done}:\n"
+        lines += 9
+        var sh = aslow(r, false)
+        cold += "${slow}:\n    bl ${sh}\n    b ${done}\n"
+    }
+
+    fun arelease(x: RxIns) {
+        var r = inReg(x.b, "x16")
+        var done = coldLabel()
+        var slow = coldLabel()
+        out += "    cbz ${r}, ${done}\n    ldrb w14, [${r}, #2]\n    tbnz w14, #0, ${done}\n${amtText()}    cbnz w15, ${slow}\n    ldr w15, [${r}, #12]\n    subs w15, w15, #1\n    str w15, [${r}, #12]\n    b.eq ${slow}\n    tst w14, #4\n    b.ne ${slow}\n${done}:\n"
+        lines += 12
+        var sh = aslow(r, true)
+        cold += "${slow}:\n    bl ${sh}\n    b ${done}\n"
+    }
+
+    /**
+     * The label of the routine shared by every retain (`release` false) or release of the object in register `r` at
+     * points where the same registers hold live values (see `sharedSlow`): it keeps x30 and those registers around the
+     * call into the runtime.
+     */
+    fun aslow(r: string, release: bool): string {
+        keepRegs(false)
+        var kind = "a"
+        if (release) {
+            kind = "r"
+        }
+        var name = ".Lxs${fid}_${kind}${r}_${keepMask}"
+        if (armShared[name] != null) {
+            return name
+        }
+        armShared[name] = true
+        if (release) {
+            var mt = coldLabel()
+            var zero = coldLabel()
+            var back = coldLabel()
+            cold += "${name}:\n    str x30, [sp, #-16]!\n${keepSave}    mov x0, ${r}\n${amtText()}    cbnz w15, ${mt}\n    ldr w14, [x0, #12]\n    cbz w14, ${zero}\n    ldrb w14, [x0, #2]\n    tbnz w14, #3, ${back}\n${ablText("PossibleRoot")}    b ${back}\n${mt}:\n${ablText("Release")}    b ${back}\n${zero}:\n${ablText("ReleaseZero")}${back}:\n${keepRestore}    ldr x30, [sp], #16\n    ret\n"
+        } else {
+            cold += "${name}:\n    str x30, [sp, #-16]!\n${keepSave}    mov x0, ${r}\n${ablText("Retain")}${keepRestore}    ldr x30, [sp], #16\n    ret\n"
+        }
+        return name
+    }
+
+    fun anewStruct(x: RxIns) {
+        var tid = x.d
+        var n = x.w
+        var used = x.v
+        var sz = (used + 15) & -16
+        var done = coldLabel()
+        var slow = coldLabel()
+        if (inlineAlloc && sz <= 256) {
+            var bump = coldLabel()
+            var got = coldLabel()
+            var off = (sz >> 4) * 8
+            aadr("x14", sym("burn_alloc_budget"))
+            e("ldr x15, [x14]")
+            e("cmp x15, #${sz}")
+            e("b.lt ${slow}")
+            aadr("x17", sym("burn_free_lists"))
+            e("ldr x17, [x17]")
+            e("ldr x16, [x17, #${off}]")
+            e("cbz x16, ${bump}")
+            e("ldr x15, [x16]")
+            e("str x15, [x17, #${off}]")
+            e("b ${got}")
+            out += "${bump}:\n"
+            aadr("x17", sym("burn_slab_next"))
+            e("ldr x16, [x17]")
+            e("add x15, x16, #${sz}")
+            aadr("x14", sym("burn_slab_end"))
+            e("ldr x14, [x14]")
+            e("cmp x15, x14")
+            e("b.hi ${slow}")
+            e("str x15, [x17]")
+            out += "${got}:\n"
+            aadr("x14", sym("burn_alloc_budget"))
+            e("ldr x15, [x14]")
+            e("sub x15, x15, #${sz}")
+            e("str x15, [x14]")
+            aimm("x15", 3 + (tid << 32))
+            e("str x15, [x16]")
+            aimm("x15", sz + (1 << 32))
+            e("str x15, [x16, #8]")
+            if ((x.e & 2) != 0) {
+                e("mov w15, #4")
+                e("strb w15, [x16, #2]")
+            }
+            if ((x.e & 1) != 0) {
+                var z = 16
+                while (z < sz) {
+                    e("str xzr, [x16, #${z}]")
+                    z += 8
+                }
+            } else {
+                if (n == 0) {
+                    e("str xzr, [x16, #16]")
+                }
+                if (used < sz) {
+                    e("str xzr, [x16, #${used}]")
+                }
+            }
+        } else {
+            e("b ${slow}")
+        }
+        out += "${done}:\n"
+        keepRegs(true)
+        cold += "${slow}:\n${keepSave}${aimmText("x0", tid)}${aimmText("x1", n)}${ablText("StructNew")}    mov x16, x0\n${keepRestore}    b ${done}\n"
+        for i in 0..n {
+            var code = argCode(x, i)
+            var m = amem("x16", argAt(x, i), acodeSize(code))
+            if (argV(x, i) < 0) {
+                astoreImm(m, code, argImm(x, i), "x17")
+            } else {
+                astoreVal(m, code, argV(x, i), "x17")
+            }
+        }
+        amovTo(loc(x.a), "x16")
+    }
+
+    fun anewArr(x: RxIns) {
+        var n = nArgs(x)
+        keepRegs(true)
+        out += keepSave
+        aimm("x0", x.d)
+        aimm("x1", n)
+        abl("ArrNew")
+        e("mov x16, x0")
+        out += keepRestore
+        if (n > 0) {
+            e("ldr x15, [x16, #32]")
+            var w = 8
+            if (x.e >= 0) {
+                w = NUM_WIDTH[x.e]
+            }
+            for i in 0..n {
+                astoreVal(amem("x15", w * i, w), x.e, argV(x, i), "x17")
+            }
+        }
+        amovTo(loc(x.a), "x16")
+    }
+
+    /** Stores the fields of a pushed element at the address in x15. */
+    fun apushFields(x: RxIns, scratch: string) {
+        for i in 0..nArgs(x) {
+            var code = argCode(x, i)
+            var m = amem("x15", argAt(x, i), acodeSize(code))
+            if (argV(x, i) < 0) {
+                astoreImm(m, code, argImm(x, i), scratch)
+            } else {
+                astoreVal(m, code, argV(x, i), scratch)
+            }
+        }
+    }
+
+    fun avpush(x: RxIns) {
+        var retry = coldLabel()
+        var slow = coldLabel()
+        out += "${retry}:\n"
+        var a = inReg(x.b, "x16")
+        e("ldr x17, [${a}, #16]")
+        e("ldr x14, [${a}, #24]")
+        e("cmp x17, x14")
+        e("b.hs ${slow}")
+        e("ldr x15, [${a}, #32]")
+        aaddr("x15", "x15", "x17", x.w)
+        e("add x17, x17, #1")
+        e("str x17, [${a}, #16]")
+        if (x.a >= 0) {
+            amovTo(loc(x.a), "x17")
+        }
+        apushFields(x, "x17")
+        keepRegs(true)
+        cold += "${slow}:\n${keepSave}    mov x0, ${a}\n    add x1, x17, #1\n${ablText("ArrReserve")}${keepRestore}    b ${retry}\n"
+    }
+
+    fun appush(x: RxIns) {
+        var retry = coldLabel()
+        var slow = coldLabel()
+        out += "${retry}:\n"
+        var ln = loc(x.n)
+        var lr = inReg(x.n, "x17")
+        var kr = inReg(x.k, "x14")
+        e("cmp ${lr}, ${kr}")
+        e("b.hs ${slow}")
+        var dr = inReg(x.c, "x15")
+        aaddr("x15", dr, lr, x.w)
+        apushFields(x, "x16")
+        if (isReg(ln)) {
+            e("add ${ln}, ${ln}, #1")
+        } else {
+            e("ldr x14, ${ln}")
+            e("add x14, x14, #1")
+            e("str x14, ${ln}")
+        }
+        keepRegs(true)
+        var dl = loc(x.c)
+        var cl = loc(x.k)
+        var piece = "${slow}:\n${keepSave}${amovText("x16", loc(x.b))}${amovText("x17", ln)}    str x17, [x16, #16]\n    mov x0, x16\n    add x1, x17, #1\n${ablText("ArrReserve")}${keepRestore}${amovText("x16", loc(x.b))}"
+        if (isReg(dl)) {
+            piece += "    ldr ${dl}, [x16, #32]\n"
+        } else {
+            piece += "    ldr x14, [x16, #32]\n    str x14, ${dl}\n"
+        }
+        if (isReg(cl)) {
+            piece += "    ldr ${cl}, [x16, #24]\n"
+        } else {
+            piece += "    ldr x14, [x16, #24]\n    str x14, ${cl}\n"
+        }
+        piece += "    b ${retry}\n"
+        cold += piece
+    }
+
+    fun auop(x: RxIns) {
+        var f = x.s
+        var bl = loc(x.b)
+        amovTo("x16", bl)
+        if (x.c >= 0) {
+            amovTo("x17", loc(x.c))
+        }
+        if (f == "UAdd" || f == "USub" || f == "UMul") {
+            var bad = coldLabel()
+            if (f == "UAdd") {
+                e("adds x16, x16, x17")
+                e("b.cs ${bad}")
+            } else if (f == "USub") {
+                e("subs x16, x16, x17")
+                e("b.lo ${bad}")
+            } else {
+                e("umulh x14, x16, x17")
+                e("mul x16, x16, x17")
+                e("cbnz x14, ${bad}")
+            }
+            cold += atrap(bad, amovText("x0", bl) + "    mov x1, x17\n" + aimmText("x2", x.d), f)
+        } else if (f == "UDiv" || f == "UMod") {
+            audiv(x, f == "UMod")
+        } else if (f == "IsType") {
+            var no = coldLabel()
+            e("cbz x16, ${no}")
+            e("ldr w16, [x16, #4]")
+            if (x.v >= 0 && x.v < 4096) {
+                e("cmp w16, #${x.v}")
+            } else {
+                aimm("x14", x.v)
+                e("cmp w16, w14")
+            }
+            e("cset x16, eq")
+            out += "${no}:\n"
+        } else if (f == "StrLen") {
+            var slow = coldLabel()
+            var done = coldLabel()
+            e("ldrb w14, [x16, #2]")
+            e("tst w14, #2")
+            e("b.eq ${slow}")
+            e("ldr x16, [x16, #16]")
+            out += "${done}:\n"
+            keepRegs(false)
+            cold += "${slow}:\n${keepSave}    mov x0, x16\n${ablText("StrLen")}    mov x16, x0\n${keepRestore}    b ${done}\n"
+        } else if (f == "StrCode" || f == "StrCodeAt") {
+            var slow = coldLabel()
+            var neg = coldLabel()
+            var done = coldLabel()
+            e("ldrb w14, [x16, #2]")
+            e("tst w14, #2")
+            e("b.eq ${slow}")
+            e("ldr x14, [x16, #16]")
+            if (f == "StrCode") {
+                e("cbz x14, ${neg}")
+                e("ldrb w16, [x16, #24]")
+            } else {
+                e("cmp x17, x14")
+                e("b.hs ${neg}")
+                e("add x14, x16, x17")
+                e("ldrb w16, [x14, #24]")
+            }
+            out += "${done}:\n"
+            keepRegs(false)
+            cold += "${neg}:\n    mov x16, #-1\n    b ${done}\n${slow}:\n${keepSave}    mov x0, x16\n    mov x1, x17\n${ablText(f)}    mov x16, x0\n${keepRestore}    b ${done}\n"
+        } else if (f == "IAbs") {
+            e("cmp x16, #0")
+            e("cneg x16, x16, lt")
+        } else if (f == "UConv") {
+            var bad = coldLabel()
+            e("cmp x16, #0")
+            e("b.lt ${bad}")
+            var m = x.e
+            if (m == U8 || m == U16) {
+                var bits = 8
+                if (m == U16) {
+                    bits = 16
+                }
+                e("lsr x14, x16, #${bits}")
+                e("cbnz x14, ${bad}")
+            } else if (m == I8 || m == I16 || m == I32 || m == U32) {
+                if (m == I8) {
+                    e("sxtb x14, w16")
+                } else if (m == I16) {
+                    e("sxth x14, w16")
+                } else if (m == I32) {
+                    e("sxtw x14, w16")
+                } else {
+                    e("mov w14, w16")
+                }
+                e("cmp x14, x16")
+                e("b.ne ${bad}")
+            }
+            cold += atrap(bad, "    mov x0, x16\n" + aimmText("x1", x.v) + aimmText("x2", x.d), "NumConv")
+        } else if (f == "Unwrap") {
+            var none = coldLabel()
+            e("cbz x16, ${none}")
+            cold += atrap(none, "    mov x0, #0\n" + aimmText("x1", x.v) + aimmText("x2", x.d), "Unwrap")
+            if (x.e == 1) {
+                e("ldr x16, [x16, #16]")
+            } else {
+                var done = coldLabel()
+                var slow = coldLabel()
+                out += "    ldrb w14, [x16, #2]\n    tbnz w14, #0, ${done}\n${amtText()}    cbnz w15, ${slow}\n    ldr w14, [x16, #12]\n    add w14, w14, #1\n    str w14, [x16, #12]\n${done}:\n"
+                lines += 8
+                keepRegs(false)
+                cold += "${slow}:\n${keepSave}    str x16, [sp, #-16]!\n    mov x0, x16\n${ablText("Retain")}    ldr x16, [sp], #16\n${keepRestore}    b ${done}\n"
+            }
+        }
+        amovTo(loc(x.a), "x16")
+    }
+
+    fun audiv(x: RxIns, mod: bool) {
+        if (x.c < 0) {
+            var d = x.v
+            if (d == 1) {
+                if (mod) {
+                    e("mov x16, #0")
+                }
+                return
+            }
+            var k = log2Exact(d)
+            if (k > 0) {
+                if (!mod) {
+                    e("lsr x16, x16, #${k}")
+                } else {
+                    e("ubfx x16, x16, #0, #${k}")
+                }
+                return
+            }
+            aimm("x17", d)
+            e("udiv x14, x16, x17")
+            if (mod) {
+                e("msub x16, x14, x17, x16")
+            } else {
+                e("mov x16, x14")
+            }
+            return
+        }
+        var dz = coldLabel()
+        e("cbz x17, ${dz}")
+        e("udiv x14, x16, x17")
+        if (mod) {
+            e("msub x16, x14, x17, x16")
+        } else {
+            e("mov x16, x14")
+        }
+        cold += atrap(dz, aimmText("x0", x.d), "ErrDivZero")
+    }
 }
 
 /**
@@ -6456,6 +7870,20 @@ pub fun rxFunction(c: Checker, f: HFunc, fid: int, t: AsmTarget, symbols: {strin
     }
     var cse = shareElems(shareArith(coalesce(dropDead(lw.code, lw.nv), lw.nv), lw.nv), lw.nv)
     var x = new RxEmit(cse.code, cse.nv, f.params, fid, t, symbols)
+    var arm = t.arch == "aarch64"
+    if (arm) {
+        x.callerRegs = ARM_CALLER
+        x.calleeRegs = ARM_CALLEE
+        x.floatRegs = ARM_FREGS
+        x.argRegs = ARM_ARGS
+        x.arm = true
+        x.fpre = "d"
+    } else {
+        x.callerRegs = RX_CALLER
+        x.calleeRegs = RX_CALLEE
+        x.floatRegs = RX_FREGS
+        x.argRegs = RX_ARGS
+    }
     x.isF = lw.isF
     x.isS = lw.isS
     var su = env("BURN_RX_STACK")
@@ -6491,7 +7919,13 @@ pub fun rxFunction(c: Checker, f: HFunc, fid: int, t: AsmTarget, symbols: {strin
             eprint("${i}: op ${y.op} w ${y.w} d ${y.d}${ef} | ${join(vs, " ; ")}")
         }
     }
+    if (arm && x.slots + len(x.used) > 2000) {
+        return null
+    }
     x.emit(f.name)
+    if (arm && x.lines + x.coldN * 4 > 60000) {
+        return null
+    }
     for ins in lw.code {
         if (ins.op == X_VPUSH || ins.op == X_PPUSH) {
             stubs["ArrReserve"] = true
