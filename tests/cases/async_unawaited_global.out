@@ -1,0 +1,6 @@
+main done
+runtime error: uncaught exception Exception in an async task that nothing awaited: lost in a global
+ --> tests/cases/async_unawaited_global.bn:2:5
+  |
+2 |     throw new Exception("lost in a global")
+  |     ^

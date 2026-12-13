@@ -633,8 +633,10 @@ pub fun methodCall(c: Checker, obj: Expr, name: Ident, args: [Expr], span: SrcSp
                 return ifaceMethodCall(c, iface, m, o, args, span, nspan)
             }
         }
-        c.error(nspan, "interface ${c.show(t)} has no method `${name.name}`")
-        return errExpr()
+        if (len(iface.variants) == 0) {
+            c.error(nspan, "interface ${c.show(t)} has no method `${name.name}`")
+            return errExpr()
+        }
     } else if (k is Ty.Optional) {
         var ospan = c.sp(obj.span)
         var fixed = c.wrapSuffix(ospan, "!!")

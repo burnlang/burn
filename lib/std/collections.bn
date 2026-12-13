@@ -11,7 +11,7 @@
  *     print(seen.size())  // 1
  */
 pub def struct Set<T>() {
-    {T: bool} entries = {}
+    priv {T: bool} entries = {}
 
     /**
      * Adds a value.

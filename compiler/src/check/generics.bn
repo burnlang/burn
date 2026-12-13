@@ -84,6 +84,9 @@ fun unifyNamed(c: Checker, n: string, args: [TypeExpr], actual: int, names: [str
         for a in c.types.ancestors(rk.index) {
             candidates.push(c.types.records[a].ty)
         }
+        for ii in c.types.records[rk.index].implements {
+            candidates.push(c.types.ifaces[ii].ty)
+        }
     }
     var generic = false
     for t in candidates {

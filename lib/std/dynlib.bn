@@ -2,18 +2,18 @@ import "std/memory"
 import "std/result"
 
 @Extern("burn_dl_open")
-fun dlOpen(name: int): int
+priv fun dlOpen(name: int): int
 
 @Extern("burn_dl_symbol")
-fun dlSymbol(handle: int, name: int): int
+priv fun dlSymbol(handle: int, name: int): int
 
 @Extern("burn_dl_close")
-fun dlClose(handle: int): int
+priv fun dlClose(handle: int): int
 
 @Extern("burn_dl_error")
-fun dlError(): int
+priv fun dlError(): int
 
-unsafe fun cText(s: string): int {
+priv unsafe fun cText(s: string): int {
     var b = bytes(s)
     var p = Memory.alloc(len(b) + 1)
     for i in 0..len(b) {
@@ -22,7 +22,7 @@ unsafe fun cText(s: string): int {
     return p
 }
 
-unsafe fun lastError(): string {
+priv unsafe fun lastError(): string {
     var p = dlError()
     [uint8] b = []
     var i = 0

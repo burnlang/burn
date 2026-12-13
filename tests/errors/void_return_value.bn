@@ -1,0 +1,3 @@
+fun v(): void {
+    return 1
+}

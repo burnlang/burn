@@ -824,14 +824,32 @@ fun returnStmt(c: Checker, v: Expr?, span: SrcSpan): [HStmt] {
                 var fi = c.ctx().func
                 var fname = c.funcs[fi].name
                 var ts = c.show(h.ty)
-                var d = c.errorDiag(c.sp(v.span), "`${fname}` does not declare a return type, but returns ${ts}")
                 var at = c.paramsClose(c.funcs[fi].span)
+                var voidAt = -1
                 if (at != null) {
-                    addFix(d.diag, "declare that `${fname}` returns ${ts}", at.start, at.end, ": ${ts}", true)
-                } else {
-                    d.diag.helps.push("add `: ${ts}` after the parameter list")
+                    var src = c.srcBytes(at.file)
+                    var i = at.end
+                    while (i < len(src) && (src[i] == 32 || src[i] == 58)) {
+                        i += 1
+                    }
+                    if (i > at.end && c.srcText(SrcSpan { file: at.file, start: i, end: i + 4 }) == "void") {
+                        voidAt = i
+                    }
                 }
-                c.emit(d)
+                if (voidAt >= 0) {
+                    var d = c.errorDiag(c.sp(v.span), "`${fname}` returns void, but this returns ${ts}")
+                    addFix(d.diag, "declare that `${fname}` returns ${ts}", voidAt, voidAt + 4, ts, true)
+                    d.diag.helps.push("or remove the value: `return`")
+                    c.emit(d)
+                } else {
+                    var d = c.errorDiag(c.sp(v.span), "`${fname}` does not declare a return type, but returns ${ts}")
+                    if (at != null) {
+                        addFix(d.diag, "declare that `${fname}` returns ${ts}", at.start, at.end, ": ${ts}", true)
+                    } else {
+                        d.diag.helps.push("add `: ${ts}` after the parameter list")
+                    }
+                    c.emit(d)
+                }
             }
             return [HStmt.Eval(h), HStmt.Return(null)]
         }
@@ -978,7 +996,14 @@ fun forIn(c: Checker, binding: Ident, index: Ident?, iter: ForIter, body: Block,
             b.push(x)
         }
         c.ctx().loops -= 1
-        out.push(HStmt.Loop(cond, b, [stepStmt(ctr)]))
+        [HStmt] step = [stepStmt(ctr)]
+        var hk = hb.kind
+        if (iter.inclusive && !(hk is HKind.Int && hk.value < 9223372036854775807)) {
+            var more = binary(HBinOp.ICmp(Cmp.Lt), local(ctr, T_INT), local(end, T_INT), T_BOOL)
+            var stop = [HStmt.Eval(setLocal(ctr, hint(1), T_INT)), HStmt.Eval(setLocal(end, hint(0), T_INT))]
+            step = [HStmt.If(more, [stepStmt(ctr)], stop)]
+        }
+        out.push(HStmt.Loop(cond, b, step))
     } else if (iter is ForIter.Over) {
         var e = iter.value
         var espan = c.sp(e.span)

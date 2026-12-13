@@ -1,0 +1,6 @@
+async fun boom(): int {
+    throw new Exception("lost in a global")
+}
+
+var kept = boom()
+print("main done")
