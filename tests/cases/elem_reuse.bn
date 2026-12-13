@@ -1,0 +1,68 @@
+def value N {
+    int32 v
+    int32 l
+    int32 r
+}
+
+fun sum(pool: [N], n: int): int {
+    var s = pool[n].v as int
+    var l = pool[n].l
+    if (l != 0) {
+        s += sum(pool, l as int)
+    }
+    var r = pool[n].r
+    if (r != 0) {
+        s += sum(pool, r as int)
+    }
+    return s
+}
+
+fun grow(pool: [N], k: int): int {
+    for i in 0..k {
+        pool.push(N { v: i as int32, l: 0, r: 0 })
+    }
+    return len(pool)
+}
+
+fun mixed(pool: [N], n: int): int {
+    var t = 0
+    for q in 0..2 {
+        var a = pool[n].v as int
+        if (a > 1 && q == 0) {
+            t += grow(pool, 300)
+        }
+        t += (pool[n].r as int) + a
+    }
+    return t + len(pool)
+}
+
+fun pick(xs: [int], i: int, flag: bool): int {
+    var t = xs[i]
+    if (flag) {
+        t += xs[i + 1]
+    } else {
+        t -= xs[i + 1]
+    }
+    return t + xs[i] * 10
+}
+
+fun main() {
+    [N] pool = []
+    pool.push(N { v: 0, l: 0, r: 0 })
+    for i in 1..64 {
+        var l = 0
+        var r = 0
+        if (i >= 3) {
+            l = i - 2
+            r = i - 1
+        }
+        pool.push(N { v: i as int32, l: l as int32, r: r as int32 })
+    }
+    print(sum(pool, 20))
+    print(mixed(pool, 5))
+    print(mixed(pool, 1))
+    print(sum(pool, 12))
+    [int] xs = [3, 5, 7, 11]
+    print(pick(xs, 1, true))
+    print(pick(xs, 2, false))
+}

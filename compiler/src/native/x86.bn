@@ -587,6 +587,9 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             put(".set burn_entry, bf_${p.entry}\n")
         }
         var globSym = sym(globalsName(p))
+        if (rxOn) {
+            rxNoteReadOnly(p.funcs)
+        }
         for i in 0..len(p.funcs) {
             fid = i
             func(p.funcs[i])

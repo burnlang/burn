@@ -1741,6 +1741,14 @@ pub fun uncheckedOp(c: Checker, op: HBinOp, a: HExpr, b: HExpr): HBinOp {
  * Whether converting `x` to number code `n` (int8 to uint32, or -1 for `int` and `uint64`, which take any value that
  * is not negative) surely succeeds.
  */
+pub fun numLo(n: int): int {
+    return NUM_LO[n]
+}
+
+pub fun numHi(n: int): int {
+    return NUM_HI[n]
+}
+
 pub fun convertFits(c: Checker, x: HExpr, n: int): bool {
     var r = rangeOf(c, x, 1)
     if (r == null) {
