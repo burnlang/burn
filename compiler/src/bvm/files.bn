@@ -23,7 +23,7 @@ fun cFclose(f: int): Int32
 pub fun readBytes(path: string): [int]? {
     unsafe {
         var p = path
-        var fd = cOpen(__addr(p) + 24, 0)
+        var fd = cOpen(__addr(p) + 16, 0)
         if (fd < 0) {
             return null
         }
@@ -54,7 +54,7 @@ pub fun writeBytes(path: string, data: [int]): bool {
     unsafe {
         var p = path
         var mode = "wb"
-        var f = cFopen(__addr(p) + 24, __addr(mode) + 24)
+        var f = cFopen(__addr(p) + 16, __addr(mode) + 16)
         if (f == 0) {
             return false
         }

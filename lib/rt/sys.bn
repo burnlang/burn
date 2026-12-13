@@ -229,7 +229,7 @@ pub unsafe fun grow(p: int, n: int): int {
 
 unsafe fun outOfMemory(n: int) {
     var msg = "memory allocation of ${n} bytes failed\n"
-    writeAll(2, __addr(msg) + 24, ld64(__addr(msg) + 16))
+    writeAll(2, __addr(msg) + 16, ld32(__addr(msg) + 8))
     cAbort()
 }
 

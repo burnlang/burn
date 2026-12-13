@@ -20,7 +20,7 @@ var flag = 7
 fun messageLen(): int {
     var n = 0
     unsafe {
-        n = __mem(6, __addr("hello, runtime") + 16, 0, 0)
+        n = __mem(5, __addr("hello, runtime") + 8, 0, 0)
     }
     return n + flag
 }

@@ -446,7 +446,7 @@ fun cChmod(path: int, mode: int): Int32
 fun makeExecutable(path: string) {
     unsafe {
         var p = path
-        cChmod(__addr(p) + 24, 493)
+        cChmod(__addr(p) + 16, 493)
     }
 }
 

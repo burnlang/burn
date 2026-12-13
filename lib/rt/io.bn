@@ -127,7 +127,7 @@ pub unsafe fun writeErrBytes(p: int, n: int) {
 
 pub unsafe fun writeErrText(s: string) {
     var t = s
-    writeErrBytes(__addr(t) + STR_BYTES, ld64(__addr(t) + STR_LEN))
+    writeErrBytes(__addr(t) + STR_BYTES, ld32(__addr(t) + STR_LEN))
 }
 
 /** Stops the program with the runtime error `msg` at the source location with index `loc` (-1 for none). */
@@ -187,7 +187,7 @@ pub unsafe fun throwCaught(kind: int, text: string, code: int) {
         return
     }
     var t = text
-    var n = ld64(__addr(t) + STR_LEN)
+    var n = ld32(__addr(t) + STR_LEN)
     if (caughtPtr != 0) {
         cFree(caughtPtr)
     }
@@ -535,7 +535,7 @@ pub unsafe fun readTextFile(path: string): [string] {
 /** The contents of the file at `path` as a new string object (bytes as they are), or 0 when it cannot be read. */
 pub unsafe fun readFileBytes(path: string): int {
     var p = path
-    var c = cString(__addr(p) + STR_BYTES, ld64(__addr(p) + STR_LEN))
+    var c = cString(__addr(p) + STR_BYTES, ld32(__addr(p) + STR_LEN))
     var fd = cOpen(c, 0)
     readError = errno()
     cFree(c)

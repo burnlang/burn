@@ -88,7 +88,7 @@ priv unsafe fun owned(p: int): string? {
 
 /** The address of the zero-terminated bytes of `s`, for C. */
 priv unsafe fun cText(s: string): int {
-    return __addr(s) + 24
+    return __addr(s) + 16
 }
 
 priv unsafe fun cTextAt(p: int): string {
@@ -834,7 +834,7 @@ pub fun readMessageFd(fd: int): string? {
 pub fun sendMessage(body: string): int {
     unsafe {
         var b = body
-        var n = Memory.load64(__addr(b) + 16)
+        var n = Memory.load32(__addr(b) + 8)
         write("Content-Length: ${n}\r\n\r\n")
         write(body)
         rtFlush()

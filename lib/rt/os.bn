@@ -210,10 +210,10 @@ pub unsafe fun readFile(path: int, loc: int): int {
     if (b == 0) {
         fatalError("cannot read file \"${textOf(path)}\": ${osError(lastReadError())}", loc)
     }
-    if (validUtf8(b + STR_BYTES, ld64(b + STR_LEN))) {
+    if (validUtf8(b + STR_BYTES, ld32(b + STR_LEN))) {
         return b
     }
-    var s = lossyText(b + STR_BYTES, ld64(b + STR_LEN))
+    var s = lossyText(b + STR_BYTES, ld32(b + STR_LEN))
     release(b)
     return s
 }
@@ -224,7 +224,7 @@ unsafe fun writeBytes(path: int, content: int, mode: string): bool {
     if (f == 0) {
         return false
     }
-    var n = ld64(content + STR_LEN)
+    var n = ld32(content + STR_LEN)
     var ok = true
     if (n > 0) {
         ok = cFwrite(content + STR_BYTES, 1, n, f) == n
@@ -288,7 +288,7 @@ fun parentOf(path: string): [string] {
 
 unsafe fun cText(s: string): int {
     var t = s
-    return cString(__addr(t) + STR_BYTES, ld64(__addr(t) + STR_LEN))
+    return cString(__addr(t) + STR_BYTES, ld32(__addr(t) + STR_LEN))
 }
 
 /** Creates the directory `path` and the ones above it that are missing, like `create_dir_all`. */

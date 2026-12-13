@@ -1,0 +1,56 @@
+fun grow(start: string, piece: string, times: int): string {
+    var s = start
+    for i in 0..times {
+        s += piece
+    }
+    return s
+}
+
+fun main() {
+    for n in 0..40 {
+        var s = grow("", "x", n)
+        var t = grow("ab", "é", n)
+        print("${n} ${len(s)} ${len(t)} ${charCode(s + "!")} ${t.endsWith("é")}")
+    }
+    var big = grow("", "0123456789", 50000)
+    print(len(big))
+    print(big.substring(499990, 500000))
+    var mixed = grow("start ", "αβγ ", 3000)
+    print(len(mixed))
+    print(mixed.substring(len(mixed) - 9, len(mixed)))
+    var shared = grow("", "ab", 20)
+    var other = shared
+    other += "cd"
+    print("${len(shared)} ${len(other)} ${other.endsWith("cd")} ${shared.endsWith("ab")}")
+    [string] words = []
+    for n in 0..40 {
+        words.push(grow("", "w", n))
+    }
+    var line = join(words, " ")
+    var back = split(line, " ")
+    print("${len(line)} ${len(back)}")
+    var same = 0
+    for i in 0..len(back) {
+        if (back[i] == words[i]) {
+            same += 1
+        }
+    }
+    print(same)
+    {string: int} counts = {}
+    for round in 0..3 {
+        for w in words {
+            counts[w] = (counts[w] ?? 0) + round + 1
+        }
+    }
+    var total = 0
+    for k, v in counts {
+        total += len(k) * v
+    }
+    print("${len(counts)} ${total} ${counts[grow("", "w", 17)]}")
+    var csv = "a,bb,,cccccccccccccccc,dddddddddddddddddddddddddddddddd,é,"
+    var parts = split(csv, ",")
+    for p in parts {
+        print("[${p}] ${len(p)}")
+    }
+    print(join(parts, "|"))
+}

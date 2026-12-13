@@ -1,0 +1,56 @@
+0 0 2 33 false
+1 1 3 120 true
+2 2 4 120 true
+3 3 5 120 true
+4 4 6 120 true
+5 5 7 120 true
+6 6 8 120 true
+7 7 9 120 true
+8 8 10 120 true
+9 9 11 120 true
+10 10 12 120 true
+11 11 13 120 true
+12 12 14 120 true
+13 13 15 120 true
+14 14 16 120 true
+15 15 17 120 true
+16 16 18 120 true
+17 17 19 120 true
+18 18 20 120 true
+19 19 21 120 true
+20 20 22 120 true
+21 21 23 120 true
+22 22 24 120 true
+23 23 25 120 true
+24 24 26 120 true
+25 25 27 120 true
+26 26 28 120 true
+27 27 29 120 true
+28 28 30 120 true
+29 29 31 120 true
+30 30 32 120 true
+31 31 33 120 true
+32 32 34 120 true
+33 33 35 120 true
+34 34 36 120 true
+35 35 37 120 true
+36 36 38 120 true
+37 37 39 120 true
+38 38 40 120 true
+39 39 41 120 true
+500000
+0123456789
+12006
+ αβγ αβγ 
+40 42 true true
+819 40
+40
+40 4680 6
+[a] 1
+[bb] 2
+[] 0
+[cccccccccccccccc] 16
+[dddddddddddddddddddddddddddddddd] 32
+[é] 1
+[] 0
+a|bb||cccccccccccccccc|dddddddddddddddddddddddddddddddd|é|

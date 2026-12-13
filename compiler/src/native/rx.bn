@@ -5612,7 +5612,7 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             var done = coldLabel()
             e("test byte ptr [rax + 2], 2")
             e("jz ${slow}")
-            e("mov rax, qword ptr [rax + 16]")
+            e("mov eax, dword ptr [rax + 8]")
             out += "${done}:\n"
             keepRegs(false)
             var piece10 = "${slow}:\n${keepSave}    ${stubCall("StrLen")}\n${keepRestore}    jmp ${done}\n"
@@ -5624,13 +5624,14 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             e("test byte ptr [rax + 2], 2")
             e("jz ${slow}")
             if (f == "StrCode") {
-                e("cmp qword ptr [rax + 16], 0")
+                e("cmp dword ptr [rax + 8], 0")
                 e("je ${neg}")
-                e("movzx eax, byte ptr [rax + 24]")
+                e("movzx eax, byte ptr [rax + 16]")
             } else {
-                e("cmp rcx, qword ptr [rax + 16]")
+                e("mov edx, dword ptr [rax + 8]")
+                e("cmp rcx, rdx")
                 e("jae ${neg}")
-                e("movzx eax, byte ptr [rax + rcx + 24]")
+                e("movzx eax, byte ptr [rax + rcx + 16]")
             }
             out += "${done}:\n"
             keepRegs(false)
@@ -7708,7 +7709,7 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             e("ldrb w14, [x16, #2]")
             e("tst w14, #2")
             e("b.eq ${slow}")
-            e("ldr x16, [x16, #16]")
+            e("ldr w16, [x16, #8]")
             out += "${done}:\n"
             keepRegs(false)
             cold += "${slow}:\n${keepSave}    mov x0, x16\n${ablText("StrLen")}    mov x16, x0\n${keepRestore}    b ${done}\n"
@@ -7719,15 +7720,15 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             e("ldrb w14, [x16, #2]")
             e("tst w14, #2")
             e("b.eq ${slow}")
-            e("ldr x14, [x16, #16]")
+            e("ldr w14, [x16, #8]")
             if (f == "StrCode") {
                 e("cbz x14, ${neg}")
-                e("ldrb w16, [x16, #24]")
+                e("ldrb w16, [x16, #16]")
             } else {
                 e("cmp x17, x14")
                 e("b.hs ${neg}")
                 e("add x14, x16, x17")
-                e("ldrb w16, [x14, #24]")
+                e("ldrb w16, [x14, #16]")
             }
             out += "${done}:\n"
             keepRegs(false)
