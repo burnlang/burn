@@ -48,6 +48,10 @@ byte for byte. **Warnings are errors** in the compiler and the runtime, so fix e
 
 Windows release archives are cross-built on Linux with `scripts/package-windows.sh`.
 
+The playground on the documentation site runs the compiler in the browser: `scripts/playground.sh out.js` compiles
+its front end and JavaScript backend (`compiler/src/bin/playground.bn`) to one JavaScript file, which the
+documentation repository copies in as a static file.
+
 ## Testing
 
 ```sh

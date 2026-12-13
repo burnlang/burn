@@ -1,5 +1,6 @@
 /** The test programs in `tests/cases` give the output in their `.out` files on every backend. */
 import "std/fs"
+import "std/json"
 import "harness.bn"
 
 /** Whether the files at `a` and `b` hold the same bytes. */
@@ -77,6 +78,39 @@ pub fun jsMatchesVm() {
             continue
         }
         same(both(run(".", "node", [js])), expected(name), "tests/cases/${name}.bn (js)")
+    }
+    Files.remove(tmp)
+}
+
+/** The playground's compiler, compiled to JavaScript itself, compiles programs that print the same under Node.js. */
+pub fun playgroundCompilerRunsAsJavascript() {
+    if (!has("node", "--version")) {
+        return
+    }
+    var tmp = tempDir("playground")
+    var compiler = "${tmp}/playground.js"
+    var b = runWith(".", ["BURN=${tool("burn")}"], "sh", ["scripts/playground.sh", compiler], null)
+    if (b.code != 0) {
+        fail("the playground compiler does not build\n${both(b)}")
+        return
+    }
+    for name in ["closures", "collections", "generics", "matching", "nullsafe", "strings", "structs", "try_operator"] {
+        var r = run(".", "node", [compiler, "tests/cases/${name}.bn"])
+        var result = parseJSON(r.out)
+        var js = result["js"]
+        if (r.code != 0 || !(js is string)) {
+            fail("tests/cases/${name}.bn: the playground compiler failed\n${both(r)}")
+            continue
+        }
+        var file = "${tmp}/${name}.js"
+        writeFile(file, js as string)
+        same(both(run(".", "node", [file])), expected(name), "tests/cases/${name}.bn (playground)")
+    }
+    var bad = "${tmp}/bad.bn"
+    writeFile(bad, "fun main() {\n    var x: int = \"text\"\n}\n")
+    var r = run(".", "node", [compiler, bad])
+    for want in ["\"ok\":false", "\"line\":2,\"col\":18", "expected int but found string"] {
+        check(contains(r.out, want), "the playground compiler reports errors with their place: ${r.out}")
     }
     Files.remove(tmp)
 }
