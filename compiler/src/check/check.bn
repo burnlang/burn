@@ -591,6 +591,7 @@ pub def struct Checker(loaded: Loaded) {
     [{string: int}] tenv = []
     [PendingInstance] pendingInstances = []
     bool structsReady = false
+    bool ctorsReady = false
     [FnCtx] fx = []
     [string] strings = []
     {string: int} stringIds = {}

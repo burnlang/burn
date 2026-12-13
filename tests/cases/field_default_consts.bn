@@ -1,0 +1,22 @@
+const LIMIT = 7
+const NAMES = ["a", "b"]
+
+def struct Settings(name: string) {
+    int limit = LIMIT
+    [string] names = NAMES
+    int doubled = LIMIT * 2
+}
+
+def struct Holder<T>(value: T) {
+    int limit = LIMIT + 1
+}
+
+var early = new Settings("early")
+print(early.limit, early.doubled, early.names)
+
+fun main() {
+    var s = new Settings("x")
+    print(s.name, s.limit, s.names, s.doubled)
+    var h = new Holder<string>("v")
+    print(h.value, h.limit)
+}
