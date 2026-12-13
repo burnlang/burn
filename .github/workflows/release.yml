@@ -24,7 +24,7 @@ jobs:
             asset: burn-linux-x86_64.tar.gz
           - os: macos-15-intel
             asset: burn-macos-x86_64.tar.gz
-          - os: macos-14
+          - os: macos-15
             asset: burn-macos-aarch64.tar.gz
     runs-on: ${{ matrix.os }}
     steps:
