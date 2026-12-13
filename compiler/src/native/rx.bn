@@ -285,6 +285,8 @@ def struct RxLower(c: Checker, f: HFunc) {
     [int] nullSlots = []
     bool nestedSets = false
     [int] constVal = []
+    [bool] tempUse = []
+    [HExpr?] oneSet = []
 
     fun start() {
         for i in 0..len(f.locals) {
@@ -293,6 +295,8 @@ def struct RxLower(c: Checker, f: HFunc) {
             notNonNeg.push(false)
             sets.push(0)
             constVal.push(0)
+            tempUse.push(false)
+            oneSet.push(null)
         }
         for i in 0..len(f.locals) {
             if (floatTy(f.locals[i])) {
@@ -320,6 +324,117 @@ def struct RxLower(c: Checker, f: HFunc) {
         for st in f.body {
             countSets(st)
         }
+        for st in f.body {
+            scanTempsIn(st)
+        }
+        var more = true
+        while (more) {
+            more = false
+            for i in f.params..len(sets) {
+                var one = oneSet[i]
+                if (sets[i] == 2 && one != null) {
+                    var fv = folded(one)
+                    if (fv != null) {
+                        constVal[i] = fv
+                        sets[i] = 1
+                        more = true
+                    }
+                }
+            }
+        }
+    }
+
+    /** The value of `e` when it is integer arithmetic on constants and `constLocal` locals that cannot overflow, else null. */
+    fun folded(e: HExpr): int? {
+        if (e.ty != T_INT) {
+            return null
+        }
+        var k = e.kind
+        if (k is HKind.Int) {
+            return k.value
+        }
+        if (k is HKind.Local) {
+            if (constLocal(e)) {
+                return constVal[k.slot]
+            }
+            return null
+        }
+        if (!(k is HKind.Binary)) {
+            return null
+        }
+        var a = folded(k.left)
+        var b = folded(k.right)
+        if (a == null || b == null) {
+            return null
+        }
+        var x = a as int
+        var y = b as int
+        var big = 1073741824
+        if (x < -big || x > big || y < -big || y > big) {
+            return null
+        }
+        var op = k.op
+        if (op is HBinOp.IAdd) {
+            return x + y
+        }
+        if (op is HBinOp.ISub) {
+            return x - y
+        }
+        if (op is HBinOp.IMul) {
+            return x * y
+        }
+        if (op is HBinOp.IDiv && y != 0) {
+            return x / y
+        }
+        if (op is HBinOp.IMod && y != 0) {
+            return x % y
+        }
+        return null
+    }
+
+    fun scanTempsIn(st: HStmt): void {
+        for xI in 0..nExprs(st) {
+            scanTemp(exprAt(st, xI), false)
+        }
+        for lI in 0..nSubs(st) {
+            for t in subAt(st, lI) {
+                scanTempsIn(t)
+            }
+        }
+    }
+
+    /**
+     * Notes in `tempUse` the locals that are read, or set to something other than `null`, anywhere but as the
+     * temporary of a `push` of a `def value` literal or in a `Release`; `own` is set for such a place.
+     */
+    fun scanTemp(x: HExpr, own: bool): void {
+        var k = x.kind
+        if (k is HKind.Local && k.slot < len(tempUse) && !own) {
+            tempUse[k.slot] = true
+        }
+        if (k is HKind.SetLocal && k.slot < len(tempUse) && !own && !(k.value.kind is HKind.Null)) {
+            tempUse[k.slot] = true
+        }
+        if (k is HKind.Release) {
+            scanTemp(k.value, true)
+            return
+        }
+        if (k is HKind.Rt && k.name == "ArrPush" && len(k.args) == 2) {
+            var pk = k.args[1].kind
+            if (pk is HKind.SetLocal && pk.value.kind is HKind.NewStruct && isValueRecord(c, pk.value.ty)) {
+                scanTemp(k.args[0], false)
+                scanTemp(k.args[1], true)
+                return
+            }
+        }
+        for i in 0..kidCount(x) {
+            scanTemp(kidAt(x, i), false)
+        }
+    }
+
+    /** Whether local `slot` only ever holds the temporary of a `push` of a `def value` literal, so it is never made. */
+    fun virtTemp(slot: int): bool {
+        return slot < len(tempUse) && !tempUse[slot] && isValueRecord(c, f.locals[slot])
     }
 
     /** Counts the assignments of every local, noting the value of those set to an integer constant. */
@@ -351,6 +466,9 @@ def struct RxLower(c: Checker, f: HFunc) {
                 constVal[k.slot] = vk.value
             } else {
                 sets[k.slot] += 1
+                if (sets[k.slot] == 2) {
+                    oneSet[k.slot] = k.value
+                }
             }
         }
         if (k is HKind.Seq) {
@@ -1358,7 +1476,7 @@ def struct RxLower(c: Checker, f: HFunc) {
         if (k is HKind.Release) {
             var inner = (k as HKind.Release).value
             var ik = inner.kind
-            if (ik is HKind.Null || ik is HKind.Local && ik.slot < len(isNull) && isNull[ik.slot]) {
+            if (ik is HKind.Null || ik is HKind.Local && (ik.slot < len(isNull) && isNull[ik.slot] || virtTemp(ik.slot))) {
                 return movi(0)
             }
             var v = expr(inner)
@@ -1978,8 +2096,12 @@ def struct RxLower(c: Checker, f: HFunc) {
         }
         var tmp = -1
         if (vk is HKind.SetLocal) {
-            fail("value push through a temporary")
-            return 0
+            if (vk.slot >= len(localV) || !(vk.value.kind is HKind.NewStruct) || !isValueRecord(c, vk.value.ty)) {
+                fail("value push through a temporary")
+                return 0
+            }
+            tmp = vk.slot
+            vk = vk.value.kind
         }
         if (!(ak is Ty.Array) || !isValueRecord(c, ak.elem) || !(vk is HKind.NewStruct) || !(args[0].kind is HKind.Local)) {
             fail("push")
@@ -2002,7 +2124,7 @@ def struct RxLower(c: Checker, f: HFunc) {
         x.b = expr(args[0])
         x.w = structBytes(c, ak.elem, n) - 16
         put(x)
-        if (tmp >= 0) {
+        if (tmp >= 0 && !virtTemp(tmp)) {
             var z = ins(X_MOVI)
             z.a = localV[tmp]
             z.v = 0
@@ -2396,16 +2518,28 @@ priv fun defOf(x: RxIns): int {
  */
 priv fun shareElems(code: [RxIns], nv: int): RxCse {
     [int] ver = rxZeros(nv)
-    var window = 0
+    var scope = elemScopes(code)
+    [int] parent = scope[len(scope) - 1]
     {string: int} count = {}
     [string] keys = []
-    for x in code {
+    for i in 0..len(code) {
+        var x = code[i]
         var op = x.op
-        if (breaksElems(op)) {
-            window += 1
-        }
         if ((op == X_LOAD || op == X_STORE) && x.c >= 0) {
-            var key = "${window}:${x.b}:${ver[x.b]}:${x.c}:${ver[x.c]}:${x.w}"
+            var k = "${x.b}:${ver[x.b]}:${x.c}:${ver[x.c]}:${x.w}"
+            var sc = scope[0][i]
+            var key = ""
+            while (sc >= 0) {
+                var at = "${sc}|${k}"
+                if (count.has(at)) {
+                    key = at
+                    break
+                }
+                sc = parent[sc]
+            }
+            if (key == "") {
+                key = "${scope[0][i]}|${k}"
+            }
             count[key] = (count[key] ?? 0) + 1
             keys.push(key)
         }
@@ -2424,17 +2558,12 @@ priv fun shareElems(code: [RxIns], nv: int): RxCse {
     if (!shared) {
         return RxCse { code: code, nv: nv }
     }
-    ver = rxZeros(nv)
-    window = 0
     {string: int} addr = {}
     [RxIns] out = []
     var n = nv
     var at = 0
     for x in code {
         var op = x.op
-        if (breaksElems(op)) {
-            window += 1
-        }
         if ((op == X_LOAD || op == X_STORE) && x.c >= 0) {
             var key = keys[at]
             at += 1
@@ -2461,12 +2590,76 @@ priv fun shareElems(code: [RxIns], nv: int): RxCse {
             }
         }
         out.push(x)
-        var d = defOf(x)
-        if (d >= 0 && d < nv) {
-            ver[d] += 1
-        }
     }
     return RxCse { code: out, nv: n }
+}
+
+/**
+ * The scope of every instruction for `shareElems`, then the parent of every scope: an element address found in a
+ * scope holds in the scopes below it. A label that only one earlier branch reaches, with no way to fall into it,
+ * starts a scope below the one of that branch; other labels and everything that may move array data start a new one.
+ */
+priv fun elemScopes(code: [RxIns]): [[int]] {
+    var nl = 0
+    for x in code {
+        if (x.op == X_LABEL && x.d + 1 > nl) {
+            nl = x.d + 1
+        }
+    }
+    [int] jumps = rxZeros(nl)
+    [int] seen = rxZeros(nl)
+    [bool] once = []
+    for i in 0..nl {
+        once.push(false)
+    }
+    for i in 0..len(code) {
+        var x = code[i]
+        if (isJump(x.op) && x.d >= 0 && x.d < nl) {
+            jumps[x.d] += 1
+            if (seen[x.d] == 0) {
+                once[x.d] = true
+            }
+        }
+        if (x.op == X_LABEL && x.d >= 0) {
+            seen[x.d] = 1
+            if (i == 0 || code[i - 1].op != X_JMP && code[i - 1].op != X_RET) {
+                once[x.d] = false
+            }
+        }
+    }
+    [int] parent = [-1]
+    [int] at = rxZeros(nl)
+    [int] scopeOf = []
+    var cur = 0
+    for x in code {
+        var op = x.op
+        if (op == X_LABEL) {
+            if (x.d >= 0 && once[x.d] && jumps[x.d] == 1) {
+                cur = at[x.d]
+            } else {
+                cur = len(parent)
+                parent.push(-1)
+            }
+        } else if (breaksElems(op)) {
+            cur = len(parent)
+            parent.push(-1)
+        }
+        scopeOf.push(cur)
+        if (isJump(op) && x.d >= 0 && x.d < nl && once[x.d] && jumps[x.d] == 1) {
+            at[x.d] = len(parent)
+            parent.push(cur)
+            if (op != X_JMP) {
+                var next = len(parent)
+                parent.push(cur)
+                cur = next
+            }
+        }
+    }
+    return [scopeOf, parent]
+}
+
+priv fun isJump(op: int): bool {
+    return op == X_JMP || op == X_CBR || op == X_BRZ || op == X_FCBR
 }
 
 /** Whether instruction `x` only computes its result, so that it can go when nothing reads the result. */
@@ -3581,7 +3774,10 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             return
         }
         if (op == X_MOVI) {
-            if (end[x.a] > at || start[x.a] < at) {
+            if (raxFor != "" && loc(x.a) == raxFor && start[x.a] == at) {
+                setImm("rax", x.v)
+                inRax = true
+            } else if (end[x.a] > at || start[x.a] < at) {
                 setImm(loc(x.a), x.v)
             }
         } else if (op == X_MOV) {

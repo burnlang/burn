@@ -1392,6 +1392,11 @@ unsafe fun slabLock(): int {
 
 /** Cleared memory for an object of `sz` bytes, a multiple of 16 no larger than FREE_MAX. */
 unsafe fun slabAlloc(sz: int): int {
+    return slabTake(sz, true)
+}
+
+/** A block of `sz` bytes from the slabs, a multiple of 16 up to `FREE_MAX`; cleared when `clear` is set. */
+unsafe fun slabTake(sz: int, clear: bool): int {
     var mt = rcMt != 0
     if (mt) {
         lock(slabLock())
@@ -1405,6 +1410,9 @@ unsafe fun slabAlloc(sz: int): int {
         st64(at, ld64(p))
         if (mt) {
             unlock(slabLock())
+        }
+        if (!clear) {
+            return p
         }
         if (sz > 32) {
             cMemset(p, 0, sz)
@@ -1536,6 +1544,32 @@ pub unsafe fun dataGrow(p: int, oldBytes: int, newBytes: int): int {
     var q = grow(p, newBytes)
     cMemset(q + oldBytes, 0, newBytes - oldBytes)
     return q
+}
+
+/**
+ * Like `dataGrow`, but the new part is left as it was: for array elements, which are written before they are read.
+ */
+pub unsafe fun dataGrowRaw(p: int, oldBytes: int, newBytes: int): int {
+    var oldSz = (oldBytes + 15) & -16
+    if (oldSz <= FREE_MAX) {
+        var newSz = (newBytes + 15) & -16
+        if (newSz > FREE_MAX && newBytes >= HUGE_MIN && bigBlocks()) {
+            return dataGrow(p, oldBytes, newBytes)
+        }
+        var q = 0
+        if (newSz > FREE_MAX) {
+            q = grow(0, newBytes)
+        } else {
+            q = slabTake(newSz, false)
+        }
+        cMemcpy(q, p, oldBytes)
+        slabFree(p, oldSz)
+        return q
+    }
+    if (newBytes >= HUGE_MIN && bigBlocks()) {
+        return dataGrow(p, oldBytes, newBytes)
+    }
+    return grow(p, newBytes)
 }
 
 /** Keeps the memory of freed object `p` of `sz` bytes, which came from `slabAlloc`, for the next object of that size. */
@@ -2501,7 +2535,7 @@ pub unsafe fun arrayReserve(p: int, need: int) {
     if (newBytes < 8) {
         newBytes = 8
     }
-    st64(p + ARR_DATA, dataGrow(ld64(p + ARR_DATA), oldBytes, newBytes))
+    st64(p + ARR_DATA, dataGrowRaw(ld64(p + ARR_DATA), oldBytes, newBytes))
     st64(p + ARR_CAP, newCap)
     account((newCap - cap) * w)
 }
