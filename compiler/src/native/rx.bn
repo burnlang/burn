@@ -1217,6 +1217,16 @@ def struct RxLower(c: Checker, f: HFunc) {
         return t
     }
 
+    /** Whether `x` writes raw memory (`__mem` stores), which may change any array. */
+    fun memStore(x: HExpr): bool {
+        var k = x.kind
+        if (k is HKind.Rt && k.name == "Mem" && len(k.args) >= 1) {
+            var ok0 = k.args[0].kind
+            return !(ok0 is HKind.Int) || ok0.value >= 7 && ok0.value <= 10 || ok0.value == 12 || ok0.value < 3 || ok0.value > 12
+        }
+        return false
+    }
+
     /** Whether `e` reads a field or element, which a float operation can take straight from memory. */
     fun loadish(e: HExpr): bool {
         var k = e.kind
@@ -2249,6 +2259,44 @@ def struct RxLower(c: Checker, f: HFunc) {
         if (io >= 0 || !ok) {
             return io
         }
+        if (name == "Mem" && len(args) >= 2 && args[0].kind is HKind.Int) {
+            var op = (args[0].kind as HKind.Int).value
+            if (op >= 3 && op <= 6 || op == 11) {
+                var code = -1
+                if (op == 3) {
+                    code = U8
+                } else if (op == 4) {
+                    code = U16
+                } else if (op == 5) {
+                    code = U32
+                }
+                return fload(expr(memBase(args[1])), memOffset(args[1]), code)
+            }
+            if (op >= 7 && op <= 10 || op == 12) {
+                if (len(args) < 3) {
+                    fail("memory store")
+                    return 0
+                }
+                var code = -1
+                if (op == 7) {
+                    code = U8
+                } else if (op == 8) {
+                    code = U16
+                } else if (op == 9) {
+                    code = U32
+                }
+                var base = stable(memBase(args[1]), args[2])
+                var v = expr(args[2])
+                var st = ins(X_FSTORE)
+                st.a = v
+                st.b = base
+                st.v = memOffset(args[1])
+                st.e = code
+                st.k = 1
+                put(st)
+                return movi(0)
+            }
+        }
         if (inlineRt(name) || name == "CFun" || name == "Mem") {
             fail("runtime function ${name}, which x86.bn does inline")
             return 0
@@ -2588,7 +2636,7 @@ def struct RxLower(c: Checker, f: HFunc) {
 
     fun pushScan(x: HExpr, pushed: [int], bases: [HExpr]): bool {
         var k = x.kind
-        if (k is HKind.Call || k is HKind.CallIndirect || k is HKind.CallIface || k is HKind.Spawn || k is HKind.Release) {
+        if (k is HKind.Call || k is HKind.CallIndirect || k is HKind.CallIface || k is HKind.Spawn || k is HKind.Release || memStore(x)) {
             return false
         }
         if (k is HKind.Index) {
@@ -2632,7 +2680,7 @@ def struct RxLower(c: Checker, f: HFunc) {
     /** Collects the array locals `x` reads elements of, and the locals it sets; false when it may move elements. */
     fun scanPins(x: HExpr, cands: [int], set: [int]): bool {
         var k = x.kind
-        if (k is HKind.Call && !readOnlyFn(k.func) || k is HKind.CallIndirect || k is HKind.CallIface || k is HKind.Spawn) {
+        if (k is HKind.Call && !readOnlyFn(k.func) || k is HKind.CallIndirect || k is HKind.CallIface || k is HKind.Spawn || memStore(x)) {
             return false
         }
         if (k is HKind.SetLocal) {
@@ -2873,7 +2921,7 @@ def struct RxLower(c: Checker, f: HFunc) {
     /** Collects the element accesses of `x` into `acc`; false when `x` calls something or may move an array. */
     fun promoScan(x: HExpr, acc: [HExpr]): bool {
         var k = x.kind
-        if (k is HKind.Call || k is HKind.CallIndirect || k is HKind.CallIface || k is HKind.Spawn) {
+        if (k is HKind.Call || k is HKind.CallIndirect || k is HKind.CallIface || k is HKind.Spawn || memStore(x)) {
             return false
         }
         if (k is HKind.Rt) {
@@ -3424,7 +3472,7 @@ priv fun elemScopes(code: [RxIns], calls: bool): [[int]] {
                 parent.push(-1)
                 depth.push(0)
             }
-        } else if (calls && breaksElems(op) && !(op == X_CALL && readOnlyFn(x.d))) {
+        } else if (calls && (breaksElems(op) || op == X_FSTORE && x.k == 1) && !(op == X_CALL && readOnlyFn(x.d))) {
             cur = len(parent)
             parent.push(-1)
             depth.push(0)
