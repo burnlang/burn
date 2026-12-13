@@ -1,0 +1,112 @@
+def value P {
+    int32 a
+    float b
+}
+
+fun aliased(n: int): int {
+    [int] a = []
+    var b = a
+    for i in 0..n {
+        a.push(i)
+        b.push(i * 10)
+        if (len(a) > 0) {
+            a[len(a) - 1] += 1
+        }
+    }
+    return len(a) * 1000 + a[n] + b[3]
+}
+
+fun stops(n: int): [int] {
+    [int] xs = []
+    var i = 0
+    while (true) {
+        xs.push(i * i)
+        if (len(xs) >= n) {
+            break
+        }
+        i += 1
+    }
+    return xs
+}
+
+fun nested(n: int): int {
+    [int] q = []
+    [int] seen = []
+    q.push(0)
+    var h = 0
+    while (h < len(q)) {
+        var u = q[h]
+        h += 1
+        for k in 0..3 {
+            var w = (u * 3 + k + 1) % n
+            if (len(seen) <= w) {
+                for z in len(seen)..w + 1 {
+                    seen.push(0)
+                }
+            }
+            if (seen[w] == 0) {
+                seen[w] = 1
+                q.push(w)
+            }
+        }
+    }
+    return len(q) * 100000 + len(seen)
+}
+
+fun values(n: int): float {
+    [P] ps = []
+    for i in 0..n {
+        ps.push(P { a: i as int32, b: i * 0.5 })
+        ps[i].b = ps[i].b + (len(ps) as float)
+    }
+    var t = 0.0
+    for p in ps {
+        t += p.b + (p.a as float)
+    }
+    return t
+}
+
+fun words(n: int): string {
+    [string] ws = []
+    [string] other = []
+    for i in 0..n {
+        ws.push("w${i % 7}")
+        if (i % 3 == 0) {
+            other.push(ws[len(ws) - 1] + "!")
+        }
+    }
+    return "${len(ws)} ${len(other)} ${ws[n - 1]} ${other[len(other) - 1]}"
+}
+
+fun bytes(n: int): int {
+    [uint8] b = []
+    for i in 0..n {
+        b.push((i % 251) as uint8)
+        b.push((len(b) % 256) as uint8)
+    }
+    var s = 0
+    for x in b {
+        s += x as int
+    }
+    return s + len(b)
+}
+
+fun zero(n: int): int {
+    [int] xs = []
+    for i in 0..n {
+        xs.push(i)
+    }
+    return len(xs)
+}
+
+fun main() {
+    print(aliased(50))
+    var s = stops(1000)
+    print("${len(s)} ${s[999]}")
+    print(nested(5000))
+    print(values(3000))
+    print(words(2000))
+    print(bytes(100000))
+    print(zero(0))
+    print(zero(-5))
+}

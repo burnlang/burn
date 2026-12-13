@@ -112,6 +112,12 @@ priv const X_FCMPSET = 38
 priv const X_FCBR = 39
 /** `a` = the address of the elements of the array in `b`. */
 priv const X_ARRDATA = 40
+/**
+ * Like `X_VPUSH`, onto the array in `b` whose element address, length and capacity are kept in `c`, `n` and `k`
+ * through a loop: the element is written at the length, which then goes up; growing the array stores the length,
+ * calls the runtime and loads the other two again.
+ */
+priv const X_PPUSH = 41
 
 priv const B_ADD = 1
 priv const B_SUB = 2
@@ -286,6 +292,11 @@ def struct RxLower(c: Checker, f: HFunc) {
     [int] pinV = []
     [int] pinPtr = []
     [int] pinLen = []
+    [int] pushV = []
+    [int] pinPushes = []
+    [int] pushCap = []
+    [int] newArrSets = []
+    [bool] notFresh = []
     [bool] notNonNeg = []
     [bool] isF = []
     [bool] isS = []
@@ -309,6 +320,8 @@ def struct RxLower(c: Checker, f: HFunc) {
             constVal.push(0)
             tempUse.push(false)
             oneSet.push(null)
+            newArrSets.push(0)
+            notFresh.push(i < f.params)
         }
         for i in 0..len(f.locals) {
             if (floatTy(f.locals[i])) {
@@ -469,6 +482,11 @@ def struct RxLower(c: Checker, f: HFunc) {
             nestedSets = true
         }
         if (k is HKind.SetLocal && k.slot < len(sets)) {
+            if (k.value.kind is HKind.NewArray) {
+                newArrSets[k.slot] += 1
+            } else if (!(k.value.kind is HKind.Null)) {
+                notFresh[k.slot] = true
+            }
             sets[k.slot] += 1
             if (!countsUp(k.slot, k.value)) {
                 notNonNeg[k.slot] = true
@@ -779,6 +797,17 @@ def struct RxLower(c: Checker, f: HFunc) {
                 }
             }
         }
+        if (op == X_VPUSH && len(pushV) > 0) {
+            var qi = indexOf(pushV, x.b)
+            if (qi >= 0) {
+                var pi = indexOf(pinV, x.b)
+                x.op = X_PPUSH
+                x.c = pinPtr[pi]
+                x.n = pinLen[pi]
+                x.k = pushCap[qi]
+                op = X_PPUSH
+            }
+        }
         if ((op == X_LOAD || op == X_STORE) && x.c >= 0 && x.s == "" && len(pinV) > 0) {
             var pi = indexOf(pinV, x.b)
             if (pi >= 0) {
@@ -787,7 +816,7 @@ def struct RxLower(c: Checker, f: HFunc) {
                 x.s = "p"
             }
         }
-        if (len(fwdKeys) > 0 && (op == X_LABEL || op == X_CALL && !readOnlyFn(x.d) || op == X_RT || op == X_VPUSH || op == X_NEWARR || op == X_NEWSTRUCT || op == X_STORE && !refStore || op == X_FSTORE || op == X_RELEASE)) {
+        if (len(fwdKeys) > 0 && (op == X_LABEL || op == X_CALL && !readOnlyFn(x.d) || op == X_RT || op == X_VPUSH || op == X_PPUSH || op == X_NEWARR || op == X_NEWSTRUCT || op == X_STORE && !refStore || op == X_FSTORE || op == X_RELEASE)) {
             clearFwd()
         }
         code.push(x)
@@ -1540,6 +1569,11 @@ def struct RxLower(c: Checker, f: HFunc) {
         if (k is HKind.ArrLen) {
             var a = expr(k.value)
             var pi = indexOf(pinV, a)
+            if (pi >= 0 && indexOf(pushV, a) >= 0) {
+                var lc = newV()
+                mov(lc, pinLen[pi])
+                return lc
+            }
             if (pi >= 0) {
                 return pinLen[pi]
             }
@@ -2397,9 +2431,10 @@ def struct RxLower(c: Checker, f: HFunc) {
      * Before a loop that cannot change where the elements of an array local are or how many there are (it calls no
      * function and pushes nothing), loads both once: element accesses in the loop then use them (see `put`).
      */
-    fun pinArrays(s: HStmt.Loop) {
+    fun pinArrays(s: HStmt.Loop, pushSlots: [int]) {
         [int] cands = []
         [int] set = []
+        pinPushes = pushSlots
         var safe = true
         var c0 = s.cond
         if (c0 != null) {
@@ -2408,6 +2443,7 @@ def struct RxLower(c: Checker, f: HFunc) {
         if (safe) {
             safe = scanPinStmts(s.body, cands, set) && scanPinStmts(s.step, cands, set)
         }
+        pinPushes = []
         if (!safe) {
             return
         }
@@ -2454,6 +2490,114 @@ def struct RxLower(c: Checker, f: HFunc) {
         return true
     }
 
+    /**
+     * The array locals that loop `s` pushes onto and that can keep their element address, length and capacity in
+     * registers through it: the loop calls nothing, returns nowhere, releases nothing and changes arrays only by
+     * pushing onto locals it does not set; every other array it reaches with the type of one it pushes onto is
+     * through a local, and that and the pushed one both only ever hold an array made in this function (`[...]`),
+     * so they are different arrays.
+     */
+    fun pushPins(s: HStmt.Loop): [int] {
+        [int] pushed = []
+        [HExpr] bases = []
+        var safe = true
+        var c0 = s.cond
+        if (c0 != null) {
+            safe = pushScan(c0, pushed, bases)
+        }
+        safe = safe && pushStmts(s.body, pushed, bases) && pushStmts(s.step, pushed, bases)
+        if (!safe || len(pushed) == 0) {
+            return []
+        }
+        for slot in pushed {
+            if (slot >= len(localV) || isF[localV[slot]] || c0 != null && setsLocals(c0, slot) || listSets(s.body, slot) || listSets(s.step, slot)) {
+                return []
+            }
+        }
+        for b in bases {
+            var bk = b.kind
+            for slot in pushed {
+                if (b.ty != f.locals[slot]) {
+                    continue
+                }
+                if (!(bk is HKind.Local)) {
+                    return []
+                }
+                if (bk.slot != slot && (!fresh(bk.slot) || !fresh(slot))) {
+                    return []
+                }
+            }
+        }
+        return pushed
+    }
+
+    /** Whether local `slot` only ever holds an array made in this function, or null. */
+    fun fresh(slot: int): bool {
+        return slot < len(newArrSets) && newArrSets[slot] == 1 && !notFresh[slot]
+    }
+
+    fun pushStmts(l: [HStmt], pushed: [int], bases: [HExpr]): bool {
+        for st in l {
+            if (st is HStmt.Return || st is HStmt.Asm) {
+                return false
+            }
+            for xI in 0..nExprs(st) {
+                if (!pushScan(exprAt(st, xI), pushed, bases)) {
+                    return false
+                }
+            }
+            for subI in 0..nSubs(st) {
+                if (!pushStmts(subAt(st, subI), pushed, bases)) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    fun pushScan(x: HExpr, pushed: [int], bases: [HExpr]): bool {
+        var k = x.kind
+        if (k is HKind.Call || k is HKind.CallIndirect || k is HKind.CallIface || k is HKind.Spawn || k is HKind.Release) {
+            return false
+        }
+        if (k is HKind.Index) {
+            bases.push(k.obj)
+        } else if (k is HKind.SetIndex) {
+            bases.push(k.obj)
+        } else if (k is HKind.ArrLen) {
+            bases.push(k.value)
+        } else if (k is HKind.Rt) {
+            var nm = k.name
+            if (nm == "ArrPush" && len(k.args) == 2) {
+                var ak = k.args[0].kind
+                if (!(ak is HKind.Local)) {
+                    return false
+                }
+                if (!contains(pushed, ak.slot)) {
+                    pushed.push(ak.slot)
+                }
+                bases.push(k.args[0])
+            } else if (nm == "ValueGet" || nm == "ValueSet" || nm == "RefGet" || nm == "RefSet" || nm == "ValueRef") {
+                bases.push(k.args[0])
+            } else {
+                for a in k.args {
+                    if (c.types.kindOf(a.ty) is Ty.Array) {
+                        return false
+                    }
+                }
+            }
+        }
+        if (k is HKind.Seq && !pushStmts(k.stmts, pushed, bases)) {
+            return false
+        }
+        for i in 0..kidCount(x) {
+            if (!pushScan(kidAt(x, i), pushed, bases)) {
+                return false
+            }
+        }
+        return true
+    }
+
     /** Collects the array locals `x` reads elements of, and the locals it sets; false when it may move elements. */
     fun scanPins(x: HExpr, cands: [int], set: [int]): bool {
         var k = x.kind
@@ -2473,6 +2617,8 @@ def struct RxLower(c: Checker, f: HFunc) {
         } else if (k is HKind.Rt) {
             var nm = k.name
             if (nm == "ValueGet" || nm == "ValueSet" || nm == "RefGet" || nm == "RefSet") {
+                base = k.args[0]
+            } else if (nm == "ArrPush" && len(k.args) == 2 && k.args[0].kind is HKind.Local && contains(pinPushes, (k.args[0].kind as HKind.Local).slot)) {
                 base = k.args[0]
             } else if (nm != "ValueRef") {
                 for a in k.args {
@@ -2885,7 +3031,37 @@ def struct RxLower(c: Checker, f: HFunc) {
             var before = outer
             var beforeAt = outerAt
             var pinned = len(pinV)
-            pinArrays(s)
+            var pushed = len(pushV)
+            var pushSlots = pushPins(s)
+            for slot in pushSlots {
+                var av = localV[slot]
+                if (indexOf(pinV, av) >= 0) {
+                    continue
+                }
+                var pd = newV()
+                var dx = ins(X_ARRDATA)
+                dx.a = pd
+                dx.b = av
+                put(dx)
+                var pl = newV()
+                var lx = ins(X_ARRLEN)
+                lx.a = pl
+                lx.b = av
+                put(lx)
+                var pc = newV()
+                var cx = ins(X_FLOAD)
+                cx.a = pc
+                cx.b = av
+                cx.v = 24
+                cx.e = -1
+                put(cx)
+                pinV.push(av)
+                pinPtr.push(pd)
+                pinLen.push(pl)
+                pushV.push(av)
+                pushCap.push(pc)
+            }
+            pinArrays(s, pushSlots)
             var top = label()
             var cont = label()
             var end = label()
@@ -2900,7 +3076,7 @@ def struct RxLower(c: Checker, f: HFunc) {
                 promoting = false
             }
             var back = end
-            var stores = false
+            var stores = len(pushV) > pushed
             for j in kept..len(prA) {
                 stores = stores || prSet[j]
             }
@@ -2938,6 +3114,14 @@ def struct RxLower(c: Checker, f: HFunc) {
                     }
                 }
                 promoting = false
+                for j in pushed..len(pushV) {
+                    var wl = ins(X_FSTORE)
+                    wl.a = pinLen[indexOf(pinV, pushV[j])]
+                    wl.b = pushV[j]
+                    wl.v = 16
+                    wl.e = -1
+                    put(wl)
+                }
             }
             while (len(prA) > kept) {
                 pop(prA)
@@ -2955,6 +3139,10 @@ def struct RxLower(c: Checker, f: HFunc) {
                 pop(pinV)
                 pop(pinPtr)
                 pop(pinLen)
+            }
+            while (len(pushV) > pushed) {
+                pop(pushV)
+                pop(pushCap)
             }
         } else if (s is HStmt.Return) {
             var v = s.value
@@ -2999,6 +3187,9 @@ priv fun nUses(x: RxIns): int {
     if (op == X_VPUSH) {
         return 1 + nArgs(x)
     }
+    if (op == X_PPUSH) {
+        return 4 + nArgs(x)
+    }
     return 0
 }
 
@@ -3025,6 +3216,21 @@ priv fun useAt(x: RxIns, k: int): int {
             return x.b
         }
         return argV(x, k - 1)
+    }
+    if (op == X_PPUSH) {
+        if (k == 0) {
+            return x.b
+        }
+        if (k == 1) {
+            return x.c
+        }
+        if (k == 2) {
+            return x.n
+        }
+        if (k == 3) {
+            return x.k
+        }
+        return argV(x, k - 4)
     }
     if (k == 0) {
         return x.b
@@ -3278,7 +3484,7 @@ priv fun coalesce(code: [RxIns], nv: int): [RxIns] {
         var j = i + 1
         while (j < len(code) && j < i + 8) {
             var y = code[j]
-            if (y.op == X_LABEL || y.op == X_JMP || y.op == X_CBR || y.op == X_BRZ || y.op == X_FCBR || y.op == X_RET || y.op == X_CALL || y.op == X_RT) {
+            if (y.op == X_LABEL || y.op == X_JMP || y.op == X_CBR || y.op == X_BRZ || y.op == X_FCBR || y.op == X_RET || y.op == X_CALL || y.op == X_RT || y.op == X_PPUSH) {
                 break
             }
             if (y.b == m.a || y.c == m.a) {
@@ -3450,7 +3656,7 @@ priv fun roExpr(x: HExpr): bool {
 }
 
 priv fun breaksElems(op: int): bool {
-    return op == X_LABEL || op == X_CALL || op == X_VPUSH || op == X_RT || op == X_NEWARR || op == X_NEWSTRUCT || op == X_RELEASE
+    return op == X_LABEL || op == X_CALL || op == X_VPUSH || op == X_PPUSH || op == X_RT || op == X_NEWARR || op == X_NEWSTRUCT || op == X_RELEASE
 }
 
 priv def type RxCse {
@@ -4612,6 +4818,8 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
             movTo(loc(x.a), "rax")
         } else if (op == X_VPUSH) {
             vpush(x)
+        } else if (op == X_PPUSH) {
+            ppush(x)
         } else if (op == X_ELEM) {
             elem(x)
         } else if (op == X_ADDR) {
@@ -5937,6 +6145,63 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
         movTo(d, r)
     }
 
+    fun ppush(x: RxIns) {
+        var retry = coldLabel()
+        var slow = coldLabel()
+        out += "${retry}:\n"
+        var ln = loc(x.n)
+        var lr = inReg(x.n, "rcx")
+        e("cmp ${lr}, ${loc(x.k)}")
+        e("jae ${slow}")
+        var dr = inReg(x.c, "rdx")
+        if (x.w == 8 || x.w == 4 || x.w == 2 || x.w == 1) {
+            e("lea rdx, [${dr} + ${lr}*${x.w}]")
+        } else {
+            e("imul rax, ${lr}, ${x.w}")
+            e("lea rdx, [${dr} + rax]")
+        }
+        for i in 0..nArgs(x) {
+            var m = "[rdx + ${argAt(x, i)}]"
+            if (argV(x, i) < 0) {
+                var v = argImm(x, i)
+                var code = argCode(x, i)
+                if (code < 0) {
+                    e("mov qword ptr ${m}, ${v}")
+                } else if (code == I8 || code == U8) {
+                    e("mov byte ptr ${m}, ${v & 255}")
+                } else if (code == I16 || code == U16) {
+                    e("mov word ptr ${m}, ${v & 65535}")
+                } else {
+                    e("mov dword ptr ${m}, ${v}")
+                }
+            } else {
+                storeVal(m, argCode(x, i), argV(x, i), "rcx")
+            }
+        }
+        if (isReg(ln)) {
+            e("inc ${ln}")
+        } else {
+            e("inc qword ptr ${ln}")
+        }
+        keepRegs(true)
+        var a = loc(x.b)
+        var dl = loc(x.c)
+        var cl = loc(x.k)
+        var piece = "${slow}:\n${keepSave}    mov rax, ${a}\n    mov rcx, ${ln}\n    mov qword ptr [rax + 16], rcx\n    inc rcx\n    call burn_cs_ArrReserve\n${keepRestore}    mov rax, ${a}\n"
+        if (isReg(dl)) {
+            piece += "    mov ${dl}, qword ptr [rax + 32]\n"
+        } else {
+            piece += "    mov rcx, qword ptr [rax + 32]\n    mov ${dl}, rcx\n"
+        }
+        if (isReg(cl)) {
+            piece += "    mov ${cl}, qword ptr [rax + 24]\n"
+        } else {
+            piece += "    mov rcx, qword ptr [rax + 24]\n    mov ${cl}, rcx\n"
+        }
+        piece += "    jmp ${retry}\n"
+        cold += piece
+    }
+
     fun vpush(x: RxIns) {
         var retry = coldLabel()
         var slow = coldLabel()
@@ -6067,7 +6332,7 @@ pub fun rxFunction(c: Checker, f: HFunc, fid: int, t: AsmTarget, symbols: {strin
     }
     x.emit(f.name)
     for ins in lw.code {
-        if (ins.op == X_VPUSH) {
+        if (ins.op == X_VPUSH || ins.op == X_PPUSH) {
             stubs["ArrReserve"] = true
         }
     }
