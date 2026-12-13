@@ -492,7 +492,7 @@ fun completeInstance(c: Checker, p: PendingInstance): void {
         }
         if (c.structsReady) {
             checkRecordConformance(c, p.record)
-            if (rec.ctor != null) {
+            if (rec.ctor != null && c.ctorsReady) {
                 buildCtor(c, p.record)
             }
         }
@@ -608,12 +608,13 @@ fun finishChecking(c: Checker) {
         checkRecordConformance(c, ri)
     }
     checkMixins(c)
-    buildCtors(c)
     c.structsReady = true
     completeInstances(c)
     for mi in c.loaded.order {
         checkInit(c, mi)
     }
+    c.ctorsReady = true
+    buildCtors(c)
     var i = 0
     while (i < len(c.funcs)) {
         if (c.funcs[i].state == FnState.Pending && !deferred(c, i)) {
