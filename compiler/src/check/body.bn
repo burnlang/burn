@@ -196,7 +196,7 @@ fun checkFuncInner(c: Checker, fid: int) {
     }
     for i in 0..nparams {
         var pname = c.funcs[fid].params[i].name
-        if (pname != "self" && has(c.ctx().cellNames, pname)) {
+        if (pname != "self" && needsCell(c, pname, c.ctx().locals[i])) {
             var pt = c.ctx().locals[i]
             var ct = makeCellLocal(c, i)
             var cell = hexpr(HKind.NewStruct(ct, [local(i, pt)]), ct)

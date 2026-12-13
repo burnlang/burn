@@ -397,12 +397,15 @@ pub def static struct Math {
      *
      * @param base the number
      * @param exponent the power, `0` or more
-     * @return `base` multiplied by itself `exponent` times; a runtime error if the result does not fit in an `int`
+     * @return `base` multiplied by itself `exponent` times; a runtime error if the result does not fit in an `int` or `exponent` is negative
      * @since 26.1
      * @example
      *     Math.powInt(3, 4)  // 81
      */
     static fun powInt(base: int, exponent: int): int {
+        if (exponent < 0) {
+            panic("Math.powInt: negative exponent ${exponent}")
+        }
         var result = 1
         var b = base
         var e = exponent

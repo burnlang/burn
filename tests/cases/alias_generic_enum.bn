@@ -1,0 +1,29 @@
+import "../modules/shapes.bn" as L
+
+def struct Circle(r: int) : L.Shape("circle") {}
+
+var limit = 10
+var check = fun(x: int): bool {
+    return x < limit
+}
+var answer = check(3)
+
+fun show(m: L.Maybe<int>): string {
+    if (m is L.Maybe.Some) {
+        return "some ${m.value}"
+    }
+    return "nothing"
+}
+
+print(new Circle(2).describe())
+print(answer)
+print(show(L.Maybe.Some(4)))
+print(show(L.Maybe.Nothing))
+fun viaMatch(m: L.Maybe<string>): string {
+    return match m {
+        L.Maybe.Some(v) => "got ${v}",
+        L.Maybe.Nothing => "none"
+    }
+}
+print(viaMatch(L.Maybe.Some("x")))
+print(viaMatch(L.Maybe.Nothing))

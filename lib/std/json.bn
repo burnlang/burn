@@ -1,3 +1,5 @@
+import "std/exception"
+
 /**
  * Helpers to read and write JSON.
  *
@@ -13,7 +15,7 @@ pub def static struct JSON {
      *
      * @param text the JSON text
      * @return the parsed value
-     * @throws when the text is not valid JSON
+     * @throws JsonError when the text is not valid JSON; it can be caught with `try`
      * @see JSON.stringify
      * @since 26.1
      * @example
@@ -21,6 +23,10 @@ pub def static struct JSON {
      *     JSON.get(data, "name")  // "Ada"
      */
     static fun parse(text: string): any {
+        var problem = jsonProblem(text)
+        if (problem != null) {
+            throw problem
+        }
         return parseJSON(text)
     }
 
@@ -99,4 +105,244 @@ pub def static struct JSON {
     static fun isArray(value: any): bool {
         return value is [any]
     }
+}
+
+/**
+ * Thrown by `JSON.parse` when the text is not valid JSON.
+ *
+ * @since 26.1
+ * @example
+ *     try {
+ *         JSON.parse("{\"a\": }")
+ *     } catch (e: JsonError) {
+ *         print(e.offset)  // 6
+ *     }
+ */
+pub def struct JsonError(message: string, offset: int) : Exception(message) {}
+
+priv def struct JsonScan(b: [uint8]) {
+    int at = 0
+    string problem = ""
+}
+
+priv fun jsonProblem(text: string): JsonError? {
+    var s = new JsonScan(bytes(text))
+    jsonSpace(s)
+    if (jsonValue(s, 0)) {
+        jsonSpace(s)
+        if (s.at < len(s.b)) {
+            s.problem = "trailing characters"
+        }
+    }
+    if (s.problem == "") {
+        return null
+    }
+    return new JsonError("invalid JSON: ${s.problem} at offset ${s.at}", s.at)
+}
+
+priv fun jsonSpace(s: JsonScan): void {
+    var n = len(s.b)
+    while (s.at < n) {
+        var c = s.b[s.at]
+        if (c != 32 && c != 10 && c != 13 && c != 9) {
+            return
+        }
+        s.at += 1
+    }
+}
+
+priv fun jsonFail(s: JsonScan, problem: string): bool {
+    s.problem = problem
+    return false
+}
+
+priv fun jsonWord(s: JsonScan, word: string): bool {
+    var w = bytes(word)
+    if (s.at + len(w) > len(s.b)) {
+        return jsonFail(s, "unexpected end")
+    }
+    for i in 0..len(w) {
+        if (s.b[s.at + i] != w[i]) {
+            return jsonFail(s, "unexpected character")
+        }
+    }
+    s.at += len(w)
+    return true
+}
+
+priv fun jsonDigit(c: uint8): bool {
+    return c >= 48 && c <= 57
+}
+
+priv fun jsonDigits(s: JsonScan): bool {
+    var start = s.at
+    while (s.at < len(s.b) && jsonDigit(s.b[s.at])) {
+        s.at += 1
+    }
+    if (s.at == start) {
+        return jsonFail(s, "invalid number")
+    }
+    return true
+}
+
+priv fun jsonNumber(s: JsonScan): bool {
+    var n = len(s.b)
+    if (s.b[s.at] == 45) {
+        s.at += 1
+    }
+    if (s.at < n && s.b[s.at] == 48) {
+        s.at += 1
+        if (s.at < n && jsonDigit(s.b[s.at])) {
+            return jsonFail(s, "invalid number")
+        }
+    } else if (!jsonDigits(s)) {
+        return false
+    }
+    if (s.at < n && s.b[s.at] == 46) {
+        s.at += 1
+        if (!jsonDigits(s)) {
+            return false
+        }
+    }
+    if (s.at < n && (s.b[s.at] == 101 || s.b[s.at] == 69)) {
+        s.at += 1
+        if (s.at < n && (s.b[s.at] == 43 || s.b[s.at] == 45)) {
+            s.at += 1
+        }
+        if (!jsonDigits(s)) {
+            return false
+        }
+    }
+    return true
+}
+
+priv fun jsonHex(s: JsonScan): int {
+    if (s.at + 4 > len(s.b)) {
+        jsonFail(s, "unexpected end")
+        return -1
+    }
+    var v = 0
+    for i in 0..4 {
+        var c = toInt(s.b[s.at + i])
+        var d = -1
+        if (c >= 48 && c <= 57) {
+            d = c - 48
+        } else if (c >= 97 && c <= 102) {
+            d = c - 87
+        } else if (c >= 65 && c <= 70) {
+            d = c - 55
+        }
+        if (d < 0) {
+            jsonFail(s, "invalid escape")
+            return -1
+        }
+        v = v * 16 + d
+    }
+    s.at += 4
+    return v
+}
+
+priv fun jsonString(s: JsonScan): bool {
+    var n = len(s.b)
+    s.at += 1
+    while (s.at < n) {
+        var c = s.b[s.at]
+        if (c == 34) {
+            s.at += 1
+            return true
+        }
+        if (c < 32) {
+            return jsonFail(s, "control character in string")
+        }
+        if (c != 92) {
+            s.at += 1
+            continue
+        }
+        s.at += 1
+        if (s.at >= n) {
+            break
+        }
+        var e = s.b[s.at]
+        if (e == 117) {
+            s.at += 1
+            if (jsonHex(s) < 0) {
+                return false
+            }
+        } else if (e == 34 || e == 92 || e == 47 || e == 98 || e == 102 || e == 110 || e == 114 || e == 116) {
+            s.at += 1
+        } else {
+            return jsonFail(s, "invalid escape")
+        }
+    }
+    return jsonFail(s, "unterminated string")
+}
+
+priv fun jsonValue(s: JsonScan, depth: int): bool {
+    if (depth > 10000) {
+        return jsonFail(s, "nested too deeply")
+    }
+    if (s.at >= len(s.b)) {
+        return jsonFail(s, "unexpected end")
+    }
+    var c = s.b[s.at]
+    if (c == 123 || c == 91) {
+        var close: uint8 = 93
+        if (c == 123) {
+            close = 125
+        }
+        s.at += 1
+        jsonSpace(s)
+        if (s.at < len(s.b) && s.b[s.at] == close) {
+            s.at += 1
+            return true
+        }
+        while (true) {
+            if (c == 123) {
+                if (s.at >= len(s.b) || s.b[s.at] != 34) {
+                    return jsonFail(s, "expected a string key")
+                }
+                if (!jsonString(s)) {
+                    return false
+                }
+                jsonSpace(s)
+                if (s.at >= len(s.b) || s.b[s.at] != 58) {
+                    return jsonFail(s, "expected `:`")
+                }
+                s.at += 1
+                jsonSpace(s)
+            }
+            if (!jsonValue(s, depth + 1)) {
+                return false
+            }
+            jsonSpace(s)
+            if (s.at >= len(s.b)) {
+                return jsonFail(s, "unexpected end")
+            }
+            if (s.b[s.at] == close) {
+                s.at += 1
+                return true
+            }
+            if (s.b[s.at] != 44) {
+                return jsonFail(s, "expected `,`")
+            }
+            s.at += 1
+            jsonSpace(s)
+        }
+    }
+    if (c == 34) {
+        return jsonString(s)
+    }
+    if (c == 116) {
+        return jsonWord(s, "true")
+    }
+    if (c == 102) {
+        return jsonWord(s, "false")
+    }
+    if (c == 110) {
+        return jsonWord(s, "null")
+    }
+    if (c == 45 || jsonDigit(c)) {
+        return jsonNumber(s)
+    }
+    return jsonFail(s, "unexpected character")
 }

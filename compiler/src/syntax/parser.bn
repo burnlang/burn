@@ -1068,9 +1068,15 @@ def struct Parser(toks: [Token]) {
     }
 
     fun superRef(what: string): SuperRef? {
-        var s = ident(what)
-        if (s == null) {
+        var first = ident(what)
+        if (first == null) {
             return null
+        }
+        var s = first
+        while (at(Kind.Dot) && !peek().nl && peekAt(1).kind == Kind.Ident) {
+            advance()
+            var part = advance()
+            s = Ident { name: s.name + "." + part.text, span: Span { start: s.span.start, end: part.end } }
         }
         [TypeExpr] targs = []
         if (at(Kind.Lt) && !peek().nl) {

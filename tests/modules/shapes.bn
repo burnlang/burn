@@ -1,0 +1,10 @@
+pub def struct Shape(name: string) {
+    fun describe(): string {
+        return "shape ${self.name}"
+    }
+}
+
+pub def enum Maybe<T> {
+    Some(value: T),
+    Nothing
+}

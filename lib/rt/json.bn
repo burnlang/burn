@@ -106,13 +106,17 @@ unsafe fun stringAt(st: int): int {
             cFree(b)
             return s
         }
+        if (c < 32) {
+            setPos(st, pos(st) - 1)
+            fail(st, "control character in string")
+        }
         if (c != 92) {
             var data = ld64(st + P_DATA)
             var n = ld64(st + P_LEN)
             var end = pos(st)
             while (end < n) {
                 var x = ld8(data + end)
-                if (x == 34 || x == 92) {
+                if (x == 34 || x == 92 || x < 32) {
                     break
                 }
                 end += 1
@@ -138,17 +142,25 @@ unsafe fun stringAt(st: int): int {
             bufAdd(b, byteCell(12), 1)
         } else if (e == 117) {
             var cp = hex4(st)
-            if (cp >= 55296 && cp < 56320 && pos(st) + 2 <= ld64(st + P_LEN) && peek(st) == 92 && ld8(ld64(st + P_DATA) + pos(st) + 1) == 117) {
-                setPos(st, pos(st) + 2)
+            if (cp >= 55296 && cp < 56320 && pos(st) + 6 <= ld64(st + P_LEN) && peek(st) == 92 && ld8(ld64(st + P_DATA) + pos(st) + 1) == 117) {
+                var back = pos(st)
+                setPos(st, back + 2)
                 var lo = hex4(st)
-                cp = 65536 + ((cp - 55296) << 10) + ((lo - 56320) & 1023)
+                if (lo >= 56320 && lo < 57344) {
+                    cp = 65536 + ((cp - 55296) << 10) + (lo - 56320)
+                } else {
+                    setPos(st, back)
+                }
             }
             if (cp >= 55296 && cp < 57344 || cp > 1114111) {
                 cp = 65533
             }
             bufAddCode(b, cp)
-        } else {
+        } else if (e == 34 || e == 92 || e == 47) {
             bufAdd(b, byteCell(e), 1)
+        } else {
+            setPos(st, pos(st) - 2)
+            fail(st, "invalid escape")
         }
     }
     fail(st, "unterminated string")
@@ -182,6 +194,10 @@ unsafe fun numberAt(st: int): int {
             break
         }
     }
+    if (!numberSyntax(ld64(st + P_DATA) + start, pos(st) - start)) {
+        setPos(st, start)
+        fail(st, "invalid number")
+    }
     var t = rawText(ld64(st + P_DATA) + start, pos(st) - start)
     if (!isFloat) {
         var v = parseI64(t, 10)
@@ -193,6 +209,50 @@ unsafe fun numberAt(st: int): int {
         fail(st, "invalid number")
     }
     return boxRaw(4, floatBits(parseF64(t)))
+}
+
+/** Whether the `n` bytes at `p` are a JSON number: `-`, then `0` or digits without a leading zero, a fraction and an exponent. */
+unsafe fun numberSyntax(p: int, n: int): bool {
+    var i = 0
+    if (i < n && ld8(p + i) == 45) {
+        i += 1
+    }
+    if (i >= n || !isDigitByte(ld8(p + i))) {
+        return false
+    }
+    if (ld8(p + i) == 48) {
+        i += 1
+    } else {
+        while (i < n && isDigitByte(ld8(p + i))) {
+            i += 1
+        }
+    }
+    if (i < n && ld8(p + i) == 46) {
+        i += 1
+        if (i >= n || !isDigitByte(ld8(p + i))) {
+            return false
+        }
+        while (i < n && isDigitByte(ld8(p + i))) {
+            i += 1
+        }
+    }
+    if (i < n && (ld8(p + i) == 101 || ld8(p + i) == 69)) {
+        i += 1
+        if (i < n && (ld8(p + i) == 43 || ld8(p + i) == 45)) {
+            i += 1
+        }
+        if (i >= n || !isDigitByte(ld8(p + i))) {
+            return false
+        }
+        while (i < n && isDigitByte(ld8(p + i))) {
+            i += 1
+        }
+    }
+    return i == n
+}
+
+unsafe fun isDigitByte(c: int): bool {
+    return c >= 48 && c <= 57
 }
 
 unsafe fun valueAt(st: int): int {

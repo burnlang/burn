@@ -126,11 +126,9 @@ pub def struct Time(hours: int, minutes: int, seconds: int, milliseconds: int) {
         if (dot >= 0) {
             main = substring(text, 0, dot)
             var frac = substring(text, dot + 1)
-            ms = toInt(frac)
-            if (len(frac) == 1) {
-                ms *= 100
-            } else if (len(frac) == 2) {
-                ms *= 10
+            ms = toInt(substring(frac + "000", 0, 3))
+            for i in 3..len(frac) {
+                toInt(charAt(frac, i))
             }
         }
         var parts = split(main, ":")
@@ -221,6 +219,10 @@ pub def struct Time(hours: int, minutes: int, seconds: int, milliseconds: int) {
      *     Time.create(9, 5, 30, 250).format()  // "09:05:30"
      */
     fun format(): string {
+        var total = self.toMilliseconds()
+        if (total < 0) {
+            return "-" + Time.fromMilliseconds(-total).format()
+        }
         return "${pad(self.hours, 2)}:${pad(self.minutes, 2)}:${pad(self.seconds, 2)}"
     }
 
@@ -234,6 +236,10 @@ pub def struct Time(hours: int, minutes: int, seconds: int, milliseconds: int) {
      *     Time.create(9, 5, 30, 7).formatWithMs()  // "09:05:30.007"
      */
     fun formatWithMs(): string {
+        var total = self.toMilliseconds()
+        if (total < 0) {
+            return "-" + Time.fromMilliseconds(-total).formatWithMs()
+        }
         return "${self.format()}.${pad(self.milliseconds, 3)}"
     }
 }

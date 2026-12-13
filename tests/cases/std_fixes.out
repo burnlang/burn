@@ -1,0 +1,30 @@
+value field through closure: 21 2
+struct value field: 3 40
+[007] [ab...] [ababx] [long] [z]
+http://a.com:8080/x -> host=a.com port=8080
+http://a.com:80:90/ -> invalid
+http://a.com:99999/ -> invalid
+http://a.com:-1/ -> invalid
+http://[::1]:8080/p -> host=[::1] port=8080
+http://a.com:/x -> host=a.com port=-1
+"a\u00e9b" -> "aéb"
+"\ud83d\ude00" -> "😀"
+1.5 -> 1.5
+2 -> 2
+1e3 -> 1000.0
+-0.25 -> -0.25
+[1,2.0] -> [1,2.0]
+"a	b" rejected at 2: invalid JSON: control character in string at offset 2
+"\q" rejected at 2: invalid JSON: invalid escape at offset 2
+01 rejected at 1: invalid JSON: invalid number at offset 1
+1. rejected at 2: invalid JSON: invalid number at offset 2
+.5 rejected at 0: invalid JSON: unexpected character at offset 0
+1e rejected at 2: invalid JSON: invalid number at offset 2
+- rejected at 1: invalid JSON: invalid number at offset 1
++1 rejected at 0: invalid JSON: unexpected character at offset 0
+1.0 MB
+1.5 KB
+1023 B
+81
+0005-03-07
+2024-12-31

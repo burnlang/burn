@@ -80,10 +80,21 @@ pub fun parseUrl(text: string): Url? {
         host = substring(rest, 0, colonAt)
         var portText = substring(rest, colonAt + 1, len(rest))
         if (len(portText) > 0) {
-            if (!isInt(portText)) {
+            if (len(portText) > 5) {
                 return null
             }
+            for d in portText {
+                if (d < "0" || d > "9") {
+                    return null
+                }
+            }
             port = parseInt(portText)
+            if (port > 65535) {
+                return null
+            }
+        }
+        if (!startsWith(host, "[") && indexOf(host, ":") >= 0) {
+            return null
         }
     }
     return Url { scheme: scheme, user: user, host: lower(host), port: port, path: path, query: query, fragment: fragment }

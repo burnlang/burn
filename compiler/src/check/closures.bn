@@ -1,12 +1,14 @@
 import "../syntax/ast.bn"
 import "body.bn"
 import "check.bn"
+import "expr.bn"
 import "hir.bn"
 import "types.bn"
 
 def type Names {
     {string: bool} inLambda
     {string: bool} assigned
+    {string: bool} fieldAssigned = {}
 }
 
 fun walkBlock(b: [Stmt], depth: int, n: Names): void {
@@ -146,6 +148,16 @@ fun walk(e: Expr, depth: int, n: Names): void {
         var tk = k.target.kind
         if (tk is ExprKind.Ident) {
             n.assigned[tk.name] = true
+        } else if (tk is ExprKind.Field) {
+            var root = tk.obj
+            var rk = root.kind
+            while (rk is ExprKind.Field) {
+                root = rk.obj
+                rk = root.kind
+            }
+            if (rk is ExprKind.Ident) {
+                n.fieldAssigned[rk.name] = true
+            }
         }
         walk(k.target, depth, n)
         walk(k.value, depth, n)
@@ -203,7 +215,11 @@ fun walk(e: Expr, depth: int, n: Names): void {
     }
 }
 
-/** The local variables that a lambda uses and that are assigned somewhere, so they must live in a cell. */
+/**
+ * The local variables that a lambda uses and that are assigned somewhere, so they must live in a cell: `true` for
+ * one assigned as a whole, `false` for one only assigned field by field, which needs a cell only when it is a
+ * `def value` (see `needsCell`).
+ */
 pub fun cellNames(body: [Stmt]): {string: bool} {
     var n = Names { inLambda: {}, assigned: {} }
     walkBlock(body, 0, n)
@@ -211,9 +227,20 @@ pub fun cellNames(body: [Stmt]): {string: bool} {
     for name in keys(n.inLambda) {
         if (has(n.assigned, name)) {
             out[name] = true
+        } else if (has(n.fieldAssigned, name)) {
+            out[name] = false
         }
     }
     return out
+}
+
+/** Whether the local variable `name` of type `t` must live in a cell because a lambda uses it and it is assigned. */
+pub fun needsCell(c: Checker, name: string, t: int): bool {
+    var v = c.ctx().cellNames[name]
+    if (v == null) {
+        return false
+    }
+    return v || isValueTy(c, t)
 }
 
 fun rewriteAll(xs: [HExpr], cells: {int: int}): [HExpr] {
