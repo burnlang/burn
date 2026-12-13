@@ -923,6 +923,9 @@ pub fun upperCode(c: int): int {
     if (c == 255) {
         return 376
     }
+    if (c == 305) {
+        return 73
+    }
     if (c >= 256 && c <= 311 && c % 2 == 1) {
         return c - 1
     }
@@ -978,6 +981,9 @@ pub fun lowerCode(c: int): int {
     }
     if (c == 376) {
         return 255
+    }
+    if (c == 304) {
+        return 105
     }
     if (c >= 256 && c <= 311 && c % 2 == 0) {
         return c + 1

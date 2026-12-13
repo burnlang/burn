@@ -1,0 +1,17 @@
+import "std/log"
+import "std/fs"
+import "std/cli"
+print(Log.enabled("off"), Log.enabled("error"), Log.enabled("debug"), Files.makeDir(""), Files.remove(""))
+var cli = new Cli("t", "T.")
+cli.flag("human", "h", "human sizes")
+var a = cli.tryParse(["-h"])
+print(a.flag("human"), a.helpWanted)
+var b = cli.tryParse(["--help"])
+print(b.helpWanted)
+var c2 = new Cli("ls2", "Lists files.")
+c2.flag("long", "l", "use a long listing format")
+c2.flag("human-readable", "h", "print sizes like 1K")
+c2.option("color", "c", "when to color", "auto")
+print(c2.help())
+var d = c2.tryParse(["-lh", "--color=never"])
+print(d.flag("long"), d.flag("human-readable"), d.option("color"))

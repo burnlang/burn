@@ -1,0 +1,7 @@
+after drop
+main ends
+runtime error: uncaught exception Exception in an async task that nothing awaited: boom 1
+ --> tests/cases/async_unawaited_late.bn:3:5
+  |
+3 |     throw new Exception("boom ${n}")
+  |     ^

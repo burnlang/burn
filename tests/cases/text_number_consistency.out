@@ -1,0 +1,29 @@
+[0x10] isInt=false isNumber=false
+[NaN] isInt=false isNumber=true
+[inf] isInt=false isNumber=true
+[-inf] isInt=false isNumber=true
+[Infinity] isInt=false isNumber=true
+[1e3] isInt=false isNumber=true
+[ 12] isInt=true isNumber=true
+[12 ] isInt=true isNumber=true
+[1_000] isInt=false isNumber=false
+[+5] isInt=true isNumber=true
+[-0] isInt=true isNumber=true
+[9223372036854775807] isInt=true isNumber=true
+[9223372036854775808] isInt=false isNumber=true
+[1.5e400] isInt=false isNumber=true
+[] isInt=false isNumber=false
+[.] isInt=false isNumber=false
+0.30000000000000004 1e21 1e-7 123456789000.0 -0.0 0.6666666666666666
+false false false true
+[é] letter=true digit=false alnum=true space=false
+[1] letter=false digit=true alnum=true space=false
+[٣] letter=false digit=false alnum=true space=false
+[ ] letter=false digit=false alnum=false space=true
+[	] letter=false digit=false alnum=false space=true
+[ß] letter=true digit=false alnum=true space=false
+[_] letter=false digit=false alnum=false space=false
+[Ⅷ] letter=false digit=false alnum=false space=false
+[ ] letter=false digit=false alnum=false space=true
+STRASSE I I istanbul àé
+["Z", "a", "b", "é", "｡", "😀"]
