@@ -2101,9 +2101,53 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             lbl(t2)
             return
         }
+        if (isJump(c, target, false)) {
+            return
+        }
         expr(c)
         e("test rax, rax")
         e("jz ${target}")
+    }
+
+    /** Whether values of type `t` may be null: all but records, interfaces and enums, which always hold an object. */
+    fun nullable(t: int): bool {
+        var k = p.checker.types.kindOf(t)
+        return !(k is Ty.Record || k is Ty.Interface || k is Ty.Enum)
+    }
+
+    /** For `x is T` with `T` a type no other type extends: jumps to `target` when the test is `when`, from the type id. */
+    fun isJump(c: HExpr, target: string, when: bool): bool {
+        var k = c.kind
+        if (!(k is HKind.Rt) || k.name != "IsType") {
+            return false
+        }
+        var to = simpleIs(p.checker, finals, k.args)
+        if (len(to) == 0) {
+            return false
+        }
+        expr(k.args[0])
+        var mayNull = nullable(k.args[0].ty)
+        if (when) {
+            if (mayNull) {
+                var skip = l()
+                e("test rax, rax")
+                e("jz ${skip}")
+                e("cmp dword ptr [rax + 4], ${to[0]}")
+                e("je ${target}")
+                lbl(skip)
+            } else {
+                e("cmp dword ptr [rax + 4], ${to[0]}")
+                e("je ${target}")
+            }
+        } else {
+            if (mayNull) {
+                e("test rax, rax")
+                e("jz ${target}")
+            }
+            e("cmp dword ptr [rax + 4], ${to[0]}")
+            e("jne ${target}")
+        }
+        return true
     }
 
     fun jumpTrue(c: HExpr, target: string): void {
@@ -2142,6 +2186,9 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             jumpFalse(k.left, f)
             jumpTrue(k.right, target)
             lbl(f)
+            return
+        }
+        if (isJump(c, target, true)) {
             return
         }
         expr(c)
@@ -4935,9 +4982,15 @@ priv def struct Gen(p: NativeProgram, t: AsmTarget) {
             if (len(to) == 0) {
                 return false
             }
+            expr(args[0])
+            if (!nullable(args[0].ty)) {
+                e("cmp dword ptr [rax + 4], ${to[0]}")
+                e("sete al")
+                e("movzx eax, al")
+                return true
+            }
             var no = l()
             var done = l()
-            expr(args[0])
             e("test rax, rax")
             e("jz ${no}")
             e("mov eax, dword ptr [rax + 4]")
