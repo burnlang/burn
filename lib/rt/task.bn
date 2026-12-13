@@ -207,6 +207,9 @@ pub unsafe fun futureFree(p: int) {
     var d = ld64(p + HDR)
     if (d != 0) {
         var exc = ld64(d + F_EXC)
+        if (exc != 0) {
+            forgetFailed(d)
+        }
         if (exc != 0 && ld64(d + F_EXC_SEEN) == 0 && (unawaitedExc == 0 || ld64(d + F_SEQ) < unawaitedSeq)) {
             if (unawaitedExc != 0) {
                 release(unawaitedExc)
@@ -246,6 +249,7 @@ unsafe fun taskMain(job: int): int {
         var d = ld64(ld64(job + 24) + HDR)
         st64(d + F_EXC, exc)
         st64(d + F_EXC_LOC, ld64(cell + 8))
+        rememberFailed(d)
         v = 0
     }
     cExcSet(ld64(excKey), 0)
@@ -342,8 +346,46 @@ var unawaitedLoc = 0
 var unawaitedSeq = 0
 var taskSeq = 0
 
+/** The data blocks of futures whose task threw, while they are alive; a block of `failedCap` slots. */
+var failed = 0
+var failedCount = 0
+var failedCap = 0
+
+unsafe fun rememberFailed(d: int) {
+    var b = doneBlock()
+    cMutexLock(b)
+    if (failedCount >= failedCap) {
+        failedCap = failedCap * 2 + 16
+        failed = grow(failed, 8 * failedCap)
+    }
+    st64(failed + 8 * failedCount, d)
+    failedCount += 1
+    cMutexUnlock(b)
+}
+
+unsafe fun forgetFailed(d: int) {
+    var b = doneBlock()
+    cMutexLock(b)
+    for i in 0..failedCount {
+        if (ld64(failed + 8 * i) == d) {
+            failedCount -= 1
+            st64(failed + 8 * i, ld64(failed + 8 * failedCount))
+            break
+        }
+    }
+    cMutexUnlock(b)
+}
+
 /** Stops the program if a task that nothing awaited threw: called when the program ends. */
 pub unsafe fun reportUnawaited() {
+    for i in 0..failedCount {
+        var d = ld64(failed + 8 * i)
+        if (ld64(d + F_EXC_SEEN) == 0 && (unawaitedExc == 0 || ld64(d + F_SEQ) < unawaitedSeq)) {
+            unawaitedExc = ld64(d + F_EXC)
+            unawaitedLoc = ld64(d + F_EXC_LOC)
+            unawaitedSeq = ld64(d + F_SEQ)
+        }
+    }
     if (unawaitedExc != 0) {
         var exc = unawaitedExc
         unawaitedExc = 0

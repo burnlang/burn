@@ -1,0 +1,17 @@
+A(1)
+B
+true
+1
+1
+4
+4
+9
+Blue
+1
+1
+runtime error: cannot convert 3 to enum Color, whose cases are numbered 0 to 2
+  --> tests/cases/spec_fixes.bn:64:12
+   |
+64 |     return n as Color
+   |            ^
+   = help: check that the number is one of the enum's cases before converting it with `as`

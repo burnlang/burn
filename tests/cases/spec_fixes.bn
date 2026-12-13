@@ -1,0 +1,84 @@
+import "std/result"
+
+def enum D {
+    A(v: int),
+    B
+}
+
+fun show(d: D): string {
+    if (d is D.A) {
+        return "A(${d.v})"
+    }
+    return "B"
+}
+
+print(D.A(1).show())
+print(D.B.show())
+Result<int, string> r = Result.Ok(3)
+print(r.isOk())
+
+def interface Source<T> {
+    fun next(): T
+}
+
+def struct Ones :: Source<int> {
+    fun next(): int {
+        return 1
+    }
+}
+
+fun take<T>(s: Source<T>): T {
+    return s.next()
+}
+
+Source<int> src = new Ones()
+print(take(src))
+print(take(new Ones()))
+
+fun countTo(last: int): int {
+    var n = 0
+    for i in last - 3..=last {
+        n += 1
+    }
+    return n
+}
+
+print(countTo(10))
+print(countTo(0))
+var hits = 0
+for i in 0..=5 {
+    if (i % 2 == 0) {
+        continue
+    }
+    hits += i
+}
+print(hits)
+
+def enum Color {
+    Red,
+    Green,
+    Blue
+}
+
+fun colorOf(n: int): Color {
+    return n as Color
+}
+
+print(colorOf(2))
+
+fun counter(): fun(): int {
+    var n = 0
+    return fun(): int {
+        n += 1
+        return n
+    }
+}
+
+var next = counter()
+print(next())
+var x = 1
+var f = fun(): int {
+    return x
+}
+print(f())
+print(colorOf(3))

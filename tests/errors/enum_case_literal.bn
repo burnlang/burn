@@ -1,0 +1,5 @@
+def enum C {
+    X,
+    Y
+}
+var c = 7 as C

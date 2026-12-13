@@ -302,6 +302,27 @@ pub fun stringify(c: Checker, h: HExpr): HExpr {
     return rt("ToStr", [h, tid(h.ty)], T_STR)
 }
 
+/** `x as E` for a plain enum: checks that the number is the position of one of its cases. */
+fun intToEnum(c: Checker, h: HExpr, t: int, index: int, span: SrcSpan): HExpr {
+    var en = c.types.enums[index]
+    var n = len(en.variants)
+    var hk = h.kind
+    if (hk is HKind.Int) {
+        if (hk.value < 0 || hk.value >= n) {
+            c.errorNote(span, "${hk.value} is not a case of enum ${en.name}", "its cases are numbered 0 to ${n - 1}")
+        }
+        return retype(h, t)
+    }
+    var tmp = c.newLocal(T_INT)
+    var v = local(tmp, T_INT)
+    var low = binary(HBinOp.ICmp(Cmp.Lt), v, hint(0), T_BOOL)
+    var high = binary(HBinOp.ICmp(Cmp.Ge), local(tmp, T_INT), hint(n), T_BOOL)
+    var msg = concat(c, c.strLit("cannot convert "), concat(c, local(tmp, T_INT), c.strLit(" to enum ${en.name}, whose cases are numbered 0 to ${n - 1}")))
+    var fail = HStmt.Eval(rt("Fail", [msg, c.locExpr(span)], T_VOID))
+    var check = HStmt.If(hexpr(HKind.Or(low, high), T_BOOL), [fail], [])
+    return hexpr(HKind.Seq([HStmt.Eval(setLocal(tmp, h, T_INT)), check], local(tmp, t)), t)
+}
+
 pub fun concat(c: Checker, a: HExpr, b: HExpr): HExpr {
     var x = stringify(c, a)
     var y = stringify(c, b)
@@ -2436,7 +2457,10 @@ fun asExpr(c: Checker, x: Expr, te: TypeExpr, span: SrcSpan): HExpr {
     if (fk is Ty.Int && tk is Ty.Float) {
         return coerce(c, h, T_FLOAT, span)
     }
-    if ((fk is Ty.Bool && tk is Ty.Int) || (fk is Ty.Enum && tk is Ty.Int) || (fk is Ty.Int && tk is Ty.Enum)) {
+    if (fk is Ty.Int && tk is Ty.Enum) {
+        return intToEnum(c, h, t, tk.index, span)
+    }
+    if ((fk is Ty.Bool && tk is Ty.Int) || (fk is Ty.Enum && tk is Ty.Int)) {
         return retype(h, t)
     }
     if (tk is Ty.Str && !(fk is Ty.Any || fk is Ty.Optional)) {

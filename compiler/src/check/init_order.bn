@@ -7,6 +7,7 @@ def type Uses {
     [int] reads
     [int] calls
     [int] indirect
+    [int] takes
 }
 
 def type Work {
@@ -15,7 +16,7 @@ def type Work {
 }
 
 fun newUses(): Uses {
-    return Uses { reads: [], calls: [], indirect: [] }
+    return Uses { reads: [], calls: [], indirect: [], takes: [] }
 }
 
 fun walkStmts(stmts: [HStmt], u: Uses, slots: [IfaceSlot], taken: {int: bool}): void {
@@ -58,6 +59,7 @@ fun walk(e: HExpr, u: Uses, slots: [IfaceSlot], taken: {int: bool}): void {
         u.reads.push(k.id)
     } else if (k is HKind.FuncRef) {
         taken[k.func] = true
+        u.takes.push(k.func)
     } else if (k is HKind.Call) {
         u.calls.push(k.func)
         walkAll(k.args, u, slots, taken)
@@ -137,6 +139,37 @@ fun extend(path: [int], f: int): [int] {
 }
 
 /** Reports globals read before the statement that initializes them, like `check_init_order` in Rust. */
+/**
+ * Marks the functions that the statement with uses `u` turns into values, directly or through the functions it
+ * calls, as available: only those can be behind a call through a function value in this or a later statement.
+ */
+fun makeAvailable(u: Uses, uses: [Uses], avail: {int: bool}) {
+    {int: bool} seen = {}
+    [int] work = []
+    for f in u.takes {
+        avail[f] = true
+        work.push(f)
+    }
+    for f in u.calls {
+        work.push(f)
+    }
+    while (len(work) > 0) {
+        var f = work[len(work) - 1]
+        work = slice(work, 0, len(work) - 1)
+        if (has(seen, f)) {
+            continue
+        }
+        seen[f] = true
+        for t in uses[f].takes {
+            avail[t] = true
+            work.push(t)
+        }
+        for cf in uses[f].calls {
+            work.push(cf)
+        }
+    }
+}
+
 pub fun checkInitOrder(c: Checker) {
     {int: bool} taken = {}
     [Uses] uses = []
@@ -152,6 +185,7 @@ pub fun checkInitOrder(c: Checker) {
     }
     var targets = keys(taken)
     sort(targets)
+    {int: bool} avail = {}
     var spans = c.initSpans
     c.initSpans = []
     for mi in c.loaded.order {
@@ -175,6 +209,10 @@ pub fun checkInitOrder(c: Checker) {
             }
         }
         if (len(keys(initAt)) == 0) {
+            var all = newUses()
+            {int: bool} none = {}
+            walkStmts(body, all, c.slots, none)
+            makeAvailable(all, uses, avail)
             continue
         }
         {int: bool} reported = {}
@@ -182,6 +220,7 @@ pub fun checkInitOrder(c: Checker) {
             var u = newUses()
             {int: bool} scratch = {}
             walkStmts([body[i]], u, c.slots, scratch)
+            makeAvailable(u, uses, avail)
             {int: bool} seen = {}
             [Work] work = []
             for f in u.calls {
@@ -189,7 +228,7 @@ pub fun checkInitOrder(c: Checker) {
             }
             for n in u.indirect {
                 for f in targets {
-                    if (arity[f] == n) {
+                    if (arity[f] == n && has(avail, f)) {
                         work.push(Work { func: f, path: [f] })
                     }
                 }
@@ -215,7 +254,7 @@ pub fun checkInitOrder(c: Checker) {
                 }
                 for n in fu.indirect {
                     for t in targets {
-                        if (arity[t] == n) {
+                        if (arity[t] == n && has(avail, t)) {
                             work.push(Work { func: t, path: extend(w.path, t) })
                         }
                     }

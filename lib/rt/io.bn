@@ -374,6 +374,9 @@ fun errorHelp(msg: string): string {
         }
         return "${r}; use a wider type, or `wrappingAdd`, `wrappingSub` and `wrappingMul` to wrap around"
     }
+    if (startsWith(msg, "cannot convert ") && indexOf(msg, " to enum ") >= 0) {
+        return "check that the number is one of the enum's cases before converting it with `as`"
+    }
     if (startsWith(msg, "cannot convert ") && !startsWith(msg, "cannot convert \"")) {
         var r = rangeHelp(lastWord(msg))
         if (r != "") {
