@@ -1,0 +1,75 @@
+def value T3 {
+    int32 a
+    int32 b
+    int32 c
+}
+
+def value W {
+    uint8 x
+    float y
+}
+
+fun twice(n: int, k: int): int {
+    var s = 0
+    if (n > 0) {
+        s = (n - k) * 2 + (n - k) * 3
+    }
+    return s + (n - k)
+}
+
+fun deep(d: int): int {
+    if (d == 0) {
+        return 1
+    }
+    var a = deep(d - 1)
+    var b = deep(d - 1)
+    return a + b + (d - 1) * 0
+}
+
+fun main() {
+    [int8] a8 = []
+    [uint16] a16 = []
+    [int32] a32 = []
+    [float32] f32 = []
+    [int] a64 = []
+    [float] f64 = []
+    [T3] t3 = []
+    [W] ws = []
+    for i in 0..300 {
+        a8.push((i % 100) as int8)
+        a16.push((i * 7) as uint16)
+        a32.push((i * 1000) as int32)
+        f32.push((i as float32) / (4.0 as float32))
+        a64.push(i * i)
+        f64.push(i * 0.5)
+        t3.push(T3 { a: i as int32, b: (i * 2) as int32, c: (i * 3) as int32 })
+        ws.push(W { x: (i % 256) as uint8, y: i * 1.5 })
+    }
+    var s = 0
+    for i in 0..300 {
+        s += (a8[i] as int) + (a16[i] as int) + (a32[i] as int) + (f32[i] * (4.0 as float32)) as int + a64[i] + (f64[i] * 2.0) as int
+        s += (t3[i].a + t3[i].b + t3[i].c) as int + (ws[i].x as int) + (ws[i].y as int)
+    }
+    print(s)
+    print("${len(a8)} ${len(a16)} ${len(a32)} ${len(f32)} ${len(a64)} ${len(f64)} ${len(t3)} ${len(ws)}")
+    print("${a8[299]} ${a16[299]} ${a32[299]} ${f32[299]} ${a64[299]} ${f64[299]} ${t3[299].c} ${ws[299].x} ${ws[299].y}")
+    [[int]] many = []
+    for j in 0..50 {
+        [int] xs = []
+        for i in 0..j * 7 {
+            xs.push(i + j)
+        }
+        many.push(xs)
+    }
+    var t = 0
+    for xs in many {
+        t += len(xs)
+        for x in xs {
+            t += x
+        }
+    }
+    print(t)
+    print(twice(10, 3))
+    print(twice(0, 3))
+    print(deep(12))
+}

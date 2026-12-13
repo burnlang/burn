@@ -286,6 +286,7 @@ def struct RxLower(c: Checker, f: HFunc) {
     [HStmt] outer = []
     int outerAt = 0
     bool promoting = false
+    RxIns? lastPush = null
 
     [bool] finals = []
     [int] sets = []
@@ -780,6 +781,10 @@ def struct RxLower(c: Checker, f: HFunc) {
 
     fun put(x: RxIns): void {
         var op = x.op
+        var lp = lastPush
+        if (lp != null && (op == X_LABEL || op == X_CALL || op == X_RT || op == X_VPUSH || op == X_PPUSH || op == X_NEWARR || op == X_NEWSTRUCT || op == X_RELEASE || defOf(x) == lp.b)) {
+            lastPush = null
+        }
         if ((op == X_LOAD || op == X_STORE) && x.c >= 0 && x.s == "" && len(prA) > 0 && !promoting) {
             var pj = promoted(x)
             if (pj >= 0) {
@@ -1568,6 +1573,13 @@ def struct RxLower(c: Checker, f: HFunc) {
         }
         if (k is HKind.ArrLen) {
             var a = expr(k.value)
+            var lpu = lastPush
+            if (lpu != null && lpu.b == a) {
+                if (lpu.a < 0) {
+                    lpu.a = newV()
+                }
+                return lpu.a
+            }
             var pi = indexOf(pinV, a)
             if (pi >= 0 && indexOf(pushV, a) >= 0) {
                 var lc = newV()
@@ -1802,6 +1814,19 @@ def struct RxLower(c: Checker, f: HFunc) {
                 un = "UMod"
             }
             return uop(un, l, null, constOf(r), 63, 0)
+        }
+        if (isConst(l) && !isConst(r)) {
+            var rv = expr(r)
+            var ca = movi(constOf(l))
+            var tc = newV()
+            var xc = ins(X_BIN)
+            xc.a = tc
+            xc.b = ca
+            xc.c = rv
+            xc.w = b
+            xc.d = binLoc(op)
+            put(xc)
+            return tc
         }
         var a = stable(l, r)
         var t = newV()
@@ -2270,6 +2295,9 @@ def struct RxLower(c: Checker, f: HFunc) {
                 px.w = NUM_WIDTH[code]
             }
             put(px)
+            if (px.op == X_VPUSH) {
+                lastPush = px
+            }
             return movi(0)
         }
         var tmp = -1
@@ -2302,6 +2330,9 @@ def struct RxLower(c: Checker, f: HFunc) {
         x.b = expr(args[0])
         x.w = structBytes(c, ak.elem, n) - 16
         put(x)
+        if (x.op == X_VPUSH) {
+            lastPush = x
+        }
         if (tmp >= 0 && !virtTemp(tmp)) {
             var z = ins(X_MOVI)
             z.a = localV[tmp]
@@ -3244,7 +3275,7 @@ priv fun useAt(x: RxIns, k: int): int {
 /** The virtual register that instruction `x` sets, or -1. */
 priv fun defOf(x: RxIns): int {
     var op = x.op
-    if (op == X_MOVI || op == X_MOV || op == X_BIN || op == X_UN || op == X_CMPSET || op == X_CALL || op == X_LOAD || op == X_ARRLEN || op == X_FIT || op == X_WRAP || op == X_ELEM || op == X_ADDR || op == X_GLOAD || op == X_FLOAD || op == X_RT || op == X_NEWSTRUCT || op == X_NEWARR || op == X_UOP || op == X_FCONST || op == X_FMOV || op == X_FBIN || op == X_FUN || op == X_I2F || op == X_F2I || op == X_F2G || op == X_G2F || op == X_FCMPSET || op == X_ARRDATA) {
+    if (op == X_MOVI || op == X_MOV || op == X_BIN || op == X_UN || op == X_CMPSET || op == X_CALL || op == X_LOAD || op == X_ARRLEN || op == X_FIT || op == X_WRAP || op == X_ELEM || op == X_ADDR || op == X_GLOAD || op == X_FLOAD || op == X_RT || op == X_NEWSTRUCT || op == X_NEWARR || op == X_UOP || op == X_FCONST || op == X_FMOV || op == X_FBIN || op == X_FUN || op == X_I2F || op == X_F2I || op == X_F2G || op == X_G2F || op == X_FCMPSET || op == X_ARRDATA || op == X_VPUSH) {
         return x.a
     }
     return -1
@@ -3257,7 +3288,7 @@ priv fun defOf(x: RxIns): int {
  */
 priv fun shareElems(code: [RxIns], nv: int): RxCse {
     [int] ver = rxZeros(nv)
-    var scope = elemScopes(code)
+    var scope = elemScopes(code, true)
     [int] parent = scope[len(scope) - 1]
     {string: int} count = {}
     [string] keys = []
@@ -3339,7 +3370,7 @@ priv fun shareElems(code: [RxIns], nv: int): RxCse {
  * that only earlier jumps (and the code before it) reach starts a scope below the nearest scope common to all of
  * them; a label a later jump reaches, and everything that may move array data, start a new one.
  */
-priv fun elemScopes(code: [RxIns]): [[int]] {
+priv fun elemScopes(code: [RxIns], calls: bool): [[int]] {
     var nl = 0
     for x in code {
         if (x.op == X_LABEL && x.d + 1 > nl) {
@@ -3393,7 +3424,7 @@ priv fun elemScopes(code: [RxIns]): [[int]] {
                 parent.push(-1)
                 depth.push(0)
             }
-        } else if (breaksElems(op) && !(op == X_CALL && readOnlyFn(x.d))) {
+        } else if (calls && breaksElems(op) && !(op == X_CALL && readOnlyFn(x.d))) {
             cur = len(parent)
             parent.push(-1)
             depth.push(0)
@@ -3515,6 +3546,73 @@ priv fun coalesce(code: [RxIns], nv: int): [RxIns] {
         }
     }
     return out
+}
+
+/**
+ * Integer arithmetic done again on the same operands: when an earlier `X_BIN` with the same operation and operand
+ * values reaches it (see `elemScopes`, which here ignores calls) and set a register nothing else sets, the later
+ * one becomes a move from it. A checked operation only reuses a checked one, which would have stopped the program.
+ */
+priv fun shareArith(code: [RxIns], nv: int): [RxIns] {
+    [int] defs = rxZeros(nv)
+    var bins = 0
+    for x in code {
+        var d = defOf(x)
+        if (d >= 0) {
+            defs[d] += 1
+        }
+        if (x.op == X_BIN && x.w != B_DIV && x.w != B_MOD) {
+            bins += 1
+        }
+    }
+    if (bins < 2) {
+        return code
+    }
+    [int] ver = rxZeros(nv)
+    var scope = elemScopes(code, false)
+    [int] parent = scope[len(scope) - 1]
+    {string: int} seen = {}
+    for i in 0..len(code) {
+        var x = code[i]
+        if (x.op == X_BIN && x.w != B_DIV && x.w != B_MOD && x.a >= 0 && x.b >= 0) {
+            var cv = -1
+            if (x.c >= 0) {
+                cv = ver[x.c]
+            }
+            var k = "${x.w}:${x.b}:${ver[x.b]}:${x.c}:${cv}:${x.v}"
+            var sc = scope[0][i]
+            var found = -1
+            while (sc >= 0 && found < 0) {
+                var hit = seen["${sc}|${k}|1"]
+                if (hit == null && x.d == NONE) {
+                    hit = seen["${sc}|${k}|0"]
+                }
+                if (hit != null) {
+                    found = hit
+                }
+                sc = parent[sc]
+            }
+            if (found >= 0 && found != x.a) {
+                x.op = X_MOV
+                x.b = found
+                x.c = -1
+                x.v = 0
+                x.w = 0
+                x.d = -1
+            } else if (defs[x.a] == 1 && x.a != x.b && x.a != x.c) {
+                var flag = 0
+                if (x.d != NONE) {
+                    flag = 1
+                }
+                seen["${scope[0][i]}|${k}|${flag}"] = x.a
+            }
+        }
+        var d = defOf(x)
+        if (d >= 0) {
+            ver[d] += 1
+        }
+    }
+    return code
 }
 
 /** Whether instruction `x` only computes its result, so that it can go when nothing reads the result. */
@@ -6220,6 +6318,9 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
         }
         e("inc rcx")
         e("mov qword ptr [${a} + 16], rcx")
+        if (x.a >= 0) {
+            movTo(loc(x.a), "rcx")
+        }
         for i in 0..nArgs(x) {
             var m = "[rdx + ${argAt(x, i)}]"
             if (argV(x, i) < 0) {
@@ -6293,7 +6394,7 @@ pub fun rxFunction(c: Checker, f: HFunc, fid: int, t: AsmTarget, symbols: {strin
         }
         return null
     }
-    var cse = shareElems(coalesce(dropDead(lw.code, lw.nv), lw.nv), lw.nv)
+    var cse = shareElems(shareArith(coalesce(dropDead(lw.code, lw.nv), lw.nv), lw.nv), lw.nv)
     var x = new RxEmit(cse.code, cse.nv, f.params, fid, t, symbols)
     x.isF = lw.isF
     x.isS = lw.isS
