@@ -204,7 +204,7 @@ priv def struct Gen(c: Checker, p: HProgram) {
             indent = 0
             out += "}\n"
         }
-        out += "try {\n  f${p.entry}();\n  $flush();\n} catch (e) {\n  $flush();\n  if (e instanceof BurnExit) process.exit(e.code);\n  if (e instanceof BurnError) { process.stderr.write(e.message + \"\\n\"); process.exit(1); }\n  if (e instanceof RangeError) { process.stderr.write(\"runtime error: stack overflow (recursion is too deep)\\n\"); process.exit(1); }\n  throw e;\n}\n"
+        out += "try {\n  f${p.entry}();\n  $R.Unawaited();\n  $flush();\n} catch (e) {\n  $flush();\n  if (e instanceof BurnExit) process.exit(e.code);\n  if (e instanceof BurnError) { process.stderr.write(e.message + \"\\n\"); process.exit(1); }\n  if (e instanceof RangeError) { process.stderr.write(\"runtime error: stack overflow (recursion is too deep)\\n\"); process.exit(1); }\n  throw e;\n}\n"
     }
 
     fun stmts(ss: [HStmt]): void {

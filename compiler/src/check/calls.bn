@@ -583,6 +583,16 @@ pub fun methodCall(c: Checker, obj: Expr, name: Ident, args: [Expr], span: SrcSp
         if (sm != null) {
             return sm
         }
+        if (rec.isAbstract) {
+            for ii in rec.implements {
+                var iface = c.types.ifaces[ii]
+                for m in iface.methods {
+                    if (m.name == name.name) {
+                        return ifaceMethodCall(c, iface, m, retype(o, iface.ty), args, span, nspan)
+                    }
+                }
+            }
+        }
         if (rec.isClass) {
             var key = localOf(c, obj)
             if (key != null) {
@@ -619,24 +629,9 @@ pub fun methodCall(c: Checker, obj: Expr, name: Ident, args: [Expr], span: SrcSp
     } else if (k is Ty.Interface) {
         var iface = c.types.ifaces[k.index]
         for m in iface.methods {
-            if (m.name != name.name) {
-                continue
+            if (m.name == name.name) {
+                return ifaceMethodCall(c, iface, m, o, args, span, nspan)
             }
-            if (m.isAsync) {
-                c.error(nspan, "async interface methods cannot be called through the interface yet")
-            }
-            [int] ps = [t]
-            for p in m.params {
-                ps.push(p)
-            }
-            c.defLink(nspan, m.span)
-            if (c.wantIndex) {
-                c.hover(nspan, c.withDoc("${iface.name}.${m.name}: ${methodSigStr(c, m.params, m.ret, m.isAsync)}", m.span))
-            }
-            var target = aliveWrap(c, o, nspan)
-            var hargs = checkArgs(c, ps, args, target, span, "`${m.name}`")
-            invalidateGlobals(c)
-            return hexpr(HKind.CallIface(m.slot, hargs), m.ret)
         }
         c.error(nspan, "interface ${c.show(t)} has no method `${name.name}`")
         return errExpr()
@@ -680,6 +675,24 @@ pub fun methodCall(c: Checker, obj: Expr, name: Ident, args: [Expr], span: SrcSp
     }
     evalAll(c, args)
     return errExpr()
+}
+
+fun ifaceMethodCall(c: Checker, iface: IfaceDef, m: IfaceMethod, o: HExpr, args: [Expr], span: SrcSpan, nspan: SrcSpan): HExpr {
+    if (m.isAsync) {
+        c.error(nspan, "async interface methods cannot be called through the interface yet")
+    }
+    [int] ps = [o.ty]
+    for p in m.params {
+        ps.push(p)
+    }
+    c.defLink(nspan, m.span)
+    if (c.wantIndex) {
+        c.hover(nspan, c.withDoc("${iface.name}.${m.name}: ${methodSigStr(c, m.params, m.ret, m.isAsync)}", m.span))
+    }
+    var target = aliveWrap(c, o, nspan)
+    var hargs = checkArgs(c, ps, args, target, span, "`${m.name}`")
+    invalidateGlobals(c)
+    return hexpr(HKind.CallIface(m.slot, hargs), m.ret)
 }
 
 pub fun checkFieldAccess(c: Checker, rec: RecordDef, i: int, span: SrcSpan) {

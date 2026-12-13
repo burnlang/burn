@@ -4,6 +4,7 @@
  * `async` calls run on their own thread with a 64 MB stack. While any task runs, reference counts change atomically
  * and objects whose count reaches zero wait in a list until the program is single-threaded again.
  */
+import "fmt.bn"
 import "heap.bn"
 import "io.bn"
 import "meta.bn"
@@ -55,7 +56,8 @@ priv const F_HAS = 256
 priv const F_VALUE = 264
 priv const F_EXC = 272
 priv const F_EXC_LOC = 280
-priv const F_SIZE = 288
+priv const F_EXC_SEEN = 288
+priv const F_SIZE = 296
 
 @Extern("pthread_key_create")
 
@@ -203,8 +205,12 @@ pub unsafe fun futureChildren(p: int): int {
 pub unsafe fun futureFree(p: int) {
     var d = ld64(p + HDR)
     if (d != 0) {
-        if (ld64(d + F_EXC) != 0) {
-            release(ld64(d + F_EXC))
+        var exc = ld64(d + F_EXC)
+        if (exc != 0 && ld64(d + F_EXC_SEEN) == 0) {
+            fatalError("uncaught exception ${typeName(tidOf(exc))} in an async task that nothing awaited: ${textOf(ld64(exc + HDR))}", ld64(d + F_EXC_LOC))
+        }
+        if (exc != 0) {
+            release(exc)
         }
         cFree(d)
         st64(p + HDR, 0)
@@ -312,6 +318,7 @@ pub unsafe fun awaitFuture(fut: int): int {
     var d = ld64(fut + HDR)
     var exc = ld64(d + F_EXC)
     if (exc != 0) {
+        st64(d + F_EXC_SEEN, 1)
         excThrow(exc, ld64(d + F_EXC_LOC))
         return 0
     }

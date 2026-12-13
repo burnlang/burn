@@ -1,0 +1,23 @@
+import "std/time"
+async fun boom(n: int): int {
+    throw new Exception("boom ${n}")
+}
+
+async fun fine(): int {
+    return 7
+}
+try {
+    await boom(0)
+} catch (e) {
+    print("caught ${e.message}")
+}
+print(await fine())
+var kept = boom(2)
+try {
+    await kept
+} catch (e) {
+    print("caught again ${e.message}")
+}
+boom(1)
+sleep(0.2)
+print("main ends")
