@@ -1,0 +1,39 @@
+import "std/math"
+
+def interface Named {
+    fun name(): string
+}
+
+def interface Loud {
+    fun shout(): string
+}
+
+def abstract struct Base :: Named {
+    fun greet(): string {
+        return "hi " + self.name()
+    }
+}
+
+def struct Dog :: Base, Loud {
+    fun name(): string {
+        return "dog"
+    }
+
+    fun shout(): string {
+        return "WOOF"
+    }
+}
+
+fun check(n: Named): void {
+    if (n is Loud) {
+        print("loud: ${n.shout()}")
+    } else {
+        print("quiet")
+    }
+}
+
+var d = new Dog()
+print(d.greet())
+check(d)
+print(min(1.0, 0.0 / 0.0), max(0.0 / 0.0, 2.0), min(0.0 / 0.0, 0.0 / 0.0) != min(0.0 / 0.0, 0.0 / 0.0))
+print(abs(-5))

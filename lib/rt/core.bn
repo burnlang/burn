@@ -61,6 +61,7 @@ pub unsafe fun rtSetArgs(argc: int, argv: int): int {
 @Extern("burn_rt_exit")
 pub unsafe fun rtExit(code: int): int {
     waitAll()
+    drainZombies()
     flush()
     return code
 }
@@ -72,6 +73,7 @@ pub unsafe fun exitNow(code: int): int {
         throwCaught(2, "", code)
     }
     waitAll()
+    drainZombies()
     flush()
     cExit(code)
     return 0

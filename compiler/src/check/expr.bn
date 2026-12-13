@@ -407,9 +407,9 @@ pub fun narrowable(c: Checker, declared: int, value: int): bool {
         return true
     }
     if (dk is Ty.Optional) {
-        return dk.inner == value || c.types.implements(value, dk.inner)
+        return dk.inner == value || c.types.implements(value, dk.inner) || (c.types.kindOf(dk.inner) is Ty.Interface && vk is Ty.Interface)
     }
-    return c.types.implements(value, declared)
+    return c.types.implements(value, declared) || (dk is Ty.Interface && vk is Ty.Interface)
 }
 
 pub fun declaredOf(c: Checker, key: int): int {
@@ -2248,7 +2248,7 @@ pub fun isCheck(c: Checker, h: HExpr, t: int, span: SrcSpan): HExpr {
     } else if (fk is Ty.Optional) {
         ok = fk.inner == t || c.types.implements(t, fk.inner)
     } else if (fk is Ty.Interface || fk is Ty.Record) {
-        ok = c.types.implements(t, from)
+        ok = c.types.implements(t, from) || (fk is Ty.Interface && c.types.kindOf(t) is Ty.Interface)
     }
     if (!ok) {
         c.error(span, "a value of type ${c.show(from)} can never be ${c.show(t)}")

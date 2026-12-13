@@ -1,0 +1,9 @@
+caught boom 0
+7
+caught again boom 2
+main ends
+runtime error: uncaught exception Exception in an async task that nothing awaited: boom 1
+ --> tests/cases/async_unawaited.bn:3:5
+  |
+3 |     throw new Exception("boom ${n}")
+  |     ^
