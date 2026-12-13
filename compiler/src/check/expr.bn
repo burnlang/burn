@@ -1893,10 +1893,30 @@ fun arrayLit(c: Checker, items: [Expr], expected: int?, span: SrcSpan): HExpr {
         var at = c.types.array(et)
         return newArrayOf(c, at, elems)
     }
+    [HExpr?] early = []
+    [int] known = []
+    var deferred = 0
+    for i in items {
+        if (isEmptyLit(i)) {
+            early.push(null)
+            deferred += 1
+        } else {
+            var h = exprOf(c, i, null)
+            early.push(h)
+            known.push(h.ty)
+        }
+    }
+    int? hint = null
+    if (deferred > 0 && len(known) > 0) {
+        hint = tryJoin(c, known)
+    }
     [HExpr] hs = []
     [int] tys = []
-    for i in items {
-        var h = exprOf(c, i, null)
+    for k in 0..len(items) {
+        var h = early[k]
+        if (h == null) {
+            h = exprOf(c, items[k], hint)
+        }
         hs.push(h)
         tys.push(h.ty)
     }
@@ -1927,6 +1947,21 @@ fun arrayLit(c: Checker, items: [Expr], expected: int?, span: SrcSpan): HExpr {
     }
     var at = c.types.array(elem)
     return newArrayOf(c, at, elems)
+}
+
+/** Whether `e` is `[]` or `{}`, whose type comes from the other items of an array literal around it. */
+fun isEmptyLit(e: Expr): bool {
+    var k = e.kind
+    if (k is ExprKind.Array) {
+        return len(k.items) == 0
+    }
+    if (k is ExprKind.MapLit) {
+        return len(k.pairs) == 0
+    }
+    if (k is ExprKind.StructLit) {
+        return k.ty == null && len(k.fields) == 0
+    }
+    return false
 }
 
 fun visibleRecords(c: Checker): [int] {
@@ -2210,9 +2245,34 @@ fun mapLit(c: Checker, pairs: [MapPair], expected: int?, span: SrcSpan): HExpr {
     [HExpr] vs = []
     [int] kts = []
     [int] vts = []
+    [int] knownVals = []
+    var deferred = 0
     for p in pairs {
+        if (isEmptyLit(p.value)) {
+            deferred += 1
+        }
+    }
+    [HExpr?] early = []
+    for p in pairs {
+        if (deferred > 0 && !isEmptyLit(p.value)) {
+            var b = exprOf(c, p.value, null)
+            early.push(b)
+            knownVals.push(b.ty)
+        } else {
+            early.push(null)
+        }
+    }
+    int? hint = null
+    if (deferred > 0 && len(knownVals) > 0) {
+        hint = tryJoin(c, knownVals)
+    }
+    for i in 0..len(pairs) {
+        var p = pairs[i]
         var a = exprOf(c, p.key, null)
-        var b = exprOf(c, p.value, null)
+        var b = early[i]
+        if (b == null) {
+            b = exprOf(c, p.value, hint)
+        }
         ks.push(a)
         vs.push(b)
         kts.push(a.ty)

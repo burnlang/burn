@@ -32,13 +32,20 @@ pub fun instantiateFn(c: Checker, gid: int, targs: [int], site: SrcSpan): int {
             env[decl.tparams[i].name] = targs[i]
         }
     }
-    c.tenv.push(env)
-    var fid = c.declareFun(g.module, decl, g.selfTy, g.private, g.owner != "")
-    c.tenv = slice(c.tenv, 0, len(c.tenv) - 1)
     [string] shown = []
     for t in targs {
         shown.push(c.show(t))
     }
+    var outerSite = c.declSite
+    var plain = decl.name.name
+    if (g.owner != "") {
+        plain = "${g.owner}.${plain}"
+    }
+    c.declSite = InstanceSite { name: "${plain}<${joinWith(shown, ", ")}>", span: site }
+    c.tenv.push(env)
+    var fid = c.declareFun(g.module, decl, g.selfTy, g.private, g.owner != "")
+    c.tenv = slice(c.tenv, 0, len(c.tenv) - 1)
+    c.declSite = outerSite
     var base = decl.name.name
     if (g.owner != "") {
         base = "${g.owner}.${base}"

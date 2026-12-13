@@ -618,6 +618,7 @@ pub def struct Checker(loaded: Loaded) {
     int inferring = 0
     {int: InstanceOf} instanceOf = {}
     {int: InstanceSite} instSites = {}
+    InstanceSite? declSite = null
     [StdUse] stdUses = []
     {string: bool} gated = {}
     [AsmUse] asmUses = []
@@ -649,24 +650,54 @@ pub def struct Checker(loaded: Loaded) {
         if (isDry()) {
             return
         }
-        var note = instanceNote()
-        if (note != null) {
-            d.diag.notes.push(note)
+        var site = instanceSite()
+        if (site != null && isStdFile(d.file) && site.span.file < len(loaded.files) && !isStdFile(site.span.file)) {
+            var f = loaded.files[d.file]
+            [string] notes = ["this happens in `${site.name}`, the version of a standard library function made for this call (${f.name}:${f.lineCol(d.diag.start)[0]})"]
+            for n in d.diag.notes {
+                notes.push(n)
+            }
+            var moved = Diag { severity: d.diag.severity, start: site.span.start, end: site.span.end, message: d.diag.message, notes: notes, helps: d.diag.helps, suggestions: [] }
+            for prev in diags {
+                if (prev.file == site.span.file && prev.diag.start == moved.start && prev.diag.message == moved.message) {
+                    return
+                }
+            }
+            diags.push(LoadDiag { file: site.span.file, diag: moved })
+            return
+        }
+        if (site != null) {
+            if (site.span.file < len(loaded.files)) {
+                var f = loaded.files[site.span.file]
+                d.diag.notes.push("this is the version `${site.name}`, used at ${f.name}:${f.lineCol(site.span.start)[0]}")
+            } else {
+                d.diag.notes.push("this is the version `${site.name}`")
+            }
         }
         diags.push(d)
     }
 
-    fun instanceNote(): string? {
+    /** Whether `file` holds a module of the standard library. */
+    fun isStdFile(file: int): bool {
+        for i in 0..len(loaded.modules) {
+            if (loaded.modules[i].file == file && i < len(mods)) {
+                return mods[i].stdName != null
+            }
+        }
+        return false
+    }
+
+    /** Where the generic function being checked was used, when it is a version made for a call. */
+    fun instanceSite(): InstanceSite? {
+        if (declSite != null) {
+            return declSite
+        }
         var i = len(fx) - 1
         while (i >= 0) {
             var c = fx[i]
             var site = instSites[c.func]
             if (site != null) {
-                if (site.span.file < len(loaded.files)) {
-                    var f = loaded.files[site.span.file]
-                    return "this is the version `${site.name}`, used at ${f.name}:${f.lineCol(site.span.start)[0]}"
-                }
-                return "this is the version `${site.name}`"
+                return site
             }
             if (!c.lambda) {
                 break

@@ -1,0 +1,5 @@
+import "std/list"
+var g = groupBy([1.5, 2.5], fun(x: float): float {
+    return x
+})
+print(g)
