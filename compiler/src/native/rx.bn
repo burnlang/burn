@@ -2602,12 +2602,24 @@ def struct RxLower(c: Checker, f: HFunc) {
                 if (!(bk is HKind.Local)) {
                     return []
                 }
-                if (bk.slot != slot && (!fresh(bk.slot) || !fresh(slot))) {
+                if (bk.slot != slot && !distinct(bk.slot, slot)) {
                     return []
                 }
             }
         }
         return pushed
+    }
+
+    /**
+     * Whether locals `a` and `b` surely hold different arrays: both only ever hold arrays made in this function, or
+     * one does and the other is a parameter that is never assigned, which was passed in before that array existed.
+     */
+    fun distinct(a: int, b: int): bool {
+        return fresh(a) && (fresh(b) || fixedParam(b)) || fresh(b) && fixedParam(a)
+    }
+
+    fun fixedParam(slot: int): bool {
+        return slot < f.params && slot < len(sets) && sets[slot] == 0
     }
 
     /** Whether local `slot` only ever holds an array made in this function, or null. */
