@@ -1,0 +1,85 @@
+def value B {
+    float x
+    float v
+    int n
+    float32 s
+}
+
+fun pairs(bs: [B]) {
+    var n = len(bs)
+    for i in 0..n {
+        for j in i + 1..n {
+            var d = bs[i].x - bs[j].x
+            bs[i].v = bs[i].v - d
+            bs[j].v = bs[j].v + d
+            bs[i].n = bs[i].n + 1
+            bs[j].s = bs[j].s + bs[i].s
+            bs[i].s = bs[i].s * (2.0 as float32)
+        }
+    }
+}
+
+fun sameIndex(bs: [B], i: int) {
+    var j = i
+    for k in 0..3 {
+        bs[i].v = bs[i].v + 1.0
+        bs[j].v = bs[j].v * 2.0
+        j = j + 0
+    }
+}
+
+fun leaves(bs: [B], i: int, stop: int): int {
+    var j = i + 1
+    var steps = 0
+    while (j < len(bs)) {
+        bs[i].n = bs[i].n + bs[j].n
+        steps += 1
+        if (steps == stop) {
+            break
+        }
+        j += 1
+    }
+    return steps
+}
+
+fun never(bs: [B], i: int, n: int): float {
+    var t = 0.0
+    for j in i + 1..n {
+        t += bs[i].x + bs[j].x
+        bs[i].v = t
+    }
+    return t
+}
+
+fun copies(bs: [B], cs: [B], i: int) {
+    for j in i + 1..len(bs) {
+        bs[i].v = bs[i].v + 1.0
+        cs[i].v = cs[i].v + 10.0
+    }
+}
+
+fun show(bs: [B]) {
+    for b in bs {
+        print("${b.x} ${b.v} ${b.n} ${b.s}")
+    }
+}
+
+fun main() {
+    [B] bs = []
+    for i in 0..5 {
+        bs.push(B { x: (i * i) as float, v: 0.5 * i, n: i, s: (i + 1) as float32 })
+    }
+    pairs(bs)
+    show(bs)
+    sameIndex(bs, 2)
+    show(bs)
+    print(leaves(bs, 0, 2))
+    print(leaves(bs, 1, 100))
+    show(bs)
+    print(never(bs, 50, 10))
+    print(never(bs, 4, 3))
+    print(never(bs, 1, 4))
+    show(bs)
+    copies(bs, bs, 1)
+    show(bs)
+}
