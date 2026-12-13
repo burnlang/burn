@@ -308,11 +308,11 @@ pub unsafe fun atomicAdd64(p: int, v: int): int {
     return x
 }
 
-/** Sets the 64-bit number at `p` to `new` if it is `old`; gives whether it did. */
-pub unsafe fun compareSwap64(p: int, old: int, new: int): bool {
+/** Sets the 64-bit number at `p` to `next` if it is `old`; gives whether it did. */
+pub unsafe fun compareSwap64(p: int, old: int, next: int): bool {
     var a = p
     var o = old
-    var n = new
+    var n = next
     var ok = 0
     asm {
         x86_64 {
