@@ -132,5 +132,15 @@ jobs:
           "$RUNNER_TEMP/bootstrap/compiler" build --target asm examples/fib.bn -o "$RUNNER_TEMP/fib.s"
           cc "$RUNNER_TEMP/fib.s" "$RUNNER_TEMP/bootstrap/runtime2.s" -lpthread -ldl -lm -o "$RUNNER_TEMP/fib"
           "$RUNNER_TEMP/fib"
+      - name: Clang assembles every seed, as Apple's toolchain does
+        run: |
+          for p in linux-x86_64:x86_64-linux-gnu linux-aarch64:aarch64-linux-gnu macos-x86_64:x86_64-apple-macos11 macos-aarch64:arm64-apple-macos11; do
+            dir="$RUNNER_TEMP/seed-${p%%:*}"
+            mkdir -p "$dir"
+            tar -xJf "compiler/boot/${p%%:*}.tar.xz" -C "$dir"
+            for f in "$dir"/*.s; do
+              clang --target="${p#*:}" -c "$f" -o /dev/null
+            done
+          done
       - name: It reads every Burn file in the repository
         run: git ls-files -z '*.bn' | xargs -0 "$RUNNER_TEMP/bootstrap/compiler" --tokens > "$RUNNER_TEMP/tokens.txt" && wc -l "$RUNNER_TEMP/tokens.txt"

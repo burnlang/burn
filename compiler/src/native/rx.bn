@@ -6413,11 +6413,7 @@ def struct RxEmit(code: [RxIns], nv: int, params: int, fid: int, t: AsmTarget, s
                 storeVal(m, argCode(x, i), argV(x, i), "rcx")
             }
         }
-        if (isReg(ln)) {
-            e("inc ${ln}")
-        } else {
-            e("inc qword ptr ${ln}")
-        }
+        e("inc ${ln}")
         keepRegs(true)
         var a = loc(x.b)
         var dl = loc(x.c)
