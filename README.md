@@ -11,7 +11,7 @@ Burn is a statically typed programming language with type inference and smart ca
 you work on them, and build them into native executables, bytecode or JavaScript when you ship them. Burn is written
 in Burn.
 
-Current version: **26.1.0**, the first stable release. Code written for it keeps compiling with every `26.1.x` fix release.
+Current version: **26.1.1**, a fix release of 26.1, the first stable release. Code written for 26.1 keeps compiling with every `26.1.x` fix release.
 
 ```burn
 def interface Shape {
