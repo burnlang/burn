@@ -405,7 +405,8 @@ pub fun launcher(): string {
     if (first == "") {
         return "burn"
     }
-    if (indexOf(first, "/") > 0) {
+    var absolute = startsWith(first, "/") || (len(first) > 2 && charAt(first, 1) == ":" && charAt(first, 2) == "/")
+    if (!absolute && indexOf(first, "/") > 0) {
         return pathJoinCwd(first)
     }
     return first

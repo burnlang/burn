@@ -110,6 +110,17 @@ jobs:
             echo "failed:$failed"
             exit 1
           fi
+      - name: burn test runs a project's tests, with burn started by its full path or a relative one
+        run: |
+          B="$PWD/burn-windows/bin/burn.exe"
+          mkdir -p tproj/src tproj/tests
+          printf '[package]\nname = "github.com/you/t"\nversion = "0.1.0"\nkind = "lib"\nmain = "src/lib.bn"\n' > tproj/burn.toml
+          printf 'pub fun two(): int {\n    return 2\n}\n' > tproj/src/lib.bn
+          printf 'import "../src/lib.bn"\n\nfun main() {\n    print(two())\n}\n' > tproj/tests/main.bn
+          (cd tproj && "$B" test) | tee full.txt
+          grep -q "1 passed, 0 failed" full.txt
+          (cd tproj && ../burn-windows/bin/burn.exe test) | tee relative.txt
+          grep -q "1 passed, 0 failed" relative.txt
       - name: Native programs load DLLs and link object files
         run: |
           B="$PWD/burn-windows/bin/burn.exe"
