@@ -7,9 +7,19 @@
 
 <h1 align="center">Burn</h1>
 
-Burn is a statically typed programming language with type inference and smart casts. You run programs directly while
-you work on them, and build them into native executables, bytecode or JavaScript when you ship them. Burn is written
-in Burn.
+<p align="center"><b>Builds like a script, runs like Go.</b></p>
+
+<p align="center">
+    <a href="https://burn.opengl.tech/playground">Playground</a> ·
+    <a href="https://burn.opengl.tech/tutorial">Tutorial</a> ·
+    <a href="https://burn.opengl.tech/guides">Guides</a> ·
+    <a href="https://burn.opengl.tech/">Documentation</a> ·
+    <a href="examples/apps">Examples</a>
+</p>
+
+Burn is a statically typed programming language with type inference and smart casts. You run programs instantly while
+you work on them, and build them into one small native executable for Linux, macOS or Windows when you ship them, in a
+fraction of a second and without LLVM. Burn is written in Burn.
 
 Current version: **26.1.1**, a fix release of 26.1, the first stable release. Code written for 26.1 keeps compiling with every `26.1.x` fix release.
 
@@ -58,18 +68,33 @@ folder to `PATH`.
 ## Use
 
 ```sh
-burni app.bn                    # run a program
-burni                           # start the REPL
-burnc app.bn                    # build a native executable ./app
-burnc app.bn --target js        # or JavaScript, bytecode (bvm) or a runnable archive (bar)
-burnfmt -w app.bn               # format a file
+burn run app.bn                 # run a program right away
+burn build app.bn               # build a native executable ./app
+burn build app.bn --target js   # or JavaScript, bytecode (bvm) or a runnable archive (bar)
+burn repl                       # an interactive session
+burn fmt -w app.bn              # format a file
+burn test                       # run a project's tests
 ash init                        # start a project
 ash install github.com/you/lib  # add a package
 ```
 
+`burni` and `burnc` are short forms of `burn run` and `burn build`.
+
 Editors get completion, errors, hover and go to definition from `burn lsp`; there are extensions for
 [VS Code](https://github.com/burnlang/vscode-burn), [IntelliJ](https://github.com/burnlang/intellij-burn) and
 [Zed](https://github.com/burnlang/zed-burn).
+
+## What you can build
+
+- **Command line tools**: [`examples/apps/wordfreq.bn`](examples/apps/wordfreq.bn), and the
+  [command line tool guide](https://burn.opengl.tech/guides/cli-tool).
+- **Web APIs and services**: `std/http` has a server; [`examples/apps/notes_api.bn`](examples/apps/notes_api.bn) is a
+  JSON API in about 60 lines, built in the [web server guide](https://burn.opengl.tech/guides/web-server).
+- **Bots**: [discord.bn](https://github.com/S42yt/discord.bn) is a Discord library written in Burn, with an example bot.
+- **Programs that call C**: any C library or DLL, linked or loaded at run time
+  ([calling C](https://burn.opengl.tech/guides/calling-c)).
+
+Each one ships as a single executable: no runtime to install next to it.
 
 ## The language
 
@@ -82,7 +107,8 @@ Editors get completion, errors, hover and go to definition from `burn lsp`; ther
 - Memory is freed by reference counting that the compiler inserts, with a collector for cycles; there is no garbage
   collector pause and nothing to free by hand.
 - `unsafe` code can use raw memory, inline assembly and C functions (`@Extern`).
-- The standard library covers strings, collections, math, files, processes, dates and times, JSON and HTTP.
+- The standard library covers strings, collections, math, files, processes, dates and times, JSON, command line
+  arguments, logging, testing, and an HTTP client and server.
 
 ## How it runs
 
@@ -156,7 +182,7 @@ standard library, the tools, bvm, how Burn works inside, and the
 | `lib/rt/` | the runtime of compiled programs and bvm |
 | `lib/tools/` | the formatter and other tools written in Burn |
 | `tests/` | test programs and the end-to-end tests |
-| `examples/` | example programs, and Ember, a small language built on bvm |
+| `examples/` | short examples of the language, complete programs in `examples/apps`, and Ember, a small language built on bvm |
 | `scripts/` | building, testing and bootstrapping the toolchain |
 
 ```sh
@@ -164,7 +190,8 @@ sh scripts/package.sh --prefix ~/.burn   # build and install the toolchain from 
 sh scripts/test.sh                       # build a toolchain and run every test
 ```
 
-Contributions are welcome: [CONTRIBUTING.md](CONTRIBUTING.md) explains how to build, test and send changes. Please
+Contributions are welcome: [CONTRIBUTING.md](CONTRIBUTING.md) explains how to build, test and send changes, and the
+[good first issues](https://github.com/burnlang/burn/labels/good%20first%20issue) are a place to start. Please
 follow the [Code of Conduct](CODE_OF_CONDUCT.md), and report security problems privately as [SECURITY.md](SECURITY.md)
 describes.
 
