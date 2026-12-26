@@ -1,0 +1,126 @@
+/**
+ * A to-do list on the command line, kept in a text file: `todo add <text>`, `todo list`, `todo done <n>`.
+ *
+ *     burn run todo.bn add "buy milk"
+ *
+ * Built step by step in the guide "Writing a command line tool".
+ */
+import "std/fs"
+import "std/process"
+import "std/strings"
+
+const HELP = [
+    "usage: todo [--file <path>] <command>",
+    "",
+    "commands:",
+    "  add <text>    add an item",
+    "  list          show the items",
+    "  done <n>      remove item n",
+    "  help          show this help"
+]
+
+/** Stops with a message about a wrong command line: it goes to standard error, and the exit code is 2. */
+fun usageError(message: string) {
+    eprint("todo: ${message}")
+    eprint("run `todo help` for the commands")
+    exit(2)
+}
+
+fun load(path: string): [string] {
+    if (!fileExists(path)) {
+        return []
+    }
+    [string] items = []
+    for line in lines(readFile(path)) {
+        if (trim(line) != "") {
+            items.push(line)
+        }
+    }
+    return items
+}
+
+fun save(path: string, items: [string]) {
+    var text = ""
+    for item in items {
+        text += item + "\n"
+    }
+    if (!writeFile(path, text)) {
+        eprint("todo: cannot write ${path}")
+        exit(1)
+    }
+}
+
+fun add(path: string, words: [string]) {
+    if (len(words) == 0) {
+        usageError("`add` needs the text of the item")
+    }
+    var items = load(path)
+    items.push(join(words, " "))
+    save(path, items)
+    print("added #${len(items)}")
+}
+
+fun list(path: string) {
+    var items = load(path)
+    if (len(items) == 0) {
+        print("nothing to do")
+        return
+    }
+    for i, item in items {
+        print("${padLeft(toString(i + 1), 3, " ")}. ${item}")
+    }
+}
+
+fun done(path: string, words: [string]) {
+    if (len(words) != 1 || !isInt(words[0])) {
+        usageError("`done` needs the number of an item, like `todo done 2`")
+    }
+    var items = load(path)
+    var n = toInt(words[0])
+    if (n < 1 || n > len(items)) {
+        eprint("todo: there is no item ${n}; `todo list` shows the numbers")
+        exit(1)
+    }
+    var item = remove(items, n - 1)
+    save(path, items)
+    print("done: ${item}")
+}
+
+fun main() {
+    var path = env("TODO_FILE")
+    if (path == "") {
+        path = "todo.txt"
+    }
+    [string] rest = []
+    var given = args()
+    var i = 0
+    while (i < len(given)) {
+        var a = given[i]
+        if (a == "--file") {
+            if (i + 1 == len(given)) {
+                usageError("`--file` needs a path")
+            }
+            path = given[i + 1]
+            i += 2
+            continue
+        }
+        if (startsWith(a, "--file=")) {
+            path = substring(a, len("--file="), len(a))
+        } else {
+            rest.push(a)
+        }
+        i += 1
+    }
+    if (len(rest) == 0) {
+        usageError("no command given")
+    }
+    var command = rest[0]
+    var words = slice(rest, 1, len(rest))
+    match command {
+        "add" => add(path, words)
+        "list", "ls" => list(path)
+        "done" => done(path, words)
+        "help", "--help", "-h" => print(join(HELP, "\n"))
+        else => usageError("unknown command `${command}`")
+    }
+}

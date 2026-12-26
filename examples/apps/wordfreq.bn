@@ -1,0 +1,68 @@
+/**
+ * Counts the words of text files and prints the most common ones.
+ *
+ *     burn run wordfreq.bn [--top <n>] <file>...
+ *
+ * Reads standard input when no file is given.
+ */
+import "std/cli"
+import "std/fs"
+import "std/list"
+import "std/math"
+import "std/process"
+import "std/strings"
+
+fun main() {
+    var cli = new Cli("wordfreq", "Counts the words of text files and prints the most common ones.")
+    cli.option("top", "n", "how many words to show", "10")
+    cli.positional("file", "the text files to read; standard input when none is given")
+    var parsed = cli.parse(args())
+    if (parsed.helpWanted) {
+        print(cli.help())
+        return
+    }
+    if (parsed.error != null) {
+        eprint("wordfreq: ${parsed.error}")
+        exit(2)
+    }
+    var top = parsed.intOption("top") ?? 10
+    var text = ""
+    if (len(parsed.positionals) == 0) {
+        text = readStdin()
+    }
+    for path in parsed.positionals {
+        if (!fileExists(path)) {
+            eprint("wordfreq: no such file: ${path}")
+            exit(1)
+        }
+        text += readFile(path) + "\n"
+    }
+    {string: int} counts = {}
+    var total = 0
+    for word in words(lower(text)) {
+        var w = ""
+        for c in chars(word) {
+            if (isAlphanumeric(c) || (c == "'" && w != "")) {
+                w += c
+            }
+        }
+        if (w != "") {
+            counts[w] = (counts[w] ?? 0) + 1
+            total += 1
+        }
+    }
+    var ranked = sortWith(keys(counts), fun(a: string, b: string): bool {
+        var ca = counts[a] ?? 0
+        var cb = counts[b] ?? 0
+        if (ca != cb) {
+            return ca > cb
+        }
+        return a < b
+    })
+    print("${total} words, ${len(ranked)} different")
+    var shown = min(top, len(ranked))
+    for i in 0..shown {
+        var w = ranked[i]
+        print("${padLeft("${counts[w] ?? 0}", 6, " ")}  ${w}")
+    }
+}

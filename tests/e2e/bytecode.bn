@@ -391,3 +391,31 @@ pub fun httpServersAnswerOnBvmAndNatively() {
     }
     Files.remove(tmp)
 }
+
+/** The programs in `examples/apps` compile without warnings, and the ones that need no network give the same output on bvm and natively. */
+pub fun exampleAppsBuildAndRun() {
+    var tmp = tempDir("apps")
+    for name in ["wordfreq", "todo", "notes_api", "releases", "life"] {
+        var c = burn(".", ["check", "examples/apps/${name}.bn"])
+        check(c.code == 0 && both(c) == "", "examples/apps/${name}.bn: ${both(c)}")
+    }
+    var wordfreq = ["examples/apps/wordfreq.bn", "--top", "5", "tests/apps/sample.txt"]
+    var life = ["examples/apps/life.bn", "--plain", "--generations", "90"]
+    same(both(burn(".", ["run", wordfreq[0], wordfreq[1], wordfreq[2], wordfreq[3]])), readFile("tests/apps/wordfreq.out"), "examples/apps/wordfreq.bn (bvm)")
+    same(both(burn(".", ["run", life[0], life[1], life[2], life[3]])), readFile("tests/apps/life.out"), "examples/apps/life.bn (bvm)")
+    var list = "${tmp}/todo.txt"
+    burn(".", ["run", "examples/apps/todo.bn", "--file", list, "add", "buy", "milk"])
+    burn(".", ["run", "examples/apps/todo.bn", "--file", list, "add", "call", "Ada"])
+    burn(".", ["run", "examples/apps/todo.bn", "--file", list, "done", "1"])
+    var todo = both(burn(".", ["run", "examples/apps/todo.bn", "--file", list, "list"]))
+    check(contains(todo, "call Ada") && !contains(todo, "buy milk"), todo)
+    if (nativeSupported()) {
+        var b = burn(".", ["build", wordfreq[0], "-o", "${tmp}/wordfreq"])
+        check(b.code == 0, both(b))
+        same(both(run(".", "${tmp}/wordfreq", ["--top", "5", "tests/apps/sample.txt"])), readFile("tests/apps/wordfreq.out"), "examples/apps/wordfreq.bn (native)")
+        b = burn(".", ["build", life[0], "-o", "${tmp}/life"])
+        check(b.code == 0, both(b))
+        same(both(run(".", "${tmp}/life", ["--plain", "--generations", "90"])), readFile("tests/apps/life.out"), "examples/apps/life.bn (native)")
+    }
+    Files.remove(tmp)
+}

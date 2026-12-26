@@ -1,0 +1,70 @@
+/**
+ * Looks up the latest Burn release on GitHub and lists its downloads, with error handling for failed requests.
+ *
+ *     burn run releases.bn
+ *
+ * Built step by step in the guide "Making HTTP requests".
+ */
+import "std/http"
+import "std/json"
+import "std/process"
+import "std/result"
+import "std/strings"
+
+const API = "https://api.github.com/repos/burnlang/burn"
+
+fun getJson(url: string): Result<any, string> {
+    var response = HTTP.get(url)
+    if (response.statusCode == 0) {
+        return Result.Err("cannot reach ${url}: ${trim(response.body)}")
+    }
+    if (response.statusCode != 200) {
+        var message = JSON.get(parseJSON(response.body), "message")
+        return Result.Err("${url} answered ${response.statusCode}: ${message}")
+    }
+    return Result.Ok(parseJSON(response.body))
+}
+
+fun size(bytes: int): string {
+    if (bytes < 1024) {
+        return "${bytes} B"
+    }
+    if (bytes < 1024 * 1024) {
+        return "${bytes / 1024} KB"
+    }
+    var tenths = bytes * 10 / (1024 * 1024)
+    return "${tenths / 10}.${tenths % 10} MB"
+}
+
+fun show(tag: string): Result<int, string> {
+    var release = getJson("${API}/releases/tags/${tag}")?
+    print("${JSON.get(release, "name")}, published ${substring(JSON.get(release, "published_at") as string, 0, 10)}")
+    var assets = JSON.get(release, "assets")
+    if (!(assets is [any])) {
+        return Result.Err("the release has no list of assets")
+    }
+    for a in assets as [any] {
+        var name = JSON.get(a, "name") as string
+        var bytes = JSON.get(a, "size") as int
+        print("  ${padRight(name, 28, " ")} ${padLeft(size(bytes), 8, " ")}")
+    }
+    return Result.Ok(len(assets as [any]))
+}
+
+fun main() {
+    HTTP.addHeader("Accept: application/vnd.github+json")
+    HTTP.addHeader("X-GitHub-Api-Version: 2022-11-28")
+    var token = env("GITHUB_TOKEN")
+    if (token != "") {
+        HTTP.addHeader("Authorization: Bearer ${token}")
+    }
+    for tag in args() {
+        match show(tag) {
+            Result.Ok(n) => print("  ${n} files")
+            Result.Err(e) => {
+                eprint("error: ${e}")
+                exit(1)
+            }
+        }
+    }
+}

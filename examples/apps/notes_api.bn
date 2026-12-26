@@ -1,0 +1,70 @@
+/**
+ * A JSON API that keeps notes in memory: `GET /notes`, `GET /notes/:id`, `POST /notes`, `DELETE /notes/:id`.
+ *
+ *     burn run notes_api.bn
+ *     curl -X POST -d '{"text": "buy milk"}' http://localhost:8080/notes
+ *
+ * Listens on `$PORT`, or 8080. Built step by step in the guide "Writing a web server".
+ */
+import "std/http"
+import "std/json"
+import "std/process"
+
+def type Note {
+    int id
+    string text
+}
+
+fun main() {
+    [Note] notes = []
+    var nextId = 1
+    var server = new Server()
+
+    server.get("/notes", fun(req: Request): Response {
+        return Response.json(notes)
+    })
+
+    server.get("/notes/:id", fun(req: Request): Response {
+        for n in notes {
+            if ("${n.id}" == req.param("id")) {
+                return Response.json(n)
+            }
+        }
+        return Response.status(404, "no note ${req.param("id")}")
+    })
+
+    server.post("/notes", fun(req: Request): Response {
+        any body = null
+        try {
+            body = req.json()
+        } catch (e: JsonError) {
+            return Response.status(400, "the body is not JSON: ${e.message}")
+        }
+        var text = JSON.get(body, "text")
+        if (!(text is string) || text == "") {
+            return Response.status(400, "send {\"text\": \"...\"}")
+        }
+        var note = Note { id: nextId, text: text }
+        nextId += 1
+        notes.push(note)
+        return Response.json(note).withHeader("Location", "/notes/${note.id}")
+    })
+
+    server.delete("/notes/:id", fun(req: Request): Response {
+        for i in 0..len(notes) {
+            if ("${notes[i].id}" == req.param("id")) {
+                notes.remove(i)
+                return Response.status(204, "")
+            }
+        }
+        return Response.status(404, "no note ${req.param("id")}")
+    })
+
+    var port = env("PORT")
+    if (port == "") {
+        port = "8080"
+    }
+    server.open(toInt(port))
+    print("listening on http://localhost:${server.port()}")
+    server.serve()
+}
