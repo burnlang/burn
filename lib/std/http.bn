@@ -477,6 +477,7 @@ pub def struct Server {
     bool stopping = false
     int boundPort = 0
     int listener = -1
+    Route? fallback = null
 
     /**
      * Adds a route for any method.
@@ -547,6 +548,23 @@ pub def struct Server {
      */
     fun delete(path: string, handler: fun(Request): Response) {
         route("DELETE", path, handler)
+    }
+
+    /**
+     * Sets the function that answers requests whose path matches no route, instead of the built-in `404 not found` in
+     * plain text. Requests whose path matches a route but not its method still get `405`. A handler that throws gets a
+     * `500` response, like a route's.
+     *
+     * @param handler the function that answers unmatched requests
+     * @since 26.1
+     * @example
+     *     server.notFound(fun(req: Request): Response {
+     *         return new Response(404, "<h1>No page at ${req.path}</h1>", ["Content-Type: text/html; charset=utf-8"])
+     *     })
+     */
+    fun notFound(handler: fun(Request): Response) {
+        [string] anyPath = []
+        fallback = Route { method: "*", parts: anyPath, handler: handler }
     }
 
     /**
@@ -701,7 +719,10 @@ pub def struct Server {
         send(fd, answer(req), req.method == "HEAD")
     }
 
-    /** The response of the first route that matches `req`: `404` when none matches the path, `405` when only the method differs. */
+    /**
+     * The response of the first route that matches `req`: the {@link Server.notFound} handler's, or `404`, when none
+     * matches the path, and `405` when only the method differs.
+     */
     priv fun answer(req: Request): Response {
         var parts = pathParts(req.path)
         var pathMatched = false
@@ -715,17 +736,25 @@ pub def struct Server {
                 continue
             }
             req.params = params
-            try {
-                return r.handler(req)
-            } catch (e: Exception) {
-                eprint("error: ${req.method} ${req.path}: ${e.message}")
-                return Response.status(500, "internal server error")
-            }
+            return run(r.handler, req)
         }
         if (pathMatched) {
             return Response.status(405, "method not allowed")
         }
+        if (fallback != null) {
+            return run(fallback!!.handler, req)
+        }
         return Response.status(404, "not found")
+    }
+
+    /** The response of `handler` to `req`, or `500` when it throws, with the error printed to standard error. */
+    priv fun run(handler: fun(Request): Response, req: Request): Response {
+        try {
+            return handler(req)
+        } catch (e: Exception) {
+            eprint("error: ${req.method} ${req.path}: ${e.message}")
+            return Response.status(500, "internal server error")
+        }
     }
 
     /** Writes `res` to connection `fd`, without the body for a `HEAD` request. */
