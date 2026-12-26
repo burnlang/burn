@@ -1,0 +1,123 @@
+/**
+ * Conway's Game of Life in the terminal, starting from a Gosper glider gun.
+ *
+ *     burn run life.bn [--generations <n>] [--plain]
+ *
+ * `--plain` prints the population every ten generations instead of drawing, for logs and tests.
+ */
+import "std/cli"
+import "std/process"
+import "std/time"
+
+const WIDTH = 64
+const HEIGHT = 24
+
+const GUN = [
+    "........................O...........",
+    "......................O.O...........",
+    "............OO......OO............OO",
+    "...........O...O....OO............OO",
+    "OO........O.....O...OO..............",
+    "OO........O...O.OO....O.O...........",
+    "..........O.....O.......O...........",
+    "...........O...O....................",
+    "............OO......................"
+]
+
+/** The cells of a new board, with the glider gun near the top left. */
+fun start(): [bool] {
+    [bool] cells = []
+    for i in 0..WIDTH * HEIGHT {
+        cells.push(false)
+    }
+    for y in 0..len(GUN) {
+        var row = chars(GUN[y])
+        for x in 0..len(row) {
+            if (row[x] == "O") {
+                cells[(y + 2) * WIDTH + x + 2] = true
+            }
+        }
+    }
+    return cells
+}
+
+/** The next generation. The board does not wrap around, so gliders leave it at the bottom right. */
+fun step(cells: [bool]): [bool] {
+    [bool] next = []
+    for y in 0..HEIGHT {
+        for x in 0..WIDTH {
+            var n = 0
+            for dy in -1..2 {
+                for dx in -1..2 {
+                    var nx = x + dx
+                    var ny = y + dy
+                    if ((dx != 0 || dy != 0) && nx >= 0 && nx < WIDTH && ny >= 0 && ny < HEIGHT && cells[ny * WIDTH + nx]) {
+                        n += 1
+                    }
+                }
+            }
+            var alive = cells[y * WIDTH + x]
+            next.push(n == 3 || (alive && n == 2))
+        }
+    }
+    return next
+}
+
+fun population(cells: [bool]): int {
+    var n = 0
+    for c in cells {
+        if (c) {
+            n += 1
+        }
+    }
+    return n
+}
+
+/** The board as text, with the cursor moved back to the top left first so each frame draws over the last. */
+fun frame(cells: [bool], generation: int): string {
+    var out = "\u{1b}[H"
+    for y in 0..HEIGHT {
+        var line = ""
+        for x in 0..WIDTH {
+            if (cells[y * WIDTH + x]) {
+                line += "█"
+            } else {
+                line += "·"
+            }
+        }
+        out += line + "\n"
+    }
+    return out + "generation ${generation}, ${population(cells)} alive\n"
+}
+
+fun main() {
+    var cli = new Cli("life", "Conway's Game of Life, starting from a glider gun.")
+    cli.option("generations", "g", "how many generations to run", "300")
+    cli.flag("plain", "p", "print the population every ten generations instead of drawing")
+    var parsed = cli.parse(args())
+    if (parsed.helpWanted) {
+        print(cli.help())
+        return
+    }
+    if (parsed.error != null) {
+        eprint("life: ${parsed.error}")
+        exit(2)
+    }
+    var generations = parsed.intOption("generations") ?? 300
+    var plain = parsed.flag("plain")
+    var cells = start()
+    if (!plain) {
+        write("\u{1b}[2J")
+    }
+    for g in 0..generations + 1 {
+        if (plain) {
+            if (g % 10 == 0) {
+                print("generation ${g}: ${population(cells)} alive")
+            }
+        } else {
+            write(frame(cells, g))
+            sleep(40)
+        }
+        cells = step(cells)
+    }
+}

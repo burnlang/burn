@@ -21,7 +21,7 @@ jobs:
         run: sh scripts/test.sh --toolchain "$RUNNER_TEMP/burn"
       - name: Toolchain smoke test
         run: |
-          "$RUNNER_TEMP/burn/bin/burnfmt" --check examples/*.bn lib/std/*.bn lib/tools/*.bn
+          "$RUNNER_TEMP/burn/bin/burnfmt" --check examples/*.bn examples/apps/*.bn lib/std/*.bn lib/tools/*.bn
           "$RUNNER_TEMP/burn/bin/burni" examples/fib.bn
           "$RUNNER_TEMP/burn/bin/burn" run examples/fib.bn
           "$RUNNER_TEMP/burn/bin/burn" run --native examples/fib.bn
