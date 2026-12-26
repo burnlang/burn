@@ -309,6 +309,68 @@ pub fun currentTime(): string {
 }
 
 /**
+ * Appends one part of a formatted duration, with a space before it if needed.
+ *
+ * @param text the parts so far
+ * @param part the part to add
+ * @return the text with the part added
+ * @since 26.1
+ */
+priv fun appendDurationPart(text: string, part: string): string {
+    if (len(text) == 0) {
+        return part
+    }
+    return text + " " + part
+}
+
+/**
+ * Formats a duration in milliseconds as short, readable text.
+ *
+ * Below a second the milliseconds are shown, below a minute the seconds
+ * with one decimal, and from a minute on whole hours, minutes and
+ * seconds. Parts that are 0 are left out after the first one. Smaller
+ * units are cut off, not rounded, so `59999` gives `"59.9 s"`.
+ *
+ * @param ms the duration in milliseconds; a negative one gets a leading `-`
+ * @return the formatted duration, for example `"2 min 5 s"`
+ * @see formatTime
+ * @since 26.1
+ * @example
+ *     formatDuration(950)  // "950 ms"
+ *     formatDuration(4200)  // "4.2 s"
+ *     formatDuration(3725000)  // "1 h 2 min 5 s"
+ */
+pub fun formatDuration(ms: int): string {
+    if (ms < 0) {
+        return "-" + formatDuration(-ms)
+    }
+    if (ms < 1000) {
+        return "${ms} ms"
+    }
+    if (ms < 60000) {
+        var tenths = ms / 100 % 10
+        if (tenths == 0) {
+            return "${ms / 1000} s"
+        }
+        return "${ms / 1000}.${tenths} s"
+    }
+    var h = ms / 3600000
+    var m = ms / 60000 % 60
+    var s = ms / 1000 % 60
+    var out = ""
+    if (h > 0) {
+        out = "${h} h"
+    }
+    if (m > 0) {
+        out = appendDurationPart(out, "${m} min")
+    }
+    if (s > 0) {
+        out = appendDurationPart(out, "${s} s")
+    }
+    return out
+}
+
+/**
  * Converts hours to minutes.
  *
  * @param hours the number of hours
