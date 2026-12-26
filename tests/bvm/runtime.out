@@ -146,3 +146,4 @@ exc_pending        0
 exc_take           0
 exc_uncaught       0
 exc_rethrow        1
+net_op             3

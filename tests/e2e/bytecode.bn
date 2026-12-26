@@ -365,3 +365,29 @@ pub fun nativeProgramsLoadSharedLibraries() {
     check(b.code != 0 && contains(both(b), "help: an @Extern function names a C function that is not in the program"), both(b))
     Files.remove(tmp)
 }
+
+/** `std/http`'s server answers requests the same way on bvm and in native executables; JavaScript output cannot listen and says so. */
+pub fun httpServersAnswerOnBvmAndNatively() {
+    var dir = "tests/native"
+    var tmp = tempDir("http-server")
+    var expected = readFile("${dir}/http_server.out")
+    var vm = burn(tmp, ["run", "${root()}/${dir}/http_server.bn"])
+    check(vm.code == 0, both(vm))
+    same(vm.out, expected, "${dir}/http_server.bn (bvm)")
+    check(contains(vm.err, "error: GET /boom: it broke"), vm.err)
+    if (nativeSupported()) {
+        var b = burn(".", ["build", "${dir}/http_server.bn", "-o", "${tmp}/http_server"])
+        check(b.code == 0, both(b))
+        var r = run(tmp, "${tmp}/http_server", [])
+        check(r.code == 0, both(r))
+        same(r.out, expected, "${dir}/http_server.bn (native)")
+    }
+    if (has("node", "--version")) {
+        writeFile("${tmp}/listen.bn", "import \"std/http\"\n\nfun main() {\n    new Server().listen(0)\n}\n")
+        var b = burn(".", ["build", "${tmp}/listen.bn", "--target", "js", "-o", "${tmp}/listen.js"])
+        check(b.code == 0, both(b))
+        var js = both(run(".", "node", ["${tmp}/listen.js"]))
+        check(contains(js, "ServerError: an HTTP server needs a native or bvm program"), js)
+    }
+    Files.remove(tmp)
+}

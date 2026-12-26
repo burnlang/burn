@@ -1,4 +1,7 @@
 import "json"
+import "std/exception"
+import "encoding"
+import "url"
 
 /**
  * The response to an HTTP request.
@@ -209,4 +212,563 @@ pub def static struct HTTP {
     static fun parseJSON(body: string): any {
         return JSON.parse(body)
     }
+}
+
+/**
+ * A request that a {@link Server} received.
+ *
+ * @param method the method in capitals, for example `"GET"`
+ * @param path the path without the query, for example `"/users/7"`
+ * @param query the query without the `?`, or `""`
+ * @param headers the header lines in the form `Name: value`
+ * @param body the body, as text
+ * @param params the parts of the path that `:name` and `*` in the route matched
+ * @since 26.1
+ */
+pub def struct Request {
+    string method = "GET"
+    string path = "/"
+    string query = ""
+    [string] headers = []
+    string body = ""
+    {string: string} params = {}
+
+    /**
+     * Returns a header's value. Header names are compared without case.
+     *
+     * @param name the header's name, for example `"Content-Type"`
+     * @return the value, or `null` if the request has no such header
+     * @since 26.1
+     * @example
+     *     var agent = req.header("User-Agent") ?? "unknown"
+     */
+    fun header(name: string): string? {
+        var wanted = lower(name)
+        for line in headers {
+            var i = indexOf(line, ":")
+            if (i > 0 && lower(trim(substring(line, 0, i))) == wanted) {
+                return trim(substring(line, i + 1, len(line)))
+            }
+        }
+        return null
+    }
+
+    /**
+     * Returns the part of the path that `:name` in the route matched; `*` matches the rest of the path.
+     *
+     * @param name the name after `:` in the route, or `"*"`
+     * @return the matched text, or `""` if the route has no such part
+     * @since 26.1
+     * @example
+     *     server.get("/users/:id", fun(req: Request): Response {
+     *         return Response.text("user ${req.param("id")}")
+     *     })
+     */
+    fun param(name: string): string {
+        return params[name] ?? ""
+    }
+
+    /**
+     * Returns a value of the query string, decoded.
+     *
+     * @param name the key, for example `"page"` for `?page=2`
+     * @return the value, or `null` if the query has no such key
+     * @since 26.1
+     * @example
+     *     var page = toInt(req.queryParam("page") ?? "1")
+     */
+    fun queryParam(name: string): string? {
+        var values = parseQuery(query)
+        if (!has(values, name)) {
+            return null
+        }
+        return values[name]
+    }
+
+    /**
+     * Parses the body as JSON.
+     *
+     * @return the parsed value
+     * @throws JsonError when the body is not valid JSON
+     * @since 26.1
+     * @example
+     *     var data = req.json()
+     *     var name = JSON.get(data, "name")
+     */
+    fun json(): any {
+        return JSON.parse(body)
+    }
+}
+
+/**
+ * The answer a {@link Server} handler gives.
+ *
+ * Make one with {@link Response.text}, {@link Response.json}, {@link Response.html} or {@link Response.status}, and add
+ * headers with {@link Response.withHeader}. The server adds `Content-Length` and `Connection: close` itself.
+ *
+ * @param statusCode the HTTP status code
+ * @param body the body
+ * @param headers header lines in the form `Name: value`
+ * @since 26.1
+ */
+pub def struct Response(statusCode: int, body: string, headers: [string]) {
+
+    /**
+     * Makes a plain text response.
+     *
+     * @param body the text
+     * @return a `200` response with `Content-Type: text/plain; charset=utf-8`
+     * @since 26.1
+     * @example
+     *     return Response.text("hello")
+     */
+    static fun text(body: string): Response {
+        return new Response(200, body, ["Content-Type: text/plain; charset=utf-8"])
+    }
+
+    /**
+     * Makes a JSON response.
+     *
+     * @param value the value to send, turned into JSON with `toJSON`
+     * @return a `200` response with `Content-Type: application/json`
+     * @since 26.1
+     * @example
+     *     return Response.json({"id": 7, "name": "Ada"})
+     */
+    static fun json(value: any): Response {
+        return new Response(200, toJSON(value), ["Content-Type: application/json"])
+    }
+
+    /**
+     * Makes an HTML response.
+     *
+     * @param body the HTML
+     * @return a `200` response with `Content-Type: text/html; charset=utf-8`
+     * @since 26.1
+     * @example
+     *     return Response.html("<h1>Hello</h1>")
+     */
+    static fun html(body: string): Response {
+        return new Response(200, body, ["Content-Type: text/html; charset=utf-8"])
+    }
+
+    /**
+     * Makes a plain text response with a status code.
+     *
+     * @param code the status code, for example `404`
+     * @param body the text
+     * @return the response
+     * @since 26.1
+     * @example
+     *     return Response.status(404, "no such user")
+     */
+    static fun status(code: int, body: string): Response {
+        return new Response(code, body, ["Content-Type: text/plain; charset=utf-8"])
+    }
+
+    /**
+     * Makes a redirect.
+     *
+     * @param location where to send the client
+     * @return a `302 Found` response with a `Location` header
+     * @since 26.1
+     * @example
+     *     return Response.redirect("/login")
+     */
+    static fun redirect(location: string): Response {
+        return new Response(302, "", ["Location: ${location}"])
+    }
+
+    /**
+     * Adds a header and returns the same response, so calls can be chained.
+     *
+     * @param name the header's name
+     * @param value its value
+     * @return this response
+     * @since 26.1
+     * @example
+     *     return Response.text("hi").withHeader("Cache-Control", "no-store")
+     */
+    fun withHeader(name: string, value: string): Response {
+        headers.push("${name}: ${value}")
+        return self
+    }
+}
+
+/**
+ * The reason phrase of an HTTP status code.
+ *
+ * @param code the status code
+ * @return the phrase, for example `"Not Found"` for `404`, or `""` for an unknown code
+ * @since 26.1
+ * @example
+ *     statusText(404)  // "Not Found"
+ */
+pub fun statusText(code: int): string {
+    var known: {int: string} = {100: "Continue", 200: "OK", 201: "Created", 202: "Accepted", 204: "No Content", 301: "Moved Permanently", 302: "Found", 303: "See Other", 304: "Not Modified", 307: "Temporary Redirect", 308: "Permanent Redirect", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed", 409: "Conflict", 410: "Gone", 413: "Content Too Large", 415: "Unsupported Media Type", 422: "Unprocessable Content", 429: "Too Many Requests", 500: "Internal Server Error", 501: "Not Implemented", 502: "Bad Gateway", 503: "Service Unavailable", 504: "Gateway Timeout"}
+    return known[code] ?? ""
+}
+
+/**
+ * Raised by {@link Server.listen} when the server cannot listen, for example because the port is taken.
+ *
+ * @since 26.1
+ */
+pub def struct ServerError(message: string) : Exception(message) {}
+
+/** A route of a {@link Server}: the method (`"*"` for any), the parts of the path, and the handler. */
+priv def type Route {
+    string method
+    [string] parts
+    fun(Request): Response handler
+}
+
+/** The parts of a path between `/`s, without empty ones. */
+priv fun pathParts(path: string): [string] {
+    [string] out = []
+    for p in split(path, "/") {
+        if (p != "") {
+            out.push(p)
+        }
+    }
+    return out
+}
+
+/** The byte length of text, as `Content-Length` counts it. */
+priv fun byteLength(text: string): int {
+    return len(bytes(text))
+}
+
+/**
+ * An HTTP/1.1 server.
+ *
+ * Add routes with {@link Server.get}, {@link Server.post} and the others, then call {@link Server.listen}. A route's
+ * path can have `:name` parts, which match one part of the request's path, and end in `*`, which matches the rest;
+ * the handler reads them with {@link Request.param}. Routes are tried in the order they were added.
+ *
+ * The server answers one request at a time, on the thread that called `listen`, and closes each connection after its
+ * response. A handler that throws gets a `500` response, and the error is printed to standard error. It works in
+ * native executables and on bvm; JavaScript output cannot listen for connections.
+ *
+ * @since 26.1
+ * @example
+ *     import "std/http"
+ *
+ *     fun main() {
+ *         var server = new Server()
+ *         server.get("/", fun(req: Request): Response {
+ *             return Response.text("hello")
+ *         })
+ *         server.get("/users/:id", fun(req: Request): Response {
+ *             return Response.json({"id": req.param("id")})
+ *         })
+ *         server.listen(8080)
+ *     }
+ */
+pub def struct Server {
+    [Route] routes = []
+    string host = "0.0.0.0"
+    int timeoutMs = 10000
+    int maxBodyBytes = 16777216
+    bool stopping = false
+    int boundPort = 0
+    int listener = -1
+
+    /**
+     * Adds a route for any method.
+     *
+     * @param method the method, for example `"PUT"`, or `"*"` for any
+     * @param path the route, for example `"/users/:id"`
+     * @param handler the function that answers matching requests
+     * @since 26.1
+     * @example
+     *     server.route("OPTIONS", "*", fun(req: Request): Response {
+     *         return Response.status(204, "")
+     *     })
+     */
+    fun route(method: string, path: string, handler: fun(Request): Response) {
+        routes.push(Route { method: upper(method), parts: pathParts(path), handler: handler })
+    }
+
+    /**
+     * Adds a route for `GET` requests, which also answers `HEAD`.
+     *
+     * @param path the route
+     * @param handler the function that answers matching requests
+     * @since 26.1
+     */
+    fun get(path: string, handler: fun(Request): Response) {
+        route("GET", path, handler)
+    }
+
+    /**
+     * Adds a route for `POST` requests.
+     *
+     * @param path the route
+     * @param handler the function that answers matching requests
+     * @since 26.1
+     */
+    fun post(path: string, handler: fun(Request): Response) {
+        route("POST", path, handler)
+    }
+
+    /**
+     * Adds a route for `PUT` requests.
+     *
+     * @param path the route
+     * @param handler the function that answers matching requests
+     * @since 26.1
+     */
+    fun put(path: string, handler: fun(Request): Response) {
+        route("PUT", path, handler)
+    }
+
+    /**
+     * Adds a route for `PATCH` requests.
+     *
+     * @param path the route
+     * @param handler the function that answers matching requests
+     * @since 26.1
+     */
+    fun patch(path: string, handler: fun(Request): Response) {
+        route("PATCH", path, handler)
+    }
+
+    /**
+     * Adds a route for `DELETE` requests.
+     *
+     * @param path the route
+     * @param handler the function that answers matching requests
+     * @since 26.1
+     */
+    fun delete(path: string, handler: fun(Request): Response) {
+        route("DELETE", path, handler)
+    }
+
+    /**
+     * Listens on a port and answers requests until {@link Server.stop} is called.
+     *
+     * It listens on every address unless `host` is set first, for example to `"127.0.0.1"` to accept only connections
+     * from the same machine.
+     *
+     * @param port the port, or `0` to let the system pick a free one (see {@link Server.port})
+     * @throws ServerError when it cannot listen, for example because the port is taken
+     * @since 26.1
+     * @example
+     *     var server = new Server()
+     *     server.host = "127.0.0.1"
+     *     server.listen(3000)
+     */
+    fun listen(port: int) {
+        open(port)
+        serve()
+    }
+
+    /**
+     * Starts listening without answering requests yet; {@link Server.serve} answers them. This lets a program learn the
+     * port before it blocks, for example to print it.
+     *
+     * @param port the port, or `0` to let the system pick one
+     * @throws ServerError when it cannot listen
+     * @since 26.1
+     * @example
+     *     server.open(0)
+     *     print("listening on http://localhost:${server.port()}")
+     *     server.serve()
+     */
+    fun open(port: int) {
+        var r = __netOp("listen", 0, "${host}:${port}")
+        if (r[0] == "-1") {
+            throw new ServerError(r[1])
+        }
+        listener = toInt(r[0])
+        boundPort = toInt(r[1])
+        stopping = false
+    }
+
+    /**
+     * Returns the port the server listens on, once {@link Server.open} or {@link Server.listen} has bound it.
+     *
+     * @return the port, or `0` before that
+     * @since 26.1
+     */
+    fun port(): int {
+        return boundPort
+    }
+
+    /**
+     * Answers requests on the port that {@link Server.open} bound, until {@link Server.stop} is called.
+     *
+     * @since 26.1
+     */
+    fun serve() {
+        while (!stopping && listener >= 0) {
+            var c = __netOp("accept", listener, "")
+            if (c[0] == "-1") {
+                continue
+            }
+            var fd = toInt(c[0])
+            handle(fd)
+            __netOp("close", fd, "")
+        }
+        if (listener >= 0) {
+            __netOp("close", listener, "")
+            listener = -1
+        }
+    }
+
+    /**
+     * Stops the server after the response it is working on. Call it from a handler.
+     *
+     * @since 26.1
+     * @example
+     *     server.post("/quit", fun(req: Request): Response {
+     *         server.stop()
+     *         return Response.text("bye")
+     *     })
+     */
+    fun stop() {
+        stopping = true
+    }
+
+    /** Reads one request from connection `fd`, answers it, and reports problems on standard error. */
+    priv fun handle(fd: int) {
+        __netOp("timeout", fd, "${timeoutMs}")
+        var text = ""
+        var headEnd = -1
+        while (headEnd < 0) {
+            var r = __netOp("read", fd, "")
+            if (r[0] == "-1" || r[0] == "0") {
+                return
+            }
+            text += r[1]
+            headEnd = indexOf(text, "\r\n\r\n")
+            if (headEnd < 0 && len(text) > 65536) {
+                send(fd, Response.status(431, "the request's headers are too large"), false)
+                return
+            }
+        }
+        var head = substring(text, 0, headEnd)
+        var body = substring(text, headEnd + 4, len(text))
+        var lines = split(head, "\r\n")
+        var first = split(lines[0], " ")
+        if (len(first) != 3 || !startsWith(first[2], "HTTP/")) {
+            send(fd, Response.status(400, "the request line is not `METHOD /path HTTP/1.1`"), false)
+            return
+        }
+        var req = new Request()
+        req.method = upper(first[0])
+        var target = first[1]
+        var q = indexOf(target, "?")
+        if (q >= 0) {
+            req.query = substring(target, q + 1, len(target))
+            target = substring(target, 0, q)
+        }
+        req.path = urlDecode(target, false) ?? target
+        for i in 1..len(lines) {
+            if (trim(lines[i]) != "") {
+                req.headers.push(lines[i])
+            }
+        }
+        var lengthText = req.header("Content-Length") ?? "0"
+        if (!isInt(lengthText) || toInt(lengthText) < 0) {
+            send(fd, Response.status(400, "Content-Length is not a number"), false)
+            return
+        }
+        if (req.header("Transfer-Encoding") != null) {
+            send(fd, Response.status(501, "chunked request bodies are not supported; send Content-Length"), false)
+            return
+        }
+        var want = toInt(lengthText)
+        if (want > maxBodyBytes) {
+            send(fd, Response.status(413, "the body is larger than ${maxBodyBytes} bytes"), false)
+            return
+        }
+        var have = byteLength(body)
+        while (have < want) {
+            var r = __netOp("read", fd, "")
+            if (r[0] == "-1" || r[0] == "0") {
+                return
+            }
+            body += r[1]
+            have += toInt(r[0])
+        }
+        req.body = body
+        send(fd, answer(req), req.method == "HEAD")
+    }
+
+    /** The response of the first route that matches `req`: `404` when none matches the path, `405` when only the method differs. */
+    priv fun answer(req: Request): Response {
+        var parts = pathParts(req.path)
+        var pathMatched = false
+        for r in routes {
+            var params = matchParts(r.parts, parts)
+            if (params == null) {
+                continue
+            }
+            pathMatched = true
+            if (r.method != "*" && r.method != req.method && !(r.method == "GET" && req.method == "HEAD")) {
+                continue
+            }
+            req.params = params
+            try {
+                return r.handler(req)
+            } catch (e: Exception) {
+                eprint("error: ${req.method} ${req.path}: ${e.message}")
+                return Response.status(500, "internal server error")
+            }
+        }
+        if (pathMatched) {
+            return Response.status(405, "method not allowed")
+        }
+        return Response.status(404, "not found")
+    }
+
+    /** Writes `res` to connection `fd`, without the body for a `HEAD` request. */
+    priv fun send(fd: int, res: Response, headOnly: bool) {
+        var out = "HTTP/1.1 ${res.statusCode} ${statusText(res.statusCode)}\r\n"
+        var hasType = false
+        for h in res.headers {
+            out += h + "\r\n"
+            if (startsWith(lower(h), "content-type:")) {
+                hasType = true
+            }
+        }
+        if (!hasType && res.body != "") {
+            out += "Content-Type: text/plain; charset=utf-8\r\n"
+        }
+        out += "Content-Length: ${byteLength(res.body)}\r\nConnection: close\r\n\r\n"
+        if (!headOnly) {
+            out += res.body
+        }
+        __netOp("write", fd, out)
+    }
+}
+
+/** The values that `:name` and `*` parts of `route` match in `path`, or `null` if it does not match. */
+priv fun matchParts(route: [string], path: [string]): {string: string}? {
+    {string: string} params = {}
+    for i in 0..len(route) {
+        var r = route[i]
+        if (r == "*") {
+            [string] rest = []
+            for j in i..len(path) {
+                rest.push(path[j])
+            }
+            params["*"] = join(rest, "/")
+            return params
+        }
+        if (i >= len(path)) {
+            return null
+        }
+        if (startsWith(r, ":")) {
+            params[substring(r, 1, len(r))] = path[i]
+        } else if (r != path[i]) {
+            return null
+        }
+    }
+    if (len(route) != len(path)) {
+        return null
+    }
+    return params
 }

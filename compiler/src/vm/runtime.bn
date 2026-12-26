@@ -105,6 +105,7 @@ pub fun runtimeSymbols(): {string: string} {
     out["Exec"] = "exec"
     out["FsOp"] = "fs_op"
     out["ListDir"] = "list_dir"
+    out["NetOp"] = "net_op"
     out["Cwd"] = "cwd"
     out["ExitNow"] = "exit_now"
     out["Panic"] = "panic"

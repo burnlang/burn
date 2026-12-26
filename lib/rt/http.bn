@@ -38,6 +38,24 @@ fun cSetsockopt(fd: int, level: int, name: int, value: int, len: int): Int32
 
 fun cCloseSocket(fd: int): Int32
 
+@Extern("bind")
+fun cBind(fd: int, addr: int, len: int): Int32
+
+@Extern("listen")
+fun cListen(fd: int, backlog: int): Int32
+
+@Extern("accept")
+fun cAccept(fd: int, addr: int, len: int): Int32
+
+@Extern("getsockname")
+fun cGetsockname(fd: int, addr: int, len: int): Int32
+
+@Extern("recv")
+fun cNetRecv(fd: int, buf: int, n: int, flags: int): Int32
+
+@Extern("send")
+fun cNetSend(fd: int, buf: int, n: int, flags: int): Int32
+
 const VERSION = "26.1.1"
 
 /** The parts of a URL: whether it is `https`, the host, the port and the path with the query. */
@@ -484,4 +502,285 @@ unsafe fun sockRead(fd: int, p: int, n: int): int {
         return cRecv(fd, p, n, 0)
     }
     return cRead(fd, p, n)
+}
+
+/** A two-string result for `std/http`'s server: a number (a socket, a count, or `-1` for an error) and a text. */
+unsafe fun netResult(code: int, text: string): int {
+    var out = stringArray()
+    var c = "${code}"
+    arrayPush(out, retain(__addr(c)))
+    var t = text
+    arrayPush(out, retain(__addr(t)))
+    return out
+}
+
+/** `SOL_SOCKET`, which is 1 on Linux and 0xffff on macOS and Windows. */
+unsafe fun solSocket(): int {
+    if (isMacos() || isWindows()) {
+        return 65535
+    }
+    return 1
+}
+
+/** Sets the socket option `name` of `fd` to the 4-byte `value`. */
+unsafe fun setIntOption(fd: int, name: int, value: int) {
+    var v = zalloc(8)
+    st32(v, value)
+    cSetsockopt(fd, solSocket(), name, v, 4)
+    cFree(v)
+}
+
+/** A listening socket on `host` (empty for every address) and `port` (`0` lets the system pick one), and the port it got. */
+unsafe fun netListen(host: string, port: string): int {
+    var hints = zalloc(64)
+    st32(hints, 1)
+    st32(hints + 8, 1)
+    var list = zalloc(8)
+    winsockStart()
+    var h = host
+    var pt = port
+    var node = 0
+    if (host != "") {
+        node = __addr(h) + STR_BYTES
+    }
+    var r = cGetaddrinfo(node, __addr(pt) + STR_BYTES, hints, list)
+    cFree(hints)
+    if (r != 0) {
+        var msg = cGaiStrerror(r)
+        cFree(list)
+        return netResult(-1, "cannot listen on ${host}:${port}: ${rawText(msg, cStrlen(msg))}")
+    }
+    var first = ld64(list)
+    cFree(list)
+    var addrAt = 24
+    if (isMacos() || isWindows()) {
+        addrAt = 32
+    }
+    var ai = first
+    var fd = -1
+    var last = "no address to listen on"
+    while (ai != 0 && fd < 0) {
+        var s = cSocket(ld32s(ai + 4), ld32s(ai + 8), ld32s(ai + 12))
+        if (s < 0) {
+            last = osError(sockErrno())
+        } else {
+            if (!isWindows()) {
+                var reuse = 2
+                if (isMacos()) {
+                    reuse = 4
+                }
+                setIntOption(s, reuse, 1)
+            }
+            if (cBind(s, ld64(ai + addrAt), ld32(ai + 16)) == 0 && cListen(s, 128) == 0) {
+                fd = s
+            } else {
+                last = osError(sockErrno())
+                cCloseSocket(s)
+            }
+        }
+        ai = ld64(ai + 40)
+    }
+    cFreeaddrinfo(first)
+    if (fd < 0) {
+        return netResult(-1, "cannot listen on ${host}:${port}: ${last}")
+    }
+    var addr = zalloc(128)
+    var size = zalloc(8)
+    st32(size, 128)
+    var got = 0
+    if (cGetsockname(fd, addr, size) == 0) {
+        got = (ld8(addr + 2) << 8) | ld8(addr + 3)
+    }
+    cFree(addr)
+    cFree(size)
+    return netResult(fd, "${got}")
+}
+
+/** The next connection to listening socket `fd`. */
+unsafe fun netAccept(fd: int): int {
+    while (true) {
+        var c = cAccept(fd, 0, 0)
+        if (c >= 0) {
+            if (isMacos()) {
+                setIntOption(c, 4130, 1)
+            }
+            return netResult(c, "")
+        }
+        var e = sockErrno()
+        if (e != 4) {
+            return netResult(-1, osError(e))
+        }
+    }
+}
+
+/** Whether error `e` of a socket call means its timeout ran out. */
+unsafe fun timedOut(e: int): bool {
+    if (isWindows()) {
+        return e == 10060
+    }
+    if (isMacos()) {
+        return e == 35
+    }
+    return e == 11
+}
+
+/** Reads `want` bytes or fewer from `fd` into `p`, retrying when a signal interrupts it: the count, `0` at the end, or `-1`. */
+unsafe fun recvSome(fd: int, p: int, want: int): int {
+    while (true) {
+        var n = cNetRecv(fd, p, want, 0)
+        if (n >= 0 || isWindows() || errno() != 4) {
+            return n
+        }
+    }
+}
+
+/**
+ * Up to 64 KiB from socket `fd`, as text: the byte count (`0` at the end of the stream) and the bytes. A UTF-8
+ * character cut off at the end is completed with one more read, so the pieces join into the same text.
+ */
+unsafe fun netRead(fd: int): int {
+    var cap = 65536
+    var buf = zalloc(cap + 4)
+    var n = recvSome(fd, buf, cap)
+    if (n < 0) {
+        var e = sockErrno()
+        cFree(buf)
+        if (timedOut(e)) {
+            return netResult(-1, "timed out")
+        }
+        return netResult(-1, osError(e))
+    }
+    var back = 1
+    while (back <= 3 && back <= n) {
+        var b = ld8(buf + n - back)
+        if ((b & 192) == 192) {
+            var need = 2
+            if (b >= 240) {
+                need = 4
+            } else if (b >= 224) {
+                need = 3
+            }
+            var missing = need - back
+            while (missing > 0) {
+                var more = recvSome(fd, buf + n, missing)
+                if (more <= 0) {
+                    break
+                }
+                n += more
+                missing -= more
+            }
+            break
+        }
+        if ((b & 192) != 128) {
+            break
+        }
+        back += 1
+    }
+    var out = stringArray()
+    var c = "${n}"
+    arrayPush(out, retain(__addr(c)))
+    arrayPush(out, lossyText(buf, n))
+    cFree(buf)
+    return out
+}
+
+/** Sends all of `data` on socket `fd`, without the signal POSIX systems raise when the other side has gone. */
+unsafe fun netWrite(fd: int, data: int): int {
+    var p = data + STR_BYTES
+    var n = ld32(data + STR_LEN)
+    var flags = 0
+    if (!isMacos() && !isWindows()) {
+        flags = 16384
+    }
+    var done = 0
+    while (done < n) {
+        var w = cNetSend(fd, p + done, n - done, flags)
+        if (w < 0) {
+            var e = sockErrno()
+            if (e == 4 && !isWindows()) {
+                continue
+            }
+            if (timedOut(e)) {
+                return netResult(-1, "timed out")
+            }
+            return netResult(-1, osError(e))
+        }
+        done += w
+    }
+    return netResult(done, "")
+}
+
+/** Makes reads from and writes to socket `fd` give up after `ms` milliseconds; `0` waits forever. */
+unsafe fun netTimeout(fd: int, ms: int) {
+    var v = zalloc(16)
+    var size = 16
+    if (isWindows()) {
+        st32(v, ms)
+        size = 4
+    } else {
+        st64(v, ms / 1000)
+        if (isMacos()) {
+            st32(v + 8, (ms % 1000) * 1000)
+        } else {
+            st64(v + 8, (ms % 1000) * 1000)
+        }
+    }
+    var rcv = 20
+    var snd = 21
+    if (isMacos() || isWindows()) {
+        rcv = 4102
+        snd = 4101
+    }
+    cSetsockopt(fd, solSocket(), rcv, v, size)
+    cSetsockopt(fd, solSocket(), snd, v, size)
+    cFree(v)
+}
+
+/**
+ * The sockets of `std/http`'s server: `listen` (data `host:port`), `accept`, `read`, `write` (data the text),
+ * `timeout` (data the milliseconds) and `close`. Each gives a number (`-1` for an error) and a text.
+ */
+@Extern("burn_net_op")
+pub unsafe fun netOp(op: int, fd: int, data: int): int {
+    var name = textOf(op)
+    if (name == "listen") {
+        var d = textOf(data)
+        var at = -1
+        var i = 0
+        for c in chars(d) {
+            if (c == ":") {
+                at = i
+            }
+            i += 1
+        }
+        if (at < 0) {
+            return netResult(-1, "`${d}` is not host:port")
+        }
+        return netListen(substring(d, 0, at), substring(d, at + 1, len(d)))
+    }
+    if (name == "accept") {
+        return netAccept(fd)
+    }
+    if (name == "read") {
+        return netRead(fd)
+    }
+    if (name == "write") {
+        return netWrite(fd, data)
+    }
+    if (name == "timeout") {
+        var ms = 0
+        for c in chars(textOf(data)) {
+            var d = charCode(c) - 48
+            if (d >= 0 && d <= 9) {
+                ms = ms * 10 + d
+            }
+        }
+        netTimeout(fd, ms)
+        return netResult(0, "")
+    }
+    if (name == "close") {
+        cCloseSocket(fd)
+        return netResult(0, "")
+    }
+    return netResult(-1, "unknown network operation `${name}`")
 }

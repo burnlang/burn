@@ -1,0 +1,14 @@
+root: 200 text/plain; charset=utf-8 hello
+user: 200 application/json {"id":"7","page":"3"}
+echo: 200 text/plain; charset=utf-8 héllo wörld ✓
+chars 13, agent true, length 17
+files: 200 text/plain; charset=utf-8 file css/site.css
+html: 200 text/html; charset=utf-8 <h1>Hi</h1>
+redirect: 302 /new
+missing: 404 text/plain; charset=utf-8 not found
+method: 405 text/plain; charset=utf-8 method not allowed
+thrown: 500 text/plain; charset=utf-8 internal server error
+big echo: true
+again: 200 text/plain; charset=utf-8 hello
+quit: 200 text/plain; charset=utf-8 bye
+root was asked 2 times

@@ -133,6 +133,13 @@ jobs:
           gcc -c tests/native/dynlib/plug.c -o dyn/plug.o
           "$B" build tests/native/dynlib/linked.bn -o dyn/linked --link dyn/plug.o
           test "$(./dyn/linked.exe | tr -d '\r')" = 42
+      - name: std/http serves requests natively and on bvm
+        run: |
+          B="$PWD/burn-windows/bin/burn.exe"
+          mkdir srv
+          "$B" build tests/native/http_server.bn -o srv/http_server
+          (cd srv && ./http_server.exe) | tr -d '\r' | diff - tests/native/http_server.out
+          (cd srv && "$B" run ../tests/native/http_server.bn) | tr -d '\r' | diff - tests/native/http_server.out
 
   bootstrap:
     name: The Burn compiler builds itself from the seed

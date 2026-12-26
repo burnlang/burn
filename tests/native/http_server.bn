@@ -1,0 +1,74 @@
+import "std/fs"
+import "std/http"
+import "std/time"
+
+async fun runServer(portFile: string): int {
+    var server = new Server()
+    server.host = "127.0.0.1"
+    var count = 0
+    server.get("/", fun(req: Request): Response {
+        count += 1
+        return Response.text("hello")
+    })
+    server.get("/users/:id", fun(req: Request): Response {
+        return Response.json({"id": req.param("id"), "page": req.queryParam("page") ?? "1"})
+    })
+    server.post("/echo", fun(req: Request): Response {
+        var agent = req.header("user-agent") ?? ""
+        return Response.text(req.body).withHeader("X-Chars", "${len(req.body)}").withHeader("X-Agent", "${startsWith(agent, "BurnLang/")}")
+    })
+    server.get("/files/*", fun(req: Request): Response {
+        return Response.text("file ${req.param("*")}")
+    })
+    server.get("/page", fun(req: Request): Response {
+        return Response.html("<h1>Hi</h1>")
+    })
+    server.get("/old", fun(req: Request): Response {
+        return Response.redirect("/new")
+    })
+    server.get("/boom", fun(req: Request): Response {
+        throw new Exception("it broke")
+    })
+    server.post("/quit", fun(req: Request): Response {
+        server.stop()
+        return Response.text("bye")
+    })
+    server.open(0)
+    writeFile(portFile, "${server.port()}")
+    server.serve()
+    return count
+}
+
+fun show(label: string, r: HTTPResponse) {
+    print("${label}: ${r.statusCode} ${HTTP.getHeader(r, "Content-Type")} ${r.body}")
+}
+
+fun main() {
+    var portFile = "http_server.port"
+    Files.remove(portFile)
+    var done = runServer(portFile)
+    var tries = 0
+    while (!fileExists(portFile) && tries < 500) {
+        sleep(10)
+        tries += 1
+    }
+    var base = "http://127.0.0.1:${readFile(portFile)}"
+    show("root", HTTP.get(base + "/"))
+    show("user", HTTP.get(base + "/users/7?page=3&q=a%20b"))
+    var echo = HTTP.post(base + "/echo", "héllo wörld ✓")
+    show("echo", echo)
+    print("chars ${HTTP.getHeader(echo, "X-Chars")}, agent ${HTTP.getHeader(echo, "X-Agent")}, length ${HTTP.getHeader(echo, "Content-Length")}")
+    show("files", HTTP.get(base + "/files/css/site.css"))
+    show("html", HTTP.get(base + "/page"))
+    var moved = HTTP.get(base + "/old")
+    print("redirect: ${moved.statusCode} ${HTTP.getHeader(moved, "Location")}")
+    show("missing", HTTP.get(base + "/nope"))
+    show("method", HTTP.delete(base + "/"))
+    show("thrown", HTTP.get(base + "/boom"))
+    var big = repeat("0123456789abcdef", 20000)
+    print("big echo: ${HTTP.post(base + "/echo", big).body == big}")
+    show("again", HTTP.get(base + "/"))
+    show("quit", HTTP.post(base + "/quit", ""))
+    print("root was asked ${await done} times")
+    Files.remove(portFile)
+}
