@@ -2,6 +2,7 @@ import "json"
 import "std/exception"
 import "encoding"
 import "url"
+import "std/fs"
 
 /**
  * The response to an HTTP request.
@@ -303,8 +304,9 @@ pub def struct Request {
 /**
  * The answer a {@link Server} handler gives.
  *
- * Make one with {@link Response.text}, {@link Response.json}, {@link Response.html} or {@link Response.status}, and add
- * headers with {@link Response.withHeader}. The server adds `Content-Length` and `Connection: close` itself.
+ * Make one with {@link Response.text}, {@link Response.json}, {@link Response.html}, {@link Response.file} or
+ * {@link Response.status}, and add headers with {@link Response.withHeader}. The server adds `Content-Length` and
+ * `Connection: close` itself.
  *
  * @param statusCode the HTTP status code
  * @param body the body
@@ -350,6 +352,28 @@ pub def struct Response(statusCode: int, body: string, headers: [string]) {
      */
     static fun html(body: string): Response {
         return new Response(200, body, ["Content-Type: text/html; charset=utf-8"])
+    }
+
+    /**
+     * Makes a response from a text file on disk.
+     *
+     * `Content-Type` comes from the file's extension: `.html`, `.css`, `.js`, `.json`, `.svg`, `.txt` and `.md` are
+     * known, and any other file is sent as plain text. Bodies are text, so binary files such as images can't be served
+     * this way.
+     *
+     * @param path the file to send
+     * @return a `200` response with the file's contents, or `404 Not Found` when there is no file at `path`
+     * @since 26.1
+     * @example
+     *     server.get("/", fun(req: Request): Response {
+     *         return Response.file("public/index.html")
+     *     })
+     */
+    static fun file(path: string): Response {
+        if (!Files.isFile(path)) {
+            return Response.status(404, "not found")
+        }
+        return new Response(200, readFile(path), ["Content-Type: ${contentTypeOf(path)}"])
     }
 
     /**
@@ -751,6 +775,19 @@ pub def struct Server {
         }
         __netOp("write", fd, out)
     }
+}
+
+/** The `Content-Type` that {@link Response.file} sends for `path`, from its extension. */
+priv fun contentTypeOf(path: string): string {
+    var types: {string: string} = {"html": "text/html; charset=utf-8", "css": "text/css; charset=utf-8", "js": "text/javascript; charset=utf-8", "json": "application/json", "svg": "image/svg+xml", "txt": "text/plain; charset=utf-8", "md": "text/markdown; charset=utf-8"}
+    var i = len(path) - 1
+    while (i >= 0 && charAt(path, i) != "." && charAt(path, i) != "/") {
+        i -= 1
+    }
+    if (i < 0 || charAt(path, i) == "/") {
+        return "text/plain; charset=utf-8"
+    }
+    return types[lower(substring(path, i + 1, len(path)))] ?? "text/plain; charset=utf-8"
 }
 
 /** The values that `:name` and `*` parts of `route` match in `path`, or `null` if it does not match. */
