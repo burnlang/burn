@@ -1,6 +1,7 @@
 import "../build.bn"
 import "../check/body.bn"
 import "../check/check.bn"
+import "../check/hir.bn"
 import "../diag/diag.bn"
 import "../project/loader.bn"
 import "../project/paths.bn"
@@ -22,6 +23,8 @@ pub def struct Options() {
     bool noStd = false
     bool strip = true
     bool native = false
+    /** Run on bvm even when the program declares C functions (`burni`); `burn run` builds such programs natively. */
+    bool vmOnly = false
     [string] link = []
     bool debug = false
     [string] breaks = []
@@ -232,4 +235,14 @@ pub fun compileSource(name: string, src: string, opts: Options): Compiled? {
 /** The bvm module of the program. */
 pub fun moduleOf(c: Compiled): VModule {
     return moduleValue(c.checker, c.program)
+}
+
+/** Whether the program declares C functions (`@Extern`), which only native executables have, so `burn run` builds it natively. */
+pub fun callsC(program: HProgram): bool {
+    for f in program.funcs {
+        if (f.external is External.C) {
+            return true
+        }
+    }
+    return false
 }
