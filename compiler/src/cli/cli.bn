@@ -135,8 +135,8 @@ priv fun runFileWith(file: string, args: [string], opts: Options): int {
     if (c == null) {
         return 1
     }
-    if (opts.native) {
-        return runNative(c, args)
+    if (opts.native || (!opts.vmOnly && callsC(c.program))) {
+        return runNative(c, args, opts)
     }
     return runModule(moduleOf(c), libraryPaths(c), args)
 }
@@ -207,11 +207,11 @@ priv fun cmdDebug(rest: [string], opts: Options): int {
     return cmdRun(others, opts)
 }
 
-priv fun runNative(c: Compiled, args: [string]): int {
+priv fun runNative(c: Compiled, args: [string], opts: Options): int {
     var dir = tempPath("run")
     Files.makeDir(dir)
     var exe = pathJoin(dir, "program")
-    var problem = buildNative(c, NativeOptions { output: exe, emitAsm: null, strip: true, link: [] })
+    var problem = buildNative(c, NativeOptions { output: exe, emitAsm: null, strip: true, link: opts.link })
     if (problem != null) {
         Files.remove(dir)
         return fail(problem, 1)
@@ -717,6 +717,7 @@ priv fun cmdRun(rest: [string], opts: Options): int {
         eprint("  = help: run its tests with `ash test`, or run a file with `burn run <file.bn>`")
         return 2
     }
+    opts.link = projectLink(p, opts.link)
     return runFileWith(mainPath(p), progArgs, opts)
 }
 
@@ -960,6 +961,7 @@ priv fun burni(args: [string], opts: Options): int {
         burniUsage()
         return 2
     }
+    opts.vmOnly = true
     return runFileWith(first, slice(args, 1, len(args)), opts)
 }
 
