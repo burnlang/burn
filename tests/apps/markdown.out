@@ -1,0 +1,19 @@
+<h1>Burn notes</h1>
+<p>Burn is a small language with a <strong>fast</strong> compiler and a <em>friendly</em> standard library.</p>
+<h2>Getting started</h2>
+<ol>
+  <li>Install the toolchain.</li>
+  <li>Run <code>burn run hello.bn</code>.</li>
+  <li>Read the <a href="https://burn.opengl.tech/guides">guides</a>.</li>
+</ol>
+<p>Things it can build:</p>
+<ul>
+  <li>command line tools</li>
+  <li>web APIs with <code>std/http</code></li>
+  <li>games in the terminal</li>
+</ul>
+<pre><code class="language-burn">fun main() {
+    print(&quot;1 &lt; 2 &amp;&amp; 3 &gt; 2&quot;)
+}</code></pre>
+<h3>Escaping</h3>
+<p>Text like &lt;b&gt;tags&lt;/b&gt; &amp; &quot;quotes&quot; is escaped, and a lone * stays as it is.</p>

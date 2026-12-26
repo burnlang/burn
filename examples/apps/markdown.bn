@@ -1,0 +1,259 @@
+/**
+ * Converts Markdown to HTML: headings, paragraphs, lists and fenced code blocks.
+ *
+ *     burn run markdown.bn [--title <title>] [file]
+ *
+ * Reads standard input when no file is given and prints the HTML. Inside text, `code`, **bold**, *emphasis* and
+ * [links](url) work too. With `--title` the output is a whole page instead of a fragment.
+ */
+import "std/cli"
+import "std/fs"
+import "std/process"
+import "std/strings"
+
+/** Text with the characters that mean something in HTML replaced by entities, safe in elements and attributes. */
+fun escape(text: string): string {
+    return replace(replace(replace(replace(text, "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), "\"", "&quot;")
+}
+
+/** The position of `part` in `text` at or after `from`, or `-1`. */
+fun findFrom(text: string, part: string, from: int): int {
+    var at = indexOf(substring(text, from, len(text)), part)
+    if (at < 0) {
+        return -1
+    }
+    return from + at
+}
+
+/** The HTML of one line of text: inline code, bold, emphasis and links. Unmatched markers stay as they are. */
+fun inline(text: string): string {
+    var out = ""
+    var n = len(text)
+    var i = 0
+    while (i < n) {
+        if (text[i] == "`") {
+            var end = findFrom(text, "`", i + 1)
+            if (end > i + 1) {
+                out += "<code>${escape(substring(text, i + 1, end))}</code>"
+                i = end + 1
+                continue
+            }
+        }
+        if (startsWith(substring(text, i, n), "**")) {
+            var end = findFrom(text, "**", i + 2)
+            if (end > i + 2) {
+                out += "<strong>${inline(substring(text, i + 2, end))}</strong>"
+                i = end + 2
+                continue
+            }
+        }
+        if (text[i] == "*") {
+            var end = findFrom(text, "*", i + 1)
+            if (end > i + 1) {
+                out += "<em>${inline(substring(text, i + 1, end))}</em>"
+                i = end + 1
+                continue
+            }
+        }
+        if (text[i] == "[") {
+            var middle = findFrom(text, "](", i + 1)
+            if (middle > i) {
+                var end = findFrom(text, ")", middle + 2)
+                if (end > middle + 2) {
+                    var label = inline(substring(text, i + 1, middle))
+                    out += "<a href=\"${escape(substring(text, middle + 2, end))}\">${label}</a>"
+                    i = end + 1
+                    continue
+                }
+            }
+        }
+        out += escape(text[i])
+        i += 1
+    }
+    return out
+}
+
+/** The heading level of a line starting with one to six `#` and a space, or `0`. */
+fun headingLevel(line: string): int {
+    var level = 0
+    while (level < len(line) && line[level] == "#") {
+        level += 1
+    }
+    if (level >= 1 && level <= 6 && level < len(line) && line[level] == " ") {
+        return level
+    }
+    return 0
+}
+
+/** The text after the marker of a numbered list item such as `3. text`, or `null` if the line is not one. */
+fun orderedItem(line: string): string? {
+    var i = 0
+    while (i < len(line) && isDigit(line[i])) {
+        i += 1
+    }
+    if (i > 0 && startsWith(substring(line, i, len(line)), ". ")) {
+        return substring(line, i + 2, len(line))
+    }
+    return null
+}
+
+/** The text after the marker of a bulleted list item (`-`, `*` or `+` and a space), or `null`. */
+fun bulletItem(line: string): string? {
+    for marker in ["- ", "* ", "+ "] {
+        if (startsWith(line, marker)) {
+            return substring(line, 2, len(line))
+        }
+    }
+    return null
+}
+
+/**
+ * Builds the HTML block by block. A paragraph or list stays open until a line that can't continue it, so it is
+ * closed by `endParagraph` and `endList`.
+ */
+def struct Converter {
+    [string] out = []
+    [string] paragraph = []
+    string list = ""
+    bool inCode = false
+    [string] code = []
+    string language = ""
+
+    fun endParagraph() {
+        if (len(paragraph) > 0) {
+            out.push("<p>${inline(join(paragraph, " "))}</p>")
+            paragraph = []
+        }
+    }
+
+    fun endList() {
+        if (list != "") {
+            out.push("</${list}>")
+            list = ""
+        }
+    }
+
+    fun listItem(tag: string, text: string) {
+        endParagraph()
+        if (list != tag) {
+            endList()
+            out.push("<${tag}>")
+            list = tag
+        }
+        out.push("  <li>${inline(trim(text))}</li>")
+    }
+
+    fun codeLine(line: string) {
+        if (!startsWith(trim(line), "```")) {
+            code.push(escape(line))
+            return
+        }
+        var open = "<pre><code>"
+        if (language != "") {
+            open = "<pre><code class=\"language-${escape(language)}\">"
+        }
+        out.push(open + join(code, "\n") + "</code></pre>")
+        code = []
+        inCode = false
+    }
+
+    fun line(raw: string) {
+        if (inCode) {
+            codeLine(raw)
+            return
+        }
+        var text = trim(raw)
+        if (startsWith(text, "```")) {
+            endParagraph()
+            endList()
+            inCode = true
+            language = trim(substring(text, 3, len(text)))
+            return
+        }
+        if (text == "") {
+            endParagraph()
+            endList()
+            return
+        }
+        var level = headingLevel(text)
+        if (level > 0) {
+            endParagraph()
+            endList()
+            out.push("<h${level}>${inline(trim(substring(text, level + 1, len(text))))}</h${level}>")
+            return
+        }
+        var bullet = bulletItem(text)
+        if (bullet != null) {
+            listItem("ul", bullet)
+            return
+        }
+        var numbered = orderedItem(text)
+        if (numbered != null) {
+            listItem("ol", numbered)
+            return
+        }
+        endList()
+        paragraph.push(text)
+    }
+
+    /** Closes whatever is still open and returns the HTML. A code block missing its closing fence ends here. */
+    fun finish(): string {
+        if (inCode) {
+            codeLine("```")
+        }
+        endParagraph()
+        endList()
+        return join(out, "\n")
+    }
+}
+
+/** The HTML of a whole Markdown document. */
+fun convert(markdown: string): string {
+    var converter = new Converter()
+    for line in lines(markdown) {
+        converter.line(line)
+    }
+    return converter.finish()
+}
+
+/** The HTML wrapped in a complete page with the given title. */
+fun page(title: string, body: string): string {
+    var head = "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<title>${escape(title)}</title>\n</head>\n"
+    return head + "<body>\n${body}\n</body>\n</html>"
+}
+
+fun main() {
+    var cli = new Cli("markdown", "Converts Markdown to HTML.")
+    cli.option("title", "t", "print a whole page with this title instead of a fragment", "")
+    cli.positional("file", "the Markdown file to read; standard input when none is given")
+    var parsed = cli.parse(args())
+    if (parsed.helpWanted) {
+        print(cli.help())
+        return
+    }
+    if (parsed.error != null) {
+        eprint("markdown: ${parsed.error}")
+        exit(2)
+    }
+    if (len(parsed.positionals) > 1) {
+        eprint("markdown: give at most one file")
+        exit(2)
+    }
+    var text = ""
+    if (len(parsed.positionals) == 0) {
+        text = readStdin()
+    } else {
+        var path = parsed.positionals[0]
+        if (!fileExists(path)) {
+            eprint("markdown: no such file: ${path}")
+            exit(1)
+        }
+        text = readFile(path)
+    }
+    var html = convert(text)
+    var title = parsed.option("title")
+    if (title != "") {
+        html = page(title, html)
+    }
+    print(html)
+}
