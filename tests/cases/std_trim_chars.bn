@@ -1,0 +1,8 @@
+import "std/strings"
+
+fun main() {
+    print("[${trimChars("(hello!)", "()!")}]", "[${trimChars("¡hola!", "¡!")}]")
+    print("[${trimChars("--a-b--", "-")}]", "[${trimChars("xyx", "xy")}]", "[${trimChars("", "x")}]")
+    print("[${trimChars("  hi  ", "")}]", "[${trimChars("hi", "xyz")}]", "[${trimChars("«é»", "«»")}]")
+    print("[${trimChars("/usr/lib/", "/")}]", "[${trimChars(" .end. ", ". ")}]")
+}
