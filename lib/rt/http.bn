@@ -759,6 +759,7 @@ pub unsafe fun netOp(op: int, fd: int, data: int): int {
         return netListen(substring(d, 0, at), substring(d, at + 1, len(d)))
     }
     if (name == "accept") {
+        flush()
         return netAccept(fd)
     }
     if (name == "read") {

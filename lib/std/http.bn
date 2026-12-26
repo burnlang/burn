@@ -356,13 +356,17 @@ pub def struct Response(statusCode: int, body: string, headers: [string]) {
      * Makes a plain text response with a status code.
      *
      * @param code the status code, for example `404`
-     * @param body the text
-     * @return the response
+     * @param body the text, or `""` for none, as for `204 No Content`
+     * @return the response, with `Content-Type: text/plain` when it has a body
      * @since 26.1
      * @example
      *     return Response.status(404, "no such user")
      */
     static fun status(code: int, body: string): Response {
+        if (body == "") {
+            [string] none = []
+            return new Response(code, body, none)
+        }
         return new Response(code, body, ["Content-Type: text/plain; charset=utf-8"])
     }
 
@@ -737,8 +741,12 @@ pub def struct Server {
         if (!hasType && res.body != "") {
             out += "Content-Type: text/plain; charset=utf-8\r\n"
         }
-        out += "Content-Length: ${byteLength(res.body)}\r\nConnection: close\r\n\r\n"
-        if (!headOnly) {
+        var noBody = res.statusCode == 204 || res.statusCode == 304 || res.statusCode < 200
+        if (!noBody) {
+            out += "Content-Length: ${byteLength(res.body)}\r\n"
+        }
+        out += "Connection: close\r\n\r\n"
+        if (!headOnly && !noBody) {
             out += res.body
         }
         __netOp("write", fd, out)

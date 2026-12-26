@@ -23,6 +23,9 @@ async fun runServer(portFile: string): int {
     server.get("/page", fun(req: Request): Response {
         return Response.html("<h1>Hi</h1>")
     })
+    server.delete("/items/:id", fun(req: Request): Response {
+        return Response.status(204, "")
+    })
     server.get("/old", fun(req: Request): Response {
         return Response.redirect("/new")
     })
@@ -62,6 +65,8 @@ fun main() {
     show("html", HTTP.get(base + "/page"))
     var moved = HTTP.get(base + "/old")
     print("redirect: ${moved.statusCode} ${HTTP.getHeader(moved, "Location")}")
+    var empty = HTTP.delete(base + "/items/3")
+    print("empty: ${empty.statusCode} [${HTTP.getHeader(empty, "Content-Length")}] [${HTTP.getHeader(empty, "Content-Type")}] [${empty.body}]")
     show("missing", HTTP.get(base + "/nope"))
     show("method", HTTP.delete(base + "/"))
     show("thrown", HTTP.get(base + "/boom"))
