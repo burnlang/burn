@@ -1741,3 +1741,25 @@ fun __listDir(path: string): [string]
  *     __cwd()  // for example "/home/ada/project"
  */
 fun __cwd(): string
+
+/**
+ * Works with the sockets of an HTTP server.
+ *
+ * `op` is `"listen"` (`data` is `host:port`; the result's text is the port
+ * that was bound), `"accept"`, `"read"` (the text is up to 64 KiB that
+ * arrived, with the byte count as the number, `0` at the end), `"write"`
+ * (`data` is the text to send), `"timeout"` (`data` is milliseconds) or
+ * `"close"`. This is an internal function used by `std/http`; use `Server`
+ * from that module instead. It cannot be called as a method.
+ *
+ * @param op the operation
+ * @param socket the socket to work on, or `0` for `"listen"`
+ * @param data the operation's text, or `""`
+ * @return `[number, text]`: the number is `-1` and the text the error if it failed
+ * @group Network
+ * @since 26.1
+ * @example
+ *     var l = __netOp("listen", 0, "127.0.0.1:0")
+ *     l[1]  // the port, for example "41231"
+ */
+fun __netOp(op: string, socket: int, data: string): [string]

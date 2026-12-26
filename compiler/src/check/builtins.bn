@@ -10,7 +10,7 @@ import "numeric.bn"
 import "structs.bn"
 import "types.bn"
 
-pub const BUILTIN_NAMES = ["print", "println", "eprint", "write", "input", "readStdin", "toString", "str", "toInt", "toFloat", "parseInt", "parseFloat", "isInt", "isNumber", "len", "length", "size", "push", "append", "pop", "insert", "remove", "contains", "indexOf", "join", "reverse", "sort", "slice", "copy", "clear", "keys", "values", "has", "get", "substring", "charAt", "split", "trim", "upper", "lower", "toUpper", "toLower", "toUpperCase", "toLowerCase", "startsWith", "endsWith", "replace", "repeat", "chars", "charCode", "isLetter", "isDigit", "isAlphanumeric", "isWhitespace", "fromCharCode", "bytes", "fromBytes", "sqrt", "pow", "abs", "floor", "ceil", "round", "min", "max", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "log", "log10", "exp", "random", "randomInt", "seed", "now", "nowMs", "millis", "clock", "sleep", "typeOf", "annotationsOf", "fieldNames", "getField", "setField", "fieldAnnotations", "paramNames", "paramAnnotations", "parseJSON", "toJSON", "readFile", "writeFile", "appendFile", "fileExists", "env", "args", "exit", "panic", "assert", "gc", "wrappingAdd", "wrappingSub", "wrappingMul", "__localTime", "__httpRequest", "__exec", "__fsOp", "__listDir", "__cwd", "__fail", "__mem", "__memLoadFloat", "__memStoreFloat", "__addr", "__str", "__cfun"]
+pub const BUILTIN_NAMES = ["print", "println", "eprint", "write", "input", "readStdin", "toString", "str", "toInt", "toFloat", "parseInt", "parseFloat", "isInt", "isNumber", "len", "length", "size", "push", "append", "pop", "insert", "remove", "contains", "indexOf", "join", "reverse", "sort", "slice", "copy", "clear", "keys", "values", "has", "get", "substring", "charAt", "split", "trim", "upper", "lower", "toUpper", "toLower", "toUpperCase", "toLowerCase", "startsWith", "endsWith", "replace", "repeat", "chars", "charCode", "isLetter", "isDigit", "isAlphanumeric", "isWhitespace", "fromCharCode", "bytes", "fromBytes", "sqrt", "pow", "abs", "floor", "ceil", "round", "min", "max", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "log", "log10", "exp", "random", "randomInt", "seed", "now", "nowMs", "millis", "clock", "sleep", "typeOf", "annotationsOf", "fieldNames", "getField", "setField", "fieldAnnotations", "paramNames", "paramAnnotations", "parseJSON", "toJSON", "readFile", "writeFile", "appendFile", "fileExists", "env", "args", "exit", "panic", "assert", "gc", "wrappingAdd", "wrappingSub", "wrappingMul", "__localTime", "__httpRequest", "__exec", "__fsOp", "__listDir", "__cwd", "__netOp", "__fail", "__mem", "__memLoadFloat", "__memStoreFloat", "__addr", "__str", "__cfun"]
 
 pub const NO_STD_HELP = "this program is built without the standard library (`std = false` in burn.toml, or `--no-std`); only the built-in core is available, so remove that setting to use it"
 
@@ -69,6 +69,9 @@ pub fun stdOnly(name: string): string? {
     }
     if (name == "__cwd") {
         return "reading the working directory"
+    }
+    if (name == "__netOp") {
+        return "serving network connections"
     }
     if (name == "__localTime") {
         return "reading the local time zone"
@@ -1236,6 +1239,15 @@ fun builtinWith(c: Checker, name: string, recv: HExpr?, recvSpan: SrcSpan, args:
         var x = bargTo(c, xs[1], T_STR)
         var y = bargTo(c, xs[2], T_STR)
         return rt("FsOp", [a, x, y], T_BOOL)
+    }
+    if (name == "__netOp") {
+        if (!arity(c, name, n, 3, 3, span)) {
+            return errExpr()
+        }
+        var op = bargTo(c, xs[0], T_STR)
+        var fd = bargTo(c, xs[1], T_INT)
+        var data = bargTo(c, xs[2], T_STR)
+        return rt("NetOp", [op, fd, data], T_ARR_STR)
     }
     if (name == "__listDir") {
         if (!arity(c, name, n, 1, 1, span)) {
