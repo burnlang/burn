@@ -454,6 +454,9 @@ priv fun byteLength(text: string): int {
  * response. A handler that throws gets a `500` response, and the error is printed to standard error. It works in
  * native executables and on bvm; JavaScript output cannot listen for connections.
  *
+ * Set `logRequests` to `true` to print one line per request to standard error after answering it: the method, the
+ * path, the status and the time taken, for example `GET /notes/2 200 0.4 ms`.
+ *
  * @since 26.1
  * @example
  *     import "std/http"
@@ -477,6 +480,7 @@ pub def struct Server {
     bool stopping = false
     int boundPort = 0
     int listener = -1
+    bool logRequests = false
 
     /**
      * Adds a route for any method.
@@ -637,6 +641,7 @@ pub def struct Server {
 
     /** Reads one request from connection `fd`, answers it, and reports problems on standard error. */
     priv fun handle(fd: int) {
+        var started = clock()
         __netOp("timeout", fd, "${timeoutMs}")
         var text = ""
         var headEnd = -1
@@ -676,16 +681,16 @@ pub def struct Server {
         }
         var lengthText = req.header("Content-Length") ?? "0"
         if (!isInt(lengthText) || toInt(lengthText) < 0) {
-            send(fd, Response.status(400, "Content-Length is not a number"), false)
+            reply(fd, req, Response.status(400, "Content-Length is not a number"), false, started)
             return
         }
         if (req.header("Transfer-Encoding") != null) {
-            send(fd, Response.status(501, "chunked request bodies are not supported; send Content-Length"), false)
+            reply(fd, req, Response.status(501, "chunked request bodies are not supported; send Content-Length"), false, started)
             return
         }
         var want = toInt(lengthText)
         if (want > maxBodyBytes) {
-            send(fd, Response.status(413, "the body is larger than ${maxBodyBytes} bytes"), false)
+            reply(fd, req, Response.status(413, "the body is larger than ${maxBodyBytes} bytes"), false, started)
             return
         }
         var have = byteLength(body)
@@ -698,7 +703,16 @@ pub def struct Server {
             have += toInt(r[0])
         }
         req.body = body
-        send(fd, answer(req), req.method == "HEAD")
+        reply(fd, req, answer(req), req.method == "HEAD", started)
+    }
+
+    /** Sends `res` to connection `fd`, then logs it with `req` when `logRequests` is set; `started` is the `clock()` time the connection was accepted. */
+    priv fun reply(fd: int, req: Request, res: Response, headOnly: bool, started: int) {
+        send(fd, res, headOnly)
+        if (logRequests) {
+            var tenths = (clock() - started + 50000) / 100000
+            eprint("${req.method} ${req.path} ${res.statusCode} ${tenths / 10}.${tenths % 10} ms")
+        }
     }
 
     /** The response of the first route that matches `req`: `404` when none matches the path, `405` when only the method differs. */

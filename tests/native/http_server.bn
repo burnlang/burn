@@ -5,6 +5,7 @@ import "std/time"
 async fun runServer(portFile: string): int {
     var server = new Server()
     server.host = "127.0.0.1"
+    server.logRequests = true
     var count = 0
     server.get("/", fun(req: Request): Response {
         count += 1
