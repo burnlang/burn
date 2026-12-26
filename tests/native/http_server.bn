@@ -32,6 +32,9 @@ async fun runServer(portFile: string): int {
     server.get("/boom", fun(req: Request): Response {
         throw new Exception("it broke")
     })
+    server.notFound(fun(req: Request): Response {
+        return new Response(404, "<h1>No page at ${req.path}</h1>", ["Content-Type: text/html; charset=utf-8"])
+    })
     server.post("/quit", fun(req: Request): Response {
         server.stop()
         return Response.text("bye")
