@@ -17,6 +17,10 @@ async fun runServer(portFile: string): int {
         var agent = req.header("user-agent") ?? ""
         return Response.text(req.body).withHeader("X-Chars", "${len(req.body)}").withHeader("X-Agent", "${startsWith(agent, "BurnLang/")}")
     })
+    server.post("/form", fun(req: Request): Response {
+        var fields = req.form()
+        return Response.text("${fields["name"] ?? "?"} likes ${fields["lang"] ?? "?"}")
+    })
     server.get("/files/*", fun(req: Request): Response {
         return Response.text("file ${req.param("*")}")
     })
@@ -61,6 +65,7 @@ fun main() {
     var echo = HTTP.post(base + "/echo", "héllo wörld ✓")
     show("echo", echo)
     print("chars ${HTTP.getHeader(echo, "X-Chars")}, agent ${HTTP.getHeader(echo, "X-Agent")}, length ${HTTP.getHeader(echo, "Content-Length")}")
+    show("form", HTTP.post(base + "/form", "name=Ada+Lovelace&lang=burn%20lang"))
     show("files", HTTP.get(base + "/files/css/site.css"))
     show("html", HTTP.get(base + "/page"))
     var moved = HTTP.get(base + "/old")
