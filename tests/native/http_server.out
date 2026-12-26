@@ -2,6 +2,7 @@ root: 200 text/plain; charset=utf-8 hello
 user: 200 application/json {"id":"7","page":"3"}
 echo: 200 text/plain; charset=utf-8 héllo wörld ✓
 chars 13, agent true, length 17
+form: 200 text/plain; charset=utf-8 Ada Lovelace likes burn lang
 files: 200 text/plain; charset=utf-8 file css/site.css
 html: 200 text/html; charset=utf-8 <h1>Hi</h1>
 redirect: 302 /new
