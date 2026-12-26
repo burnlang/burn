@@ -23,6 +23,12 @@ async fun runServer(portFile: string): int {
     server.get("/page", fun(req: Request): Response {
         return Response.html("<h1>Hi</h1>")
     })
+    server.get("/style", fun(req: Request): Response {
+        return Response.file("http_server.css")
+    })
+    server.get("/gone", fun(req: Request): Response {
+        return Response.file("missing.html")
+    })
     server.delete("/items/:id", fun(req: Request): Response {
         return Response.status(204, "")
     })
@@ -63,6 +69,8 @@ fun main() {
     print("chars ${HTTP.getHeader(echo, "X-Chars")}, agent ${HTTP.getHeader(echo, "X-Agent")}, length ${HTTP.getHeader(echo, "Content-Length")}")
     show("files", HTTP.get(base + "/files/css/site.css"))
     show("html", HTTP.get(base + "/page"))
+    show("file", HTTP.get(base + "/style"))
+    show("no file", HTTP.get(base + "/gone"))
     var moved = HTTP.get(base + "/old")
     print("redirect: ${moved.statusCode} ${HTTP.getHeader(moved, "Location")}")
     var empty = HTTP.delete(base + "/items/3")
