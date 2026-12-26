@@ -508,6 +508,37 @@ pub fun toTitleCase(text: string): string {
 }
 
 /**
+ * Writes text in title case: the first letter of every word in uppercase and the rest in lowercase.
+ *
+ * Words are separated by whitespace, which is kept as it is. Unlike `toTitleCase`, the other letters of each word are
+ * made lowercase.
+ *
+ * @param text the text
+ * @return the text in title case, or `""` for empty text
+ * @see toTitleCase
+ * @see capitalize
+ * @since 26.1
+ * @example
+ *     titleCase("hello wORLD")  // "Hello World"
+ */
+pub fun titleCase(text: string): string {
+    var out = ""
+    var start = true
+    for ch in text {
+        if (isWhitespace(ch)) {
+            start = true
+            out += ch
+        } else if (start) {
+            out += upper(ch)
+            start = false
+        } else {
+            out += lower(ch)
+        }
+    }
+    return out
+}
+
+/**
  * Counts the single-character edits (insertions, deletions, substitutions) that turn one text into another.
  *
  * Useful to suggest the closest of several names.
