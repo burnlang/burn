@@ -56,7 +56,7 @@ fun cNetRecv(fd: int, buf: int, n: int, flags: int): Int32
 @Extern("send")
 fun cNetSend(fd: int, buf: int, n: int, flags: int): Int32
 
-const VERSION = "26.1.1"
+const VERSION = "26.1.2"
 
 /** The parts of a URL: whether it is `https`, the host, the port and the path with the query. */
 fun urlParts(url: string): [string] {
