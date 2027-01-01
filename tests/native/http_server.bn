@@ -80,6 +80,8 @@ fun main() {
     show("html", HTTP.get(base + "/page"))
     show("file", HTTP.get(base + "/style"))
     show("no file", HTTP.get(base + "/gone"))
+    show("dot dot", HTTP.get(base + "/files/%2e%2e/secret"))
+    show("backslash", HTTP.get(base + "/files/a%5c..%5csecret"))
     var moved = HTTP.get(base + "/old")
     print("redirect: ${moved.statusCode} ${HTTP.getHeader(moved, "Location")}")
     var empty = HTTP.delete(base + "/items/3")

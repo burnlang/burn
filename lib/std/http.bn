@@ -376,7 +376,8 @@ pub def struct Response(statusCode: int, body: string, headers: [string]) {
      *
      * `Content-Type` comes from the file's extension: `.html`, `.css`, `.js`, `.json`, `.svg`, `.txt` and `.md` are
      * known, and any other file is sent as plain text. Bodies are text, so binary files such as images can't be served
-     * this way.
+     * this way. The server refuses requests whose path has a `..` part, so a path built from a `*` route part, such as
+     * `"public/" + req.param("*")`, stays inside `public`.
      *
      * @param path the file to send
      * @return a `200` response with the file's contents, or `404 Not Found` when there is no file at `path`
@@ -477,6 +478,16 @@ priv fun pathParts(path: string): [string] {
         }
     }
     return out
+}
+
+/** Whether a decoded request path has a `..` part, between `/` or `\` separators; the server refuses those. */
+priv fun hasDotDot(path: string): bool {
+    for p in split(replace(path, "\\", "/"), "/") {
+        if (p == "..") {
+            return true
+        }
+    }
+    return false
 }
 
 /** The byte length of text, as `Content-Length` counts it. */
@@ -733,6 +744,10 @@ pub def struct Server {
             target = substring(target, 0, q)
         }
         req.path = urlDecode(target, false) ?? target
+        if (hasDotDot(req.path)) {
+            send(fd, Response.status(400, "the path has a `..` part"), false)
+            return
+        }
         for i in 1..len(lines) {
             if (trim(lines[i]) != "") {
                 req.headers.push(lines[i])

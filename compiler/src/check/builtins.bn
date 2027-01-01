@@ -303,7 +303,7 @@ pub fun gateBuiltin(c: Checker, name: string, at: SrcSpan) {
 /** The `std` module that declares the public type `name` with `pub def`, for a hint when it is used without the import. */
 pub fun stdTypeHome(name: string): string? {
     for m in stdModules() {
-        for kind in ["struct", "static struct", "abstract struct", "value struct", "type", "enum", "interface", "class", "record"] {
+        for kind in ["struct", "static struct", "abstract struct", "value", "type", "enum", "interface", "trait", "class", "record"] {
             for end in [" ", "(", "<", "{"] {
                 if (contains(m.src, "\npub def ${kind} ${name}${end}")) {
                     return m.name
