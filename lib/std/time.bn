@@ -314,7 +314,7 @@ pub fun currentTime(): string {
  * @param text the parts so far
  * @param part the part to add
  * @return the text with the part added
- * @since 26.1
+ * @since 27.1
  */
 priv fun appendDurationPart(text: string, part: string): string {
     if (len(text) == 0) {
@@ -334,7 +334,7 @@ priv fun appendDurationPart(text: string, part: string): string {
  * @param ms the duration in milliseconds; a negative one gets a leading `-`
  * @return the formatted duration, for example `"2 min 5 s"`
  * @see formatTime
- * @since 26.1
+ * @since 27.1
  * @example
  *     formatDuration(950)  // "950 ms"
  *     formatDuration(4200)  // "4.2 s"

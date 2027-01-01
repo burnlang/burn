@@ -266,7 +266,7 @@ pub fun trimEnd(text: string): string {
  * @return the text without leading and trailing characters from `chars`
  * @see trimStart
  * @see trimEnd
- * @since 26.1
+ * @since 27.1
  * @example
  *     trimChars("(hello!)", "()!")  // "hello"
  */
