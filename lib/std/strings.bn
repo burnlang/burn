@@ -255,6 +255,34 @@ pub fun trimEnd(text: string): string {
 }
 
 /**
+ * Removes the given characters from both ends of text.
+ *
+ * Every character of `chars` is removed, in any order, until a character
+ * that is not in `chars` is found. An empty `chars` returns the text
+ * unchanged.
+ *
+ * @param text the text
+ * @param chars the characters to remove
+ * @return the text without leading and trailing characters from `chars`
+ * @see trimStart
+ * @see trimEnd
+ * @since 26.1
+ * @example
+ *     trimChars("(hello!)", "()!")  // "hello"
+ */
+pub fun trimChars(text: string, chars: string): string {
+    var n = len(text)
+    var i = 0
+    while (i < n && contains(chars, text[i])) {
+        i += 1
+    }
+    while (n > i && contains(chars, text[n - 1])) {
+        n -= 1
+    }
+    return substring(text, i, n)
+}
+
+/**
  * Removes a prefix if text starts with it.
  *
  * @param text the text
