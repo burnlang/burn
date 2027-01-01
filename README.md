@@ -82,7 +82,7 @@ ash install github.com/you/lib  # add a package
 `burni` and `burnc` are short forms of `burn run` and `burn build`.
 
 Editors get completion, errors, hover and go to definition from `burn lsp`; there are extensions for
-[VS Code](https://github.com/burnlang/vscode-burn), [IntelliJ](https://github.com/burnlang/intellij-burn) and
+[VS Code](https://marketplace.visualstudio.com/items?itemName=burnlang.burn-language-server), [IntelliJ](https://github.com/burnlang/intellij-burn) and
 [Zed](https://github.com/burnlang/zed-burn).
 
 ## What you can build
