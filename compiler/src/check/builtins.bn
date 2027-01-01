@@ -300,36 +300,23 @@ pub fun gateBuiltin(c: Checker, name: string, at: SrcSpan) {
     gateStd(c, c.curModule(), name, home, at)
 }
 
-/** The `std` module that declares the type `name`, for a hint when it is used without the import. */
+/** The `std` module that declares the public type `name` with `pub def`, for a hint when it is used without the import. */
 pub fun stdTypeHome(name: string): string? {
-    if (name == "Result") {
-        return "result"
-    }
-    if (contains(["Set", "Queue", "Stack", "Counter", "PriorityQueue"], name)) {
-        return "collections"
-    }
-    if (name == "Cli" || name == "CliArgs") {
-        return "cli"
-    }
-    if (name == "Date") {
-        return "date"
-    }
-    if (name == "Time") {
-        return "time"
-    }
-    if (name == "Library") {
-        return "dynlib"
-    }
-    if (name == "HTTPResponse") {
-        return "http"
-    }
-    if (name == "ProcessOutput") {
-        return "process"
-    }
-    if (name == "Url") {
-        return "url"
+    for m in stdModules() {
+        for kind in ["struct", "static struct", "abstract struct", "value struct", "type", "enum", "interface", "class", "record"] {
+            for end in [" ", "(", "<", "{"] {
+                if (contains(m.src, "\npub def ${kind} ${name}${end}")) {
+                    return m.name
+                }
+            }
+        }
     }
     return null
+}
+
+/** The `std` module that declares the public function or type `name`, for a hint when it is used as a value without the import. */
+pub fun stdValueHome(name: string): string? {
+    return stdFunHome(name) ?? stdTypeHome(name)
 }
 
 /** The `std` module that declares the public top-level function `name`, for a hint when it is used without the import. */

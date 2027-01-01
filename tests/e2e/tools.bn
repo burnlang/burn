@@ -163,6 +163,70 @@ pub fun repositorySourcesImportTheStandardModulesTheyUse() {
     }
 }
 
+/** The part of `text` before the first of `ends`. */
+fun nameBefore(text: string, ends: [string]): string {
+    var cut = len(text)
+    for e in ends {
+        var i = indexOf(text, e)
+        if (i >= 0 && i < cut) {
+            cut = i
+        }
+    }
+    return substring(text, 0, cut)
+}
+
+/** The name a `pub def` line of `lib/std` declares, given the text after `pub def `. */
+fun declaredType(rest: string): string {
+    var more = true
+    while (more) {
+        more = false
+        for kw in ["static", "abstract", "value", "struct", "type", "enum", "interface", "class", "record"] {
+            if (startsWith(rest, kw + " ")) {
+                rest = substring(rest, len(kw) + 1)
+                more = true
+            }
+        }
+    }
+    return nameBefore(rest, [" ", "(", "<", "{"])
+}
+
+/**
+ * Every `pub fun` and `pub def` of `lib/std`, used without its import, gets a hint that names its module. Types are
+ * used as a type, as a value and with `new`. `std/exception` is skipped: programs import it implicitly.
+ */
+pub fun everyPublicStandardNameSuggestsItsImport() {
+    var tmp = tempDir("std-hints")
+    var program = "${tmp}/main.bn"
+    for f in burnFiles("lib/std", false) {
+        var module = substring(f, len("lib/std/"), len(f) - 3)
+        if (module == "exception") {
+            continue
+        }
+        [string] uses = []
+        [string] names = []
+        for line in split(readFile(f), "\n") {
+            if (startsWith(line, "pub fun ")) {
+                var name = nameBefore(substring(line, len("pub fun ")), ["(", "<"])
+                names.push(name)
+                uses.push("fun main() {\n    ${name}()\n}\n")
+            } else if (startsWith(line, "pub def ")) {
+                var name = declaredType(substring(line, len("pub def ")))
+                for use in ["fun use(x: ${name}) {\n}\n", "fun main() {\n    print(${name})\n}\n", "fun main() {\n    var x = new ${name}()\n}\n"] {
+                    names.push(name)
+                    uses.push(use)
+                }
+            }
+        }
+        for i in 0..len(uses) {
+            writeFile(program, uses[i])
+            var out = both(burn(".", ["check", program]))
+            var want = "`${names[i]}` is in the standard library module `std/${module}`"
+            check(contains(out, want) && contains(out, "import it with `import \"std/${module}\"`"), "expected `${want}` for\n${uses[i]}${out}")
+        }
+    }
+    Files.remove(tmp)
+}
+
 /** The sources that programs in `compiler/src/bin` write are up to date. */
 pub fun generatedSourcesAreUpToDate() {
     for pair in [["compiler/src/bin/gendoc.bn", "compiler/src/doc/assets.bn"], ["compiler/src/bin/genjs.bn", "compiler/src/js/prelude.bn"]] {
