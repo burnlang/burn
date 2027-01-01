@@ -19,7 +19,7 @@ burn run notes_api.bn
 burn build notes_api.bn && ./notes_api
 ```
 
-The guides at https://burn.opengl.tech/guides build `todo.bn`, `releases.bn` and `notes_api.bn` step by step.
+The guides at https://burn.s42yt.dev/guides build `todo.bn`, `releases.bn` and `notes_api.bn` step by step.
 
 A Discord bot is in [discord.bn](https://github.com/S42yt/discord.bn), a Discord library written in Burn: see its
 `examples/bot`.

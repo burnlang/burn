@@ -7,19 +7,19 @@
 
 <h1 align="center">Burn</h1>
 
-<p align="center"><b>Builds like a script, runs like Go.</b></p>
+<p align="center"><b>Builds like a script, outruns Go.</b></p>
 
 <p align="center">
-    <a href="https://burn.opengl.tech/playground">Playground</a> ·
-    <a href="https://burn.opengl.tech/tutorial">Tutorial</a> ·
-    <a href="https://burn.opengl.tech/guides">Guides</a> ·
-    <a href="https://burn.opengl.tech/">Documentation</a> ·
+    <a href="https://burn.s42yt.dev/playground">Playground</a> ·
+    <a href="https://burn.s42yt.dev/tutorial">Tutorial</a> ·
+    <a href="https://burn.s42yt.dev/guides">Guides</a> ·
+    <a href="https://burn.s42yt.dev/">Documentation</a> ·
     <a href="examples/apps">Examples</a>
 </p>
 
 Burn is a statically typed language with type inference and smart casts. Programs run instantly while you work on them,
 and build into one small native executable for Linux, macOS or Windows, in a fraction of a second and without LLVM.
-Burn is written in Burn.
+Those programs run faster than Go and often faster than Rust ([benchmarks](bench/README.md)). Burn is written in Burn.
 
 ```burn
 def enum Shape {
@@ -55,8 +55,8 @@ irm https://raw.githubusercontent.com/burnlang/burnup/master/install.ps1 | iex
 
 This installs Burn, its package manager [ash](https://github.com/burnlang/ash) and the updater
 [burnup](https://github.com/burnlang/burnup). Building native executables also needs a C compiler; see
-[Installation](https://burn.opengl.tech/tooling/installation) for that and the supported platforms, and
-[Editors](https://burn.opengl.tech/tooling/editors) for the VS Code, IntelliJ and Zed extensions.
+[Installation](https://burn.s42yt.dev/tooling/installation) for that and the supported platforms, and
+[Editors](https://burn.s42yt.dev/tooling/editors) for the VS Code, IntelliJ and Zed extensions.
 
 ## Use
 
@@ -71,10 +71,10 @@ ash init             # start a project
 
 ## Learn more
 
-- [Tutorial](https://burn.opengl.tech/tutorial) and [guides](https://burn.opengl.tech/guides): command line tools,
+- [Tutorial](https://burn.s42yt.dev/tutorial) and [guides](https://burn.s42yt.dev/guides): command line tools,
   web servers, calling C and more
-- [Documentation](https://burn.opengl.tech/): the language, the standard library, the tools and how Burn works inside
-- [Changelog](https://burn.opengl.tech/changelog) and [releases](https://github.com/burnlang/burn/releases)
+- [Documentation](https://burn.s42yt.dev/): the language, the standard library, the tools and how Burn works inside
+- [Changelog](https://burn.s42yt.dev/changelog) and [releases](https://github.com/burnlang/burn/releases)
 - [Example programs](examples/apps) and [benchmarks](bench/README.md) against Go, Rust and Goose
 
 ## Contributing
