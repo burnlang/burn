@@ -12,6 +12,7 @@ This directory holds the Burn compiler and its tools, written in Burn. They were
 | `src/diag/` | diagnostics and how they are printed | `diag.rs`, `source.rs` |
 | `src/project/` | `burn.toml`, `burn.lock`, workspaces, paths, the module loader and the embedded standard library | `project.rs`, `loader.rs` |
 | `src/check/` | the type table and the type checker | `types.rs`, `hir.rs`, `check/` |
+| `src/prove/` | `burn prove`: runs theorems on unknown inputs, with a solver for whole numbers (`arith.bn`) | none |
 | `src/lower/` | passes over the checked program: ownership (reference counting) and borrowed locals | `own.rs` |
 | `src/vm/` | bvm code generation and the bvm assembly text it is written as | `vm/compile.rs`, and from the bvm crate `op.rs`, `module.rs`, `builder.rs` and `asm.rs` |
 | `src/dump/` | the `burn dump` text forms that the tests compare | `astdump.rs`, `loaddump.rs`, `check/declsdump.rs`, `check/hirdump.rs` |

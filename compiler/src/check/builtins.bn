@@ -319,6 +319,16 @@ pub fun stdValueHome(name: string): string? {
     return stdFunHome(name) ?? stdTypeHome(name)
 }
 
+/** The `std` module that declares the public annotation `name`, for a hint when it is used without the import. */
+pub fun stdAnnotationHome(name: string): string? {
+    for m in stdModules() {
+        if (contains(m.src, "\npub def annotation ${name}\n")) {
+            return m.name
+        }
+    }
+    return null
+}
+
 /** The `std` module that declares the public top-level function `name`, for a hint when it is used without the import. */
 pub fun stdFunHome(name: string): string? {
     for m in stdModules() {

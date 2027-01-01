@@ -2536,6 +2536,10 @@ pub def struct Checker(loaded: Loaded) {
                     }
                 }
             }
+            var home = stdAnnotationHome(name)
+            if (home != null && gateStd(self, mi, name, home, nspan)) {
+                return null
+            }
             var s = suggest(name, cands)
             if (s != null) {
                 errorFix(nspan, "unknown annotation `@${name}`", s)

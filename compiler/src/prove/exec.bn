@@ -105,6 +105,8 @@ pub def struct Totals(c: Checker, program: HProgram, specs: Specs) {
 pub def struct Exec(c: Checker, program: HProgram, specs: Specs, arith: Arith, totals: Totals) {
     Effects effects = totals.effects
     int limit = MAX_EFFORT
+    /** Whether a loop was proved by its invariants instead of pass by pass. */
+    bool cut = false
     [int] lazyTy = []
     [int] lazyParent = []
     [string] lazyName = []
@@ -178,7 +180,11 @@ pub def struct Exec(c: Checker, program: HProgram, specs: Specs, arith: Arith, t
                 return
             }
         }
-        failures.push(Failure { what: what, loc: loc, help: help, st: st })
+        var hint = help
+        if (len(hint) == 0 && cut && !concrete) {
+            hint = "what the loop before this did is only known from its `invariant`s: say there what is true after every pass"
+        }
+        failures.push(Failure { what: what, loc: loc, help: hint, st: st })
     }
 
     fun addFact(st: State, f: Claim) {
@@ -3085,6 +3091,7 @@ pub def struct Exec(c: Checker, program: HProgram, specs: Specs, arith: Arith, t
      */
     fun byRules(cond: HExpr?, body0: [HStmt], step: [HStmt], st: State, marks: Marks): [Flow] {
         var at = loc
+        cut = true
         var body = withoutMarks(body0)
         var scan = new Scan(specs.statements)
         if (cond != null) {
