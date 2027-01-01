@@ -1,0 +1,9 @@
+import "std/strings"
+
+fun main() {
+    print("[${titleCase("hello wORLD")}]")
+    print("[${titleCase("")}]", "[${titleCase("a")}]", "[${titleCase("ALL CAPS")}]")
+    print("[${titleCase("  two  spaces\tand\nlines ")}]")
+    print("[${titleCase("o'NEIL mcDONALD 42nd street")}]")
+    print("[${titleCase("élan ÉCOLE")}]")
+}
