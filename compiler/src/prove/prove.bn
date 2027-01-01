@@ -1,0 +1,507 @@
+import "../check/body.bn"
+import "../check/check.bn"
+import "../check/hir.bn"
+import "../check/proof.bn"
+import "../check/types.bn"
+import "../diag/diag.bn"
+import "../project/loader.bn"
+import "../syntax/ast.bn"
+import "arith.bn"
+import "big.bn"
+import "exec.bn"
+import "state.bn"
+
+/** How `burn prove` ended for one theorem: `ok` when it is proved, otherwise `diags` says why not. */
+pub def type Verdict {
+    string name
+    string key
+    bool ok
+    [LoadDiag] diags
+}
+
+def type Sample {
+    State st
+    [Val] args
+}
+
+/** What a run with known inputs showed. */
+const PASSED = 0
+const FAILED = 1
+const SKIPPED = 2
+
+pub fun newProver(c: Checker, program: HProgram): Prover {
+    var specs = Specs { requires: -1, prove: -1, invariant: -1, decreases: -1, forall: -1, exists: -1, statements: {}, theorems: {} }
+    return new Prover(c, program, specs, new Totals(c, program, specs))
+}
+
+/** Proves the theorems of a checked program. */
+pub def struct Prover(c: Checker, program: HProgram, specs: Specs, totals: Totals) {
+    {int: [int]} uses = {}
+    int random = 12345
+
+    /** The ids of all theorems, in the order they are written. */
+    pub fun theorems(): [int] {
+        if (proofModule(c) < 0) {
+            return []
+        }
+        specs.requires = proofFunc(c, "requires")
+        specs.prove = proofFunc(c, "prove")
+        specs.invariant = proofFunc(c, "invariant")
+        specs.decreases = proofFunc(c, "decreases")
+        specs.forall = proofFunc(c, "forall")
+        specs.exists = proofFunc(c, "exists")
+        for f in [specs.requires, specs.prove, specs.invariant, specs.decreases] {
+            specs.statements[f] = true
+        }
+        [int] out = []
+        for i in 0..len(c.funcs) {
+            if (isTheorem(c, c.funcs[i])) {
+                specs.statements[i] = true
+                specs.theorems[i] = true
+                out.push(i)
+            }
+        }
+        return out
+    }
+
+    pub fun keyOf(func: int): string {
+        var s = c.funcs[func].span
+        return "${c.loaded.files[s.file].name}:${s.start}"
+    }
+
+    fun prepared(func: int): Exec {
+        var x = new Exec(c, program, specs, new Arith(), totals)
+        x.root = func
+        x.setup()
+        return x
+    }
+
+    /** Proves all theorems and returns what came out for each. */
+    pub fun proveAll(ids: [int]): [Verdict] {
+        [Verdict] out = []
+        for id in ids {
+            out.push(proveOne(id))
+        }
+        settle(ids, out)
+        return out
+    }
+
+    fun proveOne(func: int): Verdict {
+        var fn = program.funcs[func]
+        var early = search(func, 120, 20000)
+        if (early != null) {
+            return Verdict { name: fn.name, key: keyOf(func), ok: false, diags: [early] }
+        }
+        var x = prepared(func)
+        var st = newState()
+        [Val] args = []
+        for i in 0..fn.params {
+            args.push(x.fresh(st, fn.locals[i], c.funcs[func].params[i].name, -1))
+        }
+        x.loc = c.loc(fn.span)
+        x.begin(args, st)
+        var ends = x.runRoot(args, st)
+        uses[func] = keys(x.uses)
+        var out = Verdict { name: fn.name, key: keyOf(func), ok: false, diags: [] }
+        for s in x.stuck {
+            out.diags.push(at(s.loc, fn, "cannot prove `${fn.name}`: ${s.what}", s.help, ""))
+        }
+        if (len(x.failures) > 0 || len(x.stuck) > 0) {
+            var wrong = disproof(func, x, args)
+            if (wrong != null) {
+                out.diags = [wrong]
+                return out
+            }
+        }
+        if (len(x.stuck) == 0) {
+            for f in x.failures {
+                out.diags.push(at(f.loc, fn, "cannot prove `${fn.name}`: ${f.what}", f.help, ""))
+            }
+        }
+        if (len(out.diags) > 0) {
+            return out
+        }
+        if (ends == 0) {
+            out.diags.push(at(c.loc(fn.span), fn, "`${fn.name}` proves nothing: no arguments meet what it requires", "", ""))
+            return out
+        }
+        if (x.proofs == 0) {
+            out.diags.push(at(c.loc(fn.span), fn, "`${fn.name}` proves nothing", "say what is true with `prove(condition)`", ""))
+            return out
+        }
+        out.ok = true
+        return out
+    }
+
+    /** An error at location `loc`, or at the theorem when that is inside the standard library. */
+    fun at(loc: int, fn: HFunc, message: string, help: string, note: string): LoadDiag {
+        var span = fn.span
+        [string] notes = []
+        if (note != "") {
+            notes.push(note)
+        }
+        if (loc >= 0 && loc < len(c.locSpans)) {
+            var s = c.locSpans[loc]
+            if (c.isStdFile(s.file)) {
+                notes.push("this is inside the standard library, at ${c.locs[loc]}")
+            } else {
+                span = s
+            }
+        }
+        [string] helps = []
+        if (help != "") {
+            helps.push(help)
+        }
+        return LoadDiag { file: span.file, diag: Diag { severity: Severity.Error, start: span.start, end: span.end, message: message, notes: notes, helps: helps, suggestions: [] } }
+    }
+
+    /** Arguments for which the theorem is false: those that the failed proof points to, or small ones found by trying. */
+    fun disproof(func: int, x: Exec, args: [Val]): LoadDiag? {
+        for f in x.failures {
+            var s = f.st
+            if (s == null) {
+                continue
+            }
+            var a = x.arith.solve(x.allFacts(s), 200, true)
+            if (a.status != SAT) {
+                continue
+            }
+            var st = newState()
+            [Val] known = []
+            for v in args {
+                known.push(solid(x, s, v, a.model, st))
+            }
+            var d = check(func, Sample { st: st, args: known }, 100000)
+            if (d != null) {
+                return d
+            }
+        }
+        return search(func, 400, 200000)
+    }
+
+    /** The value that `v` stands for in a model of what is known in `s`, made in the state `to`. */
+    fun solid(x: Exec, s: State, v0: Val, model: [Big], to: State): Val {
+        var v = x.follow(s, v0)
+        if (v is Val.Num) {
+            return Val.Num(pconst(x.arith.evaluate(v.p, model)))
+        }
+        if (v is Val.Tup) {
+            [Val] items = []
+            for i in v.items {
+                items.push(solid(x, s, i, model, to))
+            }
+            return Val.Tup(v.ty, items)
+        }
+        if (v is Val.Lazy) {
+            return simple(x, x.lazyTy[v.id], to, 0)
+        }
+        if (v is Val.Ref) {
+            var o = x.rootHeap[v.id]
+            [Val] items = []
+            if (!o.array) {
+                for i in o.items {
+                    items.push(solid(x, s, i, model, to))
+                }
+                return x.place(to, Obj { ty: o.ty, array: false, dense: true, items: items, base: -1, size: pint(0), puts: [], version: x.next(), symbolic: false })
+            }
+            var n = toIntOf(x.arith.evaluate(o.size, model)) ?? 0
+            if (n > 40) {
+                n = 40
+            }
+            var elem = x.elemOf(o.ty)
+            for i in 0..n {
+                Val? found = null
+                var r = s.reads
+                while (r != null && found == null) {
+                    if (r.base == o.base && beq(x.arith.evaluate(r.at, model), big(i))) {
+                        found = solid(x, s, r.v, model, to)
+                    }
+                    r = r.prev
+                }
+                items.push(found ?? simple(x, elem, to, 0))
+            }
+            return x.dense(to, o.ty, items)
+        }
+        return v
+    }
+
+    fun simple(x: Exec, ty: int, st: State, depth: int): Val {
+        return sample(x, ty, st, depth, 0)
+    }
+
+    fun roll(n: int): int {
+        random = (random * 1103515245 + 12345) % 2147483648
+        return random / 65536 % n
+    }
+
+    /** A value of type `ty`: the simplest one for `spread` 0, otherwise a random one that gets larger with `spread`. */
+    fun sample(x: Exec, ty: int, st: State, depth: int, spread: int): Val {
+        var r = x.range(ty)
+        if (r != null) {
+            var v = ZERO
+            if (spread > 0) {
+                var pick = roll(12)
+                if (pick == 0) {
+                    v = r[1]
+                } else if (pick == 1) {
+                    v = r[0]
+                } else if (pick == 2) {
+                    v = big(roll(2000) - 1000)
+                } else {
+                    v = big(roll(2 * spread + 1) - spread / 2)
+                }
+            }
+            if (bcmp(v, r[0]) < 0) {
+                v = bneg(v)
+            }
+            if (bcmp(v, r[1]) > 0 || bcmp(v, r[0]) < 0) {
+                v = r[roll(2)]
+            }
+            return Val.Num(pconst(v))
+        }
+        var k = c.types.kindOf(ty)
+        if (k is Ty.Str) {
+            return Val.Text(["", "a", "b", "burn"][roll(4)])
+        }
+        if (k is Ty.Optional) {
+            if (spread == 0 || depth > 3 || roll(3) == 0) {
+                return Val.Null
+            }
+            return sample(x, k.inner, st, depth + 1, spread)
+        }
+        var vs = c.types.variantsOf(ty)
+        if (vs != null) {
+            var which = -1
+            if (spread > 0 && depth < 4) {
+                which = roll(len(vs.variants))
+            } else {
+                for i in 0..len(vs.variants) {
+                    var flat = true
+                    for f in c.types.records[vs.variants[i].record].fields {
+                        if (c.types.variantsOf(f.ty) != null) {
+                            flat = false
+                        }
+                    }
+                    if (flat && which < 0) {
+                        which = i
+                    }
+                }
+            }
+            if (which < 0) {
+                return Val.Undef("this enum")
+            }
+            var rec = c.types.records[vs.variants[which].record]
+            [Val] items = []
+            for f in rec.fields {
+                items.push(sample(x, f.ty, st, depth + 1, spread))
+            }
+            return Val.Tup(rec.ty, items)
+        }
+        if (k is Ty.Array) {
+            [Val] items = []
+            if (spread > 0 && depth < 3) {
+                for _ in 0..roll(5) {
+                    items.push(sample(x, k.elem, st, depth + 1, spread))
+                }
+            }
+            return x.dense(st, ty, items)
+        }
+        var rec = c.types.recordOf(ty)
+        if (rec != null && !rec.isAbstract && rec.ctor == null && depth < 4) {
+            [Val] items = []
+            for f in rec.fields {
+                items.push(sample(x, f.ty, st, depth + 1, spread))
+            }
+            return x.made(st, rec.ty, ty, items)
+        }
+        return Val.Undef("values of this type")
+    }
+
+    /** Tries arguments until the theorem is false for some. */
+    fun search(func: int, tries: int, fuel: int): LoadDiag? {
+        var fn = program.funcs[func]
+        var left = fuel
+        for i in 0..tries {
+            var x = prepared(func)
+            var st = newState()
+            [Val] args = []
+            for p in 0..fn.params {
+                args.push(sample(x, fn.locals[p], st, 0, i / 12 + 1))
+            }
+            var d = check(func, Sample { st: st, args: args }, left / 4 + 200)
+            if (d != null) {
+                return d
+            }
+            left -= spent
+            if (left <= 0 || (fn.params == 0 && i == 0)) {
+                break
+            }
+        }
+        return null
+    }
+
+    int spent = 0
+
+    /** Runs the theorem with known arguments; an error when it turns out false. */
+    fun check(func: int, s: Sample, fuel: int): LoadDiag? {
+        var fn = program.funcs[func]
+        var x = prepared(func)
+        x.concrete = true
+        x.fuel = fuel
+        [string] shown = []
+        for i in 0..fn.params {
+            shown.push("${c.funcs[func].params[i].name} = ${show(x, s.st, s.args[i], fn.locals[i], 0)}")
+        }
+        x.runRoot(s.args, s.st)
+        spent = fuel - x.fuel
+        if (x.outOfFuel || len(x.stuck) > 0 || len(x.failures) == 0) {
+            return null
+        }
+        var f = x.failures[0]
+        var note = ""
+        if (len(shown) > 0) {
+            note = "it is false for ${joinWith(shown, ", ")}"
+        }
+        if (f.what == FALSE_INVARIANT) {
+            return at(f.loc, fn, "cannot prove `${fn.name}`: ${f.what}", "", note)
+        }
+        return at(f.loc, fn, "`${fn.name}` is false: ${certain(f.what)}", "", note)
+    }
+
+    /** What may happen, as what does happen. */
+    fun certain(what: string): string {
+        var out = what
+        for p in [["may not hold", "does not hold"], ["may not fit", "does not fit"], ["may overflow", "overflows"], ["may divide", "divides"], ["may be", "is"], ["may throw", "throws"], ["may panic", "panics"], ["may take", "takes"], ["may fail", "fails"], ["may end", "ends"], ["may shift", "shifts"]] {
+            out = replace(out, p[0], p[1])
+        }
+        return out
+    }
+
+    fun show(x: Exec, st: State, v: Val, ty: int, depth: int): string {
+        if (depth > 6) {
+            return "..."
+        }
+        var k = c.types.kindOf(ty)
+        if (k is Ty.Optional) {
+            if (v is Val.Null) {
+                return "null"
+            }
+            return show(x, st, v, k.inner, depth)
+        }
+        if (v is Val.Num) {
+            var n = constOf(v.p) ?? ZERO
+            if (k is Ty.Bool) {
+                if (isZero(n)) {
+                    return "false"
+                }
+                return "true"
+            }
+            if (k is Ty.Enum) {
+                var e = c.types.enums[k.index]
+                return "${e.name}.${e.variants[toIntOf(n) ?? 0].name}"
+            }
+            return bigText(n)
+        }
+        if (v is Val.Text) {
+            return "\"${v.text}\""
+        }
+        if (v is Val.Null) {
+            return "null"
+        }
+        if (v is Val.Tup) {
+            return fields(x, st, v.ty, v.items, ty, depth)
+        }
+        if (v is Val.Ref) {
+            var o = st.heap[v.id]
+            if (!o.array) {
+                return fields(x, st, o.ty, o.items, ty, depth)
+            }
+            [string] parts = []
+            for i in o.items {
+                parts.push(show(x, st, i, x.elemOf(o.ty), depth + 1))
+            }
+            return "[${joinWith(parts, ", ")}]"
+        }
+        return "?"
+    }
+
+    fun fields(x: Exec, st: State, recTy: int, items: [Val], ty: int, depth: int): string {
+        var rec = c.types.recordOf(recTy)
+        if (rec == null) {
+            return "?"
+        }
+        [string] parts = []
+        var vs = c.types.variantsOf(ty)
+        for i in 0..len(rec.fields) {
+            var text = show(x, st, items[i], rec.fields[i].ty, depth + 1)
+            if (vs == null) {
+                text = "${rec.fields[i].name}: ${text}"
+            }
+            parts.push(text)
+        }
+        if (vs == null) {
+            return "${rec.name} { ${joinWith(parts, ", ")} }"
+        }
+        if (len(parts) == 0) {
+            return rec.name
+        }
+        return "${rec.name}(${joinWith(parts, ", ")})"
+    }
+
+    /** Takes back proofs that rest on a theorem that is not proved, or on each other in a circle. */
+    fun settle(ids: [int], verdicts: [Verdict]) {
+        {int: Verdict} byId = {}
+        for i in 0..len(ids) {
+            byId[ids[i]] = verdicts[i]
+        }
+        for id in ids {
+            if (reaches(id, id)) {
+                blame(id, byId, "`${program.funcs[id].name}` is used in the proof of a theorem that it uses itself, which proves nothing")
+            }
+        }
+        var changed = true
+        while (changed) {
+            changed = false
+            for id in ids {
+                var v = byId[id]
+                if (v == null || !v.ok) {
+                    continue
+                }
+                for u in uses[id] ?? [] {
+                    var other = byId[u]
+                    if (other == null || !other.ok) {
+                        blame(id, byId, "`${v.name}` uses `${program.funcs[u].name}`, which is not proved")
+                        changed = true
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    fun blame(id: int, byId: {int: Verdict}, why: string) {
+        var v = byId[id]
+        if (v != null && v.ok) {
+            v.ok = false
+            v.diags.push(at(-1, program.funcs[id], why, "", ""))
+        }
+    }
+
+    fun reaches(from: int, to: int): bool {
+        {int: bool} seen = {}
+        var todo = copy(uses[from] ?? [])
+        while (len(todo) > 0) {
+            var x = todo.pop()
+            if (x == to) {
+                return true
+            }
+            if (!has(seen, x)) {
+                seen[x] = true
+                for y in uses[x] ?? [] {
+                    todo.push(y)
+                }
+            }
+        }
+        return false
+    }
+}

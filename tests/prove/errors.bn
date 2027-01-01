@@ -1,0 +1,15 @@
+import "std/proof"
+def struct A(x: int) {
+    @Theorem
+    fun t(): void { prove(x == x) }
+}
+
+@Theorem
+fun gen<T>(x: T) { prove(x == x) }
+@Theorem
+async fun as1(n: int) { prove(n == n) }
+@Theorem
+fun ret(n: int): int {
+    prove(n == n)
+    return n
+}

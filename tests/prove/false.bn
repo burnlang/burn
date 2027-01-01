@@ -1,0 +1,429 @@
+import "std/math"
+import "std/proof"
+
+def enum Tree {
+    Leaf,
+    Node(left: Tree, value: int, right: Tree)
+}
+
+def enum Color {
+    Red,
+    Green,
+    Blue
+}
+
+def type Account {
+    int money
+}
+
+def value Point {
+    int x
+    int y
+}
+
+var total = 0
+
+fun endless(n: int): int {
+    return endless(n) + 1
+}
+
+fun down(n: int): int {
+    if n == 0 {
+        return 0
+    }
+    return down(n - 1)
+}
+
+fun size(t: Tree): int {
+    if t is Tree.Node {
+        return size(t.left) + 1 + size(t.right)
+    }
+    return 0
+}
+
+fun flip(t: Tree): Tree {
+    return match t {
+        Tree.Leaf => Tree.Leaf,
+        Tree.Node => Tree.Node(flip(t.right), t.value, flip(t.left))
+    }
+}
+
+fun half(n: int): int {
+    requires(n % 2 == 0)
+    return n / 2
+}
+
+fun put(xs: [int], v: int) {
+    if len(xs) > 0 {
+        xs[0] = v
+    }
+}
+
+@Theorem
+fun usesItself(n: int) {
+    usesItself(n)
+    prove(n == 0)
+}
+
+@Theorem
+fun goesUp(n: int) {
+    if n < 1000 {
+        goesUp(n + 1)
+    }
+    prove(n == 1000)
+}
+
+@Theorem
+fun goesBelowZero(n: int) {
+    requires(n > -1000000)
+    goesBelowZero(n - 1)
+    prove(false)
+}
+
+@Theorem
+fun swapsSizes(a: int, b: int) {
+    requires(a >= 0 && b >= 0 && a <= 100 && b <= 100)
+    if a > 0 {
+        swapsSizes(a - 1, b + 50 - b)
+    }
+    if b > 0 {
+        swapsSizes(a + 1, b - 1)
+    }
+    prove(a + b < 50)
+}
+
+@Theorem
+fun sizeStays(n: int, m: int) {
+    requires(n >= 0 && m >= 0)
+    decreases(n)
+    if m > 0 {
+        sizeStays(n, m - 1)
+    }
+    prove(n == 0)
+}
+
+@Theorem
+fun circleA(n: int): void {
+    circleB(n)
+    prove(n == 1)
+}
+
+@Theorem
+fun circleB(n: int): void {
+    circleA(n)
+    prove(n == 1)
+}
+
+@Theorem
+fun restsOnFalse(n: int) {
+    goesUp(n)
+    prove(n == 1000)
+}
+
+@Theorem
+fun neverEnds(n: int) {
+    prove(endless(n) == endless(n))
+}
+
+@Theorem
+fun neverEndsTwice(n: int) {
+    requires(endless(n) == 3)
+    prove(false)
+}
+
+@Theorem
+fun endsOnlyAboveZero(n: int) {
+    requires(n < 100000)
+    prove(down(n) == 0)
+}
+
+@Theorem
+fun nothingMeetsThis(n: int) {
+    requires(n > 3)
+    requires(n < 3)
+    prove(n == 7)
+}
+
+@Theorem
+fun provesNothing(n: int) {
+    requires(n > 3)
+}
+
+@Theorem
+fun breaksRequirement(n: int) {
+    requires(n >= 0 && n < 1000)
+    prove(half(n) * 2 == n)
+}
+
+@Theorem
+fun onlySmall(n: int) {
+    requires(n >= 0 && n < 10)
+    prove(n * n <= 81)
+}
+
+@Theorem
+fun usedOutside(n: int) {
+    requires(n >= 0 && n < 11)
+    onlySmall(n)
+    prove(n * n <= 81)
+}
+
+@Theorem
+fun arraysCanBeTheSame(xs: [int], ys: [int]) {
+    requires(len(xs) > 0 && len(ys) > 0)
+    requires(ys[0] == 1)
+    put(xs, 2)
+    prove(ys[0] == 1)
+}
+
+@Theorem
+fun accountsCanBeTheSame(a: Account, b: Account) {
+    requires(b.money == 1)
+    a.money = 2
+    prove(b.money == 1)
+}
+
+@Theorem
+fun partsCanBeTheSame(xs: [[int]]) {
+    requires(len(xs) == 2 && len(xs[0]) == 1 && len(xs[1]) == 1 && xs[1][0] == 5)
+    xs[0][0] = 6
+    prove(xs[1][0] == 5)
+}
+
+@Theorem
+fun sharesItsArray(n: int) {
+    var xs = [1, 2, 3]
+    var ys = xs
+    ys[1] = n
+    prove(xs[1] == 2)
+}
+
+@Theorem
+fun sharesItsObject(n: int) {
+    var a = Account { money: 1 }
+    var b = a
+    b.money = n
+    prove(a.money == 1)
+}
+
+@Theorem
+fun changesTheArray(xs: [int]) {
+    requires(len(xs) > 0 && xs[0] == 3)
+    put(xs, 4)
+    prove(xs[0] == 3)
+}
+
+@Theorem
+fun lowestHasNoOpposite(n: int) {
+    prove(-n <= 0 || n < 0)
+}
+
+@Theorem
+fun lowestByMinusOne(n: int) {
+    prove(n / -1 <= 0 || n < 0)
+}
+
+@Theorem
+fun absoluteIsPositive(n: int) {
+    prove(abs(n) >= 0)
+}
+
+@Theorem
+fun restIsPositive(n: int) {
+    prove(n % 3 >= 0)
+}
+
+@Theorem
+fun divisionRoundsDown(n: int) {
+    requires(n > -100 && n < 100)
+    prove(n / 2 * 2 <= n)
+}
+
+@Theorem
+fun shiftKeepsSign(n: int) {
+    requires(n > 0)
+    prove((n << 1) > 0)
+}
+
+@Theorem
+fun bytesDoNotOverflow(a: uint8, b: uint8) {
+    prove(a + b >= a)
+}
+
+@Theorem
+fun unsignedGoesBelow(a: uint64) {
+    prove(a - 1 < a)
+}
+
+@Theorem
+fun conversionFits(n: int) {
+    requires(n >= 0)
+    prove((n as uint8) <= 255)
+}
+
+@Theorem
+fun flipIsSame(t: Tree) {
+    if t is Tree.Node {
+        flipIsSame(t.left)
+        flipIsSame(t.right)
+    }
+    prove(flip(t) == t)
+}
+
+@Theorem
+fun treesAreSmall(t: Tree) {
+    if t is Tree.Node {
+        treesAreSmall(t.left)
+        treesAreSmall(t.right)
+    }
+    prove(size(t) <= 1)
+}
+
+@Theorem
+fun twoColors(c: Color) {
+    prove(c == Color.Red || c == Color.Green)
+}
+
+@Theorem
+fun neverNull(n: int?) {
+    prove(n != null)
+}
+
+@Theorem
+fun stringsAreEqual(a: string, b: string) {
+    prove(a == b)
+}
+
+@Theorem
+fun someInEmpty(xs: [int]) {
+    requires(forall(0, len(xs), fun(k: int): bool { return xs[k] == 1 }))
+    prove(exists(0, len(xs), fun(k: int): bool { return xs[k] == 1 }))
+}
+
+@Theorem
+fun oneIsNotAll(xs: [int]) {
+    requires(exists(0, len(xs), fun(k: int): bool { return xs[k] == 1 }))
+    prove(forall(0, len(xs), fun(k: int): bool { return xs[k] == 1 }))
+}
+
+@Theorem
+fun firstIsInRange(xs: [int]) {
+    prove(xs[0] == xs[0])
+}
+
+@Theorem
+fun loopNeverEnds(n: int) {
+    var i = n
+    while i != 0 {
+        i -= 1
+        if i == 5 {
+            i = 10
+        }
+    }
+    prove(i == 0)
+}
+
+@Theorem
+fun falseInvariant(n: int) {
+    requires(n >= 0 && n < 100)
+    var s = 0
+    for i in 0..n {
+        invariant(s == i)
+        s += 2
+    }
+    prove(s == n)
+}
+
+@Theorem
+fun falseAtTheStart(n: int) {
+    requires(n >= 0 && n < 100)
+    var s = 1
+    for i in 0..n {
+        invariant(s == 0)
+        s = 0
+    }
+    prove(s == 0)
+}
+
+@Theorem
+fun weakInvariant(n: int) {
+    requires(n >= 0 && n < 100)
+    var s = 0
+    for i in 0..n {
+        invariant(s >= i)
+        s += 2
+    }
+    prove(s == 2 * n)
+}
+
+@Theorem
+fun breaksEarly(n: int) {
+    requires(n >= 0 && n < 100)
+    var s = 0
+    for i in 0..n {
+        invariant(s == i)
+        if i == 50 {
+            break
+        }
+        s += 1
+    }
+    prove(s == n)
+}
+
+@Theorem
+fun sizeInLoopStays(n: int) {
+    requires(n > 0 && n < 100)
+    var i = n
+    while i > 0 {
+        decreases(n)
+        i -= 1
+    }
+    prove(i == 0)
+}
+
+@Theorem
+fun loopChangesArray(xs: [int]) {
+    requires(len(xs) == 5 && xs[3] == 9)
+    for i in 0..len(xs) {
+        xs[i] = 0
+    }
+    prove(xs[3] == 9)
+}
+
+@Theorem
+fun globalStays(n: int) {
+    prove(total == 0)
+}
+
+@Theorem
+fun valuesAreEqual(a: Point, b: Point) {
+    requires(a.x == b.x)
+    prove(a == b)
+}
+
+@Theorem
+fun lastIsLargest(a: int, b: int, c: int) {
+    requires(a <= b)
+    prove(a <= c || c < b)
+    prove(c <= b)
+}
+
+@Theorem
+fun productIsLarger(a: int, b: int) {
+    requires(a >= -1000 && a <= 1000 && b >= 1 && b <= 1000)
+    prove(a * b >= a)
+}
+
+@Theorem
+fun noSquareIsSeven(a: int) {
+    requires(a >= 0 && a <= 3000)
+    prove(a * a != 7056)
+}
+
+@Theorem
+fun capturesTheVariable(n: int) {
+    var k = 1
+    var f = fun(): int { return k }
+    k = 2
+    prove(f() == 1)
+}

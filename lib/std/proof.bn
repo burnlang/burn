@@ -1,0 +1,113 @@
+/**
+ * Proofs that code is right for every input, checked by `burn prove`.
+ *
+ * A test checks a few inputs. A theorem is checked for all of them: for every input that meets what it `requires`,
+ * the code in it ends without an error and everything it says with `prove` is true. `burn prove` finds the proof, or
+ * shows an input for which the theorem is false, or says which step it cannot prove on its own. Programs run without
+ * their proofs, so they cost nothing.
+ */
+
+/**
+ * Marks a function as a theorem, which `burn prove` proves for all arguments. A theorem has no result; it says what
+ * is true with `prove`.
+ *
+ * A theorem can call other theorems to use what they prove. Calling itself for smaller arguments is a proof by
+ * induction.
+ *
+ * @since 27.1
+ * @example
+ *     @Theorem
+ *     fun maxIsNotSmaller(a: int, b: int) {
+ *         prove(max(a, b) >= a && max(a, b) >= b)
+ *     }
+ */
+pub def annotation Theorem
+
+/**
+ * Says what must be true of the arguments. In a theorem, the proof is only about arguments that meet it. Calls inside
+ * a proof must meet it too, which `burn prove` checks where the call is.
+ *
+ * @param condition what the function needs to be true
+ * @since 27.1
+ */
+pub fun requires(condition: bool) {
+}
+
+/**
+ * Says that something is true here, which `burn prove` must prove. What is proved is known from then on, so a hard
+ * proof can go in steps.
+ *
+ * @param condition what is true
+ * @since 27.1
+ */
+pub fun prove(condition: bool) {
+}
+
+/**
+ * At the start of a loop's body: says what is true before every pass and when the loop ends. `burn prove` proves it
+ * at the start and that each pass keeps it. What comes after the loop knows nothing else about what the loop changed.
+ *
+ * @param condition what is always true there
+ * @since 27.1
+ * @example
+ *     while lo < hi {
+ *         invariant(0 <= lo && hi <= len(xs))
+ *         decreases(hi - lo)
+ *         ...
+ *     }
+ */
+pub fun invariant(condition: bool) {
+}
+
+/**
+ * At the start of a loop's body or of a theorem that calls itself: a number that gets smaller each time and is never
+ * below 0, which shows that it ends. Often `burn prove` finds one without help.
+ *
+ * @param size the number that gets smaller
+ * @since 27.1
+ */
+pub fun decreases(size: int) {
+}
+
+/**
+ * Whether a condition is true for every whole number in a range. `burn prove` understands it for ranges of any
+ * size; in a program it checks each number.
+ *
+ * @param from the first number
+ * @param to the end of the range, which is not part of it
+ * @param condition what to check
+ * @return true if it holds for all of them, or if there are none
+ * @see exists
+ * @since 27.1
+ * @example
+ *     forall(0, len(xs), fun(i: int): bool { return xs[i] >= 0 })
+ */
+pub fun forall(from: int, to: int, condition: fun(int): bool): bool {
+    for i in from..to {
+        if !condition(i) {
+            return false
+        }
+    }
+    return true
+}
+
+/**
+ * Whether a condition is true for at least one whole number in a range.
+ *
+ * @param from the first number
+ * @param to the end of the range, which is not part of it
+ * @param condition what to check
+ * @return true if it holds for one of them
+ * @see forall
+ * @since 27.1
+ * @example
+ *     exists(0, len(xs), fun(i: int): bool { return xs[i] == wanted })
+ */
+pub fun exists(from: int, to: int, condition: fun(int): bool): bool {
+    for i in from..to {
+        if condition(i) {
+            return true
+        }
+    }
+    return false
+}

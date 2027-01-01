@@ -9,6 +9,7 @@ import "e2e/cases.bn"
 import "e2e/harness.bn"
 import "e2e/lsp.bn"
 import "e2e/projects.bn"
+import "e2e/prove.bn"
 import "e2e/tools.bn"
 
 def type Test {
@@ -55,6 +56,9 @@ fun tests(): [Test] {
         Test { name: "burnfmt_matches_the_builtin_formatter", body: burnfmtMatchesTheBuiltinFormatter },
         Test { name: "toolchain_names_select_the_right_mode", body: toolchainNamesSelectTheRightMode },
         Test { name: "fix_applies_the_compiler_suggestions", body: fixAppliesTheCompilerSuggestions },
+        Test { name: "prove_accepts_true_theorems", body: proveAcceptsTrueTheorems },
+        Test { name: "prove_rejects_false_theorems", body: proveRejectsFalseTheorems },
+        Test { name: "prove_says_what_it_cannot_do", body: proveSaysWhatItCannotDo },
         Test { name: "doc_generates_pages_for_programs_the_standard_library_and_builtins", body: docGeneratesPagesForProgramsTheStandardLibraryAndBuiltins },
         Test { name: "runaway_programs_stop_at_the_heap_limit", body: runawayProgramsStopAtTheHeapLimit },
         Test { name: "values_that_only_reference_each_other_are_freed", body: valuesThatOnlyReferenceEachOtherAreFreed },

@@ -38,6 +38,7 @@
 - Faster native code and builds: floats in registers, values moved on reassignment and into returned values, folded constants, small objects allocated from slabs, no frees at the end of `main`
 - Shared libraries: `@Extern(lib: ...)`, `std/dynlib`, calls through addresses and `--link`
 - Values: `def value` types that are copied, stored inline in arrays and changed in place with `for &x in values`
+- Proofs: `std/proof` states what a function does for every input, and `burn prove` proves it or shows an input that breaks it
 - A debugger: `burn debug` with breakpoints, stepping, variables and the calls that led to a line, and `burn debug --dap` for VS Code, Zed and JetBrains IDEs
 - bvm: small functions and methods are inlined when a program is loaded, after mixins, for the interpreter and the JIT
 

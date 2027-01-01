@@ -12,6 +12,7 @@ import "init_order.bn"
 import "stmt.bn"
 import "structs.bn"
 import "types.bn"
+import "proof.bn"
 import "../lower/borrow.bn"
 import "../lower/exceptions.bn"
 
@@ -172,7 +173,7 @@ fun checkFuncInner(c: Checker, fid: int) {
     if (c.funcs[fid].ret == null) {
         var dryCtx = newCtx(c, fid, module, true)
         bindParams(c, dryCtx, fid, c.spanIn(module, decl.span), true)
-        dryCtx.cellNames = cellNames(decl.body.stmts)
+        dryCtx.cellNames = cellNames(decl.body.stmts, proofNames(c, module))
         if (isLambda) {
             dryCtx.locals.push(T_INT)
         }
@@ -183,7 +184,7 @@ fun checkFuncInner(c: Checker, fid: int) {
     }
     var x = newCtx(c, fid, module, false)
     bindParams(c, x, fid, c.spanIn(module, decl.span), false)
-    x.cellNames = cellNames(decl.body.stmts)
+    x.cellNames = cellNames(decl.body.stmts, proofNames(c, module))
     if (isLambda) {
         x.locals.push(T_INT)
     }
@@ -514,7 +515,7 @@ fun checkInit(c: Checker, mi: int) {
             top.push(k.stmt)
         }
     }
-    x.cellNames = cellNames(top)
+    x.cellNames = cellNames(top, proofNames(c, mi))
     c.fx.push(x)
     [HStmt] body = []
     var enter = debugEnter(c, "<top level of ${c.loaded.files[c.fileOf(mi)].name}>")
@@ -901,6 +902,13 @@ pub fun checkProgramFor(loaded: Loaded, debug: bool): CheckResult {
     return checkWith(c)
 }
 
+/** Checks a program for `burn prove`, which needs its proofs and where each statement is. */
+pub fun checkProofs(loaded: Loaded): CheckResult {
+    var c = new Checker(loaded)
+    c.proving = true
+    return checkWith(c)
+}
+
 /** Checks a program and records what the language server needs: hovers, definitions, locals and types. */
 pub fun checkIndexed(loaded: Loaded): CheckResult {
     var c = new Checker(loaded)
@@ -934,9 +942,15 @@ fun checkWith(c: Checker): CheckResult {
     finishChecking(c)
     checkOverrides(c)
     checkNoStd(c)
+    checkTheorems(c)
     HProgram? program = null
     if (!anyErrors(loaded.diags) && !anyErrors(c.diags)) {
-        program = lowerExceptions(c, buildProgram(c))
+        if (c.proving) {
+            program = buildProgram(c)
+        } else {
+            eraseProofs(c)
+            program = lowerExceptions(c, buildProgram(c))
+        }
     }
     return CheckResult { checker: c, program: program, diags: dedupDiags(sortDiags(c.diags)) }
 }

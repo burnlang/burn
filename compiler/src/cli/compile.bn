@@ -187,7 +187,25 @@ priv fun checked(loaded: Loaded, opts: Options): Compiled? {
         loaded.noStd = true
     }
     readLibraries(loaded)
-    var r = checkProgramFor(loaded, opts.debug)
+    return finished(loaded, checkProgramFor(loaded, opts.debug))
+}
+
+/** Loads and checks a program for `burn prove`, or reports what is wrong with it. */
+pub fun compileProofs(path: string, opts: Options): Compiled? {
+    var loader = newLoader()
+    var err = new Problem()
+    var root = loader.loadFile(path, err)
+    if (root < 0) {
+        reportMessage(err.message)
+        return null
+    }
+    var loaded = loader.finish(root)
+    readLibraries(loaded)
+    return finished(loaded, checkProofs(loaded))
+}
+
+/** The program of a check without errors. Reports what the check found. */
+priv fun finished(loaded: Loaded, r: CheckResult): Compiled? {
     [LoadDiag] all = []
     for d in loaded.diags {
         all.push(d)

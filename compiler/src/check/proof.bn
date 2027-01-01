@@ -1,0 +1,178 @@
+/**
+ * `std/proof`: proofs are only for `burn prove`. Every other command takes them out of the program here, so they cost
+ * nothing when it runs.
+ */
+import "../syntax/ast.bn"
+import "check.bn"
+import "hir.bn"
+import "types.bn"
+
+/** The functions of `std/proof` that are written as statements. */
+const STATEMENTS = ["requires", "prove", "invariant", "decreases"]
+
+/** The index of the module `std/proof`, or -1 when the program does not use it. */
+pub fun proofModule(c: Checker): int {
+    for i in 0..len(c.loaded.modules) {
+        if (c.loaded.modules[i].isStd && c.loaded.modules[i].key == "std:proof") {
+            return i
+        }
+    }
+    return -1
+}
+
+/** The names that call a proof statement in `module`, for finding the variables that lambdas share with the code around them. */
+pub fun proofNames(c: Checker, module: int): {string: bool} {
+    {string: bool} out = {}
+    var proofs = proofModule(c)
+    if (proofs < 0) {
+        return out
+    }
+    for name in STATEMENTS {
+        if (len(c.fx) > 0 && c.peekLocal(name) != null) {
+            return {}
+        }
+        var e = c.lookupValueEntry(module, name)
+        if (e != null) {
+            var sym = e.sym
+            if (sym is ValSym.Func && c.funcs[sym.id].module == proofs) {
+                out[name] = true
+            }
+        }
+    }
+    return out
+}
+
+/** The id of the function `name` of `std/proof`, or -1. */
+pub fun proofFunc(c: Checker, name: string): int {
+    var proofs = proofModule(c)
+    for i in 0..len(c.funcs) {
+        if (c.funcs[i].module == proofs && c.funcs[i].name == name) {
+            return i
+        }
+    }
+    return -1
+}
+
+pub fun isTheorem(c: Checker, f: FuncInfo): bool {
+    for a in f.annotations {
+        var t = a.ty
+        if (t != null && a.name == "Theorem") {
+            var rec = c.types.recordOf(t)
+            if (rec != null && c.fileOf(proofModule(c)) == rec.span.file) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+/** Reports theorems that cannot be proved because of the kind of function they are on. */
+pub fun checkTheorems(c: Checker) {
+    if (proofModule(c) < 0) {
+        return
+    }
+    for f in c.funcs {
+        if (!isTheorem(c, f)) {
+            continue
+        }
+        if (f.selfTy != null) {
+            c.error(f.span, "a theorem is a function outside of any type, not a method")
+        } else if (f.isAsync || f.external != null) {
+            c.error(f.span, "a theorem must be a normal function with a body")
+        } else if ((f.ret ?? T_VOID) != T_VOID) {
+            c.errorNote(f.span, "a theorem does not return a value", "state what it proves with `prove(condition)`")
+        }
+    }
+    for mi in 0..len(c.loaded.modules) {
+        for item in c.loaded.modules[mi].ast.items {
+            var k = item.kind
+            if (k is ItemKind.Fun && len(k.decl.tparams) > 0) {
+                for a in k.decl.annotations {
+                    if (a.name.name == "Theorem") {
+                        c.error(c.spanIn(mi, k.decl.name.span), "a theorem cannot have type parameters: state it for one type")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Takes the proof statements and the bodies of theorems out of the functions. */
+def struct Eraser(c: Checker) {
+    {int: bool} gone = {}
+    int nothing = -1
+
+    fun run() {
+        for name in STATEMENTS {
+            gone[proofFunc(c, name)] = true
+        }
+        nothing = proofFunc(c, "prove")
+        for i in 0..len(c.funcs) {
+            var h = c.funcs[i].hir
+            if (h != null && isTheorem(c, c.funcs[i])) {
+                gone[i] = true
+                h.body = []
+            }
+        }
+        for f in c.funcs {
+            var h = f.hir
+            if (h != null) {
+                h.body = stmts(h.body)
+            }
+        }
+    }
+
+    fun isGone(e: HExpr): bool {
+        var k = e.kind
+        return k is HKind.Call && has(gone, k.func)
+    }
+
+    fun stmts(ss: [HStmt]): [HStmt] {
+        [HStmt] out = []
+        for s in ss {
+            if (s is HStmt.Eval) {
+                if (!isGone(s.value)) {
+                    out.push(HStmt.Eval(expr(s.value)))
+                }
+            } else if (s is HStmt.If) {
+                out.push(HStmt.If(expr(s.cond), stmts(s.then), stmts(s.els)))
+            } else if (s is HStmt.Loop) {
+                var cond = s.cond
+                HExpr? x = null
+                if (cond != null) {
+                    x = expr(cond)
+                }
+                out.push(HStmt.Loop(x, stmts(s.body), stmts(s.step)))
+            } else if (s is HStmt.Return) {
+                var v = s.value
+                if (v != null) {
+                    out.push(HStmt.Return(expr(v)))
+                } else {
+                    out.push(s)
+                }
+            } else {
+                out.push(s)
+            }
+        }
+        return out
+    }
+
+    /** Statements inside expressions, such as the arms of a `match`. */
+    fun expr(e: HExpr): HExpr {
+        var k = e.kind
+        if (isGone(e)) {
+            return hexpr(HKind.Call(nothing, [hexpr(HKind.Bool(true), T_BOOL)]), e.ty)
+        }
+        if (k is HKind.Seq) {
+            return hexpr(HKind.Seq(stmts(k.stmts), expr(k.value)), e.ty)
+        }
+        return e
+    }
+}
+
+pub fun eraseProofs(c: Checker) {
+    if (proofModule(c) >= 0) {
+        var e = new Eraser(c)
+        e.run()
+    }
+}

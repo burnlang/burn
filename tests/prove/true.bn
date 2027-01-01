@@ -1,0 +1,491 @@
+import "std/math"
+import "std/proof"
+
+fun sum(n: int): int {
+    if n <= 0 { return 0 }
+    return n + sum(n - 1)
+}
+
+@Theorem
+fun sumFormula(n: int) {
+    requires(n >= 0 && n <= 1000000)
+    if n > 0 { sumFormula(n - 1) }
+    prove(sum(n) * 2 == n * (n + 1))
+}
+
+@Theorem
+fun maxOk(a: int, b: int) {
+    prove(max(a, b) >= a && max(a, b) >= b && (max(a, b) == a || max(a, b) == b))
+}
+
+fun clamp(x: int, lo: int, hi: int): int {
+    if x < lo { return lo }
+    if x > hi { return hi }
+    return x
+}
+
+@Theorem
+fun clampOk(x: int, lo: int, hi: int) {
+    requires(lo <= hi)
+    var r = clamp(x, lo, hi)
+    prove(r >= lo && r <= hi)
+    if x >= lo && x <= hi { prove(r == x) }
+}
+
+fun largest(xs: [int]): int {
+    var best = xs[0]
+    for i in 1..len(xs) {
+        invariant(forall(0, i, fun(k: int): bool { return xs[k] <= best }))
+        invariant(exists(0, i, fun(k: int): bool { return xs[k] == best }))
+        if xs[i] > best { best = xs[i] }
+    }
+    return best
+}
+
+@Theorem
+fun largestOk(xs: [int]) {
+    requires(len(xs) > 0)
+    var m = largest(xs)
+    prove(forall(0, len(xs), fun(k: int): bool { return xs[k] <= m }))
+    prove(exists(0, len(xs), fun(k: int): bool { return xs[k] == m }))
+}
+
+def enum Tree {
+    Leaf,
+    Node(left: Tree, value: int, right: Tree)
+}
+
+fun mirror(t: Tree): Tree {
+    return match t {
+        Tree.Leaf => Tree.Leaf,
+        Tree.Node => Tree.Node(mirror(t.right), t.value, mirror(t.left))
+    }
+}
+
+fun size(t: Tree): int {
+    if t is Tree.Node { return size(t.left) + 1 + size(t.right) }
+    return 0
+}
+
+fun depth(t: Tree): int {
+    if t is Tree.Node { return 1 + max(depth(t.left), depth(t.right)) }
+    return 0
+}
+
+@Theorem
+fun mirrorTwice(t: Tree) {
+    if t is Tree.Node {
+        mirrorTwice(t.left)
+        mirrorTwice(t.right)
+    }
+    prove(mirror(mirror(t)) == t)
+}
+
+fun search(xs: [int], wanted: int): int {
+    var lo = 0
+    var hi = len(xs)
+    while lo < hi {
+        invariant(0 <= lo && hi <= len(xs))
+        invariant(forall(0, lo, fun(k: int): bool { return xs[k] < wanted }))
+        invariant(forall(hi, len(xs), fun(k: int): bool { return xs[k] > wanted }))
+        var mid = lo + (hi - lo) / 2
+        if xs[mid] == wanted { return mid }
+        if xs[mid] < wanted { lo = mid + 1 } else { hi = mid }
+    }
+    return -1
+}
+
+fun sorted(xs: [int]): bool {
+    return forall(0, len(xs), fun(i: int): bool {
+        return forall(i, len(xs), fun(j: int): bool { return xs[i] <= xs[j] })
+    })
+}
+
+@Theorem
+fun searchFinds(xs: [int], wanted: int) {
+    requires(sorted(xs))
+    var at = search(xs, wanted)
+    if at >= 0 {
+        prove(xs[at] == wanted)
+    } else {
+        prove(forall(0, len(xs), fun(k: int): bool { return xs[k] != wanted }))
+    }
+}
+
+fun gcd(a: int, b: int): int {
+    if b == 0 { return a }
+    return gcd(b, a % b)
+}
+
+@Theorem
+fun gcdPositive(a: int, b: int) {
+    requires(a > 0 && b >= 0)
+    decreases(b)
+    if b > 0 { gcdPositive(b, a % b) }
+    prove(gcd(a, b) > 0)
+}
+
+@Theorem
+fun gcdDivides(a: int, b: int) {
+    requires(a > 0 && b >= 0)
+    decreases(b)
+    if b > 0 { gcdDivides(b, a % b) }
+    var g = gcd(a, b)
+    prove(g > 0)
+    prove(a % g == 0)
+    prove(b % g == 0)
+}
+
+@Theorem
+fun divMod(a: int, b: int) {
+    requires(b != 0)
+    requires(a > -9223372036854775807)
+    prove(a / b * b + a % b == a)
+}
+
+@Theorem
+fun squares(a: int, b: int) {
+    requires(a >= 0 && a <= 1000000 && b >= 0 && b <= 1000000)
+    requires(a < b)
+    prove(a * a < b * b)
+}
+
+@Theorem
+fun squareOfSum(a: int, b: int) {
+    requires(a >= -1000000 && a <= 1000000 && b >= -1000000 && b <= 1000000)
+    prove((a + b) * (a + b) == a * a + 2 * a * b + b * b)
+    prove(2 * a * b <= a * a + b * b)
+}
+
+fun fill(n: int): [int] {
+    [int] out = []
+    for i in 0..n {
+        invariant(len(out) == i)
+        invariant(forall(0, i, fun(k: int): bool { return out[k] == k * 2 }))
+        out.push(i * 2)
+    }
+    return out
+}
+
+@Theorem
+fun fillOk(n: int) {
+    requires(n >= 0 && n < 1000)
+    var xs = fill(n)
+    prove(len(xs) == n)
+    prove(forall(0, n, fun(k: int): bool { return xs[k] == k * 2 }))
+}
+
+fun swapIn(xs: [int], i: int, j: int) {
+    var t = xs[i]
+    xs[i] = xs[j]
+    xs[j] = t
+}
+
+@Theorem
+fun swapOk(xs: [int], i: int, j: int) {
+    requires(0 <= i && i < len(xs) && 0 <= j && j < len(xs))
+    var a = xs[i]
+    var b = xs[j]
+    swapIn(xs, i, j)
+    prove(xs[i] == b && xs[j] == a)
+}
+
+@Theorem
+fun bytesOk(a: uint8, b: uint8) {
+    prove((a as int) + (b as int) <= 510)
+    var c = ((a as int) + (b as int)) % 256
+    prove(c as uint8 <= 255)
+}
+
+def value P { int x int y }
+def type Acc { int money }
+
+fun move(a: Acc, b: Acc, n: int) {
+    a.money -= n
+    b.money += n
+}
+
+@Theorem
+fun moveOk(x: int, y: int, n: int) {
+    requires(x >= 0 && y >= 0 && x <= 1000000 && y <= 1000000 && n >= 0 && n <= x)
+    var a = Acc { money: x }
+    var b = Acc { money: y }
+    move(a, b, n)
+    prove(a.money + b.money == x + y)
+    prove(a.money >= 0)
+}
+
+@Theorem
+fun unsignedOk(a: uint64, b: uint64) {
+    requires(a >= b)
+    prove(a - b <= a)
+}
+
+def enum List {
+    End,
+    Item(head: int, tail: List)
+}
+
+fun append(a: List, b: List): List {
+    return match a {
+        List.End => b,
+        List.Item => List.Item(a.head, append(a.tail, b))
+    }
+}
+
+fun length(a: List): int {
+    return match a {
+        List.End => 0,
+        List.Item => 1 + length(a.tail)
+    }
+}
+
+@Theorem
+fun appendEnd(a: List) {
+    if a is List.Item {
+        appendEnd(a.tail)
+    }
+    prove(append(a, List.End) == a)
+}
+
+@Theorem
+fun appendGroups(a: List, b: List, c: List) {
+    if a is List.Item {
+        appendGroups(a.tail, b, c)
+    }
+    prove(append(append(a, b), c) == append(a, append(b, c)))
+}
+
+fun reversed(a: List): List {
+    return match a {
+        List.End => List.End,
+        List.Item => append(reversed(a.tail), List.Item(a.head, List.End))
+    }
+}
+
+@Theorem
+fun reverseOfAppend(a: List, b: List) {
+    if a is List.Item {
+        reverseOfAppend(a.tail, b)
+        appendGroups(reversed(b), reversed(a.tail), List.Item(a.head, List.End))
+    } else {
+        appendEnd(reversed(b))
+    }
+    prove(reversed(append(a, b)) == append(reversed(b), reversed(a)))
+}
+
+@Theorem
+fun reverseTwice(a: List) {
+    if a is List.Item {
+        reverseTwice(a.tail)
+        reverseOfAppend(reversed(a.tail), List.Item(a.head, List.End))
+    }
+    prove(reversed(reversed(a)) == a)
+}
+
+fun isEven(n: int): bool {
+    if n == 0 {
+        return true
+    }
+    return isOdd(n - 1)
+}
+
+fun isOdd(n: int): bool {
+    if n == 0 {
+        return false
+    }
+    return isEven(n - 1)
+}
+
+@Theorem
+fun evenIsEven(n: int) {
+    requires(n >= 0)
+    if n >= 2 {
+        evenIsEven(n - 2)
+    }
+    prove(isEven(n) == (n % 2 == 0))
+}
+
+fun power(n: int): int {
+    if n <= 0 {
+        return 1
+    }
+    return 2 * power(n - 1)
+}
+
+@Theorem
+fun powerIsLarger(n: int) {
+    requires(n >= 0 && n <= 40)
+    if n > 0 {
+        powerIsLarger(n - 1)
+    }
+    prove(power(n) > n)
+    prove(power(n) <= 1000000000000 * (n + 1))
+}
+
+fun sumTo(n: int): int {
+    var s = 0
+    for i in 0..n + 1 {
+        invariant(s * 2 == i * (i - 1) && s >= 0)
+        s += i
+    }
+    return s
+}
+
+@Theorem
+fun sumToIsFormula(n: int) {
+    requires(n >= 0 && n <= 1000000)
+    prove(sumTo(n) * 2 == n * (n + 1))
+}
+
+@Theorem
+fun loopIsRecursion(n: int) {
+    requires(n >= 0 && n <= 1000000)
+    sumFormula(n)
+    sumToIsFormula(n)
+    prove(sumTo(n) == sum(n))
+}
+
+fun insertLast(xs: [int], n: int) {
+    requires(n >= 0 && n < len(xs))
+    var j = n
+    while j > 0 && xs[j - 1] > xs[j] {
+        invariant(0 <= j && j <= n)
+        invariant(forall(0, n + 1, fun(a: int): bool {
+            return forall(a, n + 1, fun(b: int): bool { return b == j || xs[a] <= xs[b] })
+        }))
+        var t = xs[j]
+        xs[j] = xs[j - 1]
+        xs[j - 1] = t
+        j -= 1
+    }
+}
+
+@Theorem
+fun insertKeepsOrder(xs: [int], n: int) {
+    requires(n >= 0 && n < len(xs))
+    requires(forall(0, n, fun(a: int): bool {
+        return forall(a, n, fun(b: int): bool { return xs[a] <= xs[b] })
+    }))
+    insertLast(xs, n)
+    prove(forall(0, n + 1, fun(a: int): bool {
+        return forall(a, n + 1, fun(b: int): bool { return xs[a] <= xs[b] })
+    }))
+}
+
+fun flipArray(xs: [int]) {
+    var n = len(xs)
+    var old = copy(xs)
+    for i in 0..n / 2 {
+        invariant(forall(0, i, fun(k: int): bool { return xs[k] == old[n - 1 - k] && xs[n - 1 - k] == old[k] }))
+        invariant(forall(i, n - i, fun(k: int): bool { return xs[k] == old[k] }))
+        var t = xs[i]
+        xs[i] = xs[n - 1 - i]
+        xs[n - 1 - i] = t
+    }
+}
+
+@Theorem
+fun flipArrayOk(xs: [int]) {
+    var old = copy(xs)
+    flipArray(xs)
+    prove(len(xs) == len(old))
+    prove(forall(0, len(xs), fun(k: int): bool { return xs[k] == old[len(old) - 1 - k] }))
+}
+
+def type Stack {
+    [int] items
+}
+
+@Theorem
+fun popGivesPushed(s: Stack, v: int) {
+    var before = copy(s.items)
+    s.items.push(v)
+    prove(len(s.items) == len(before) + 1)
+    prove(s.items.pop() == v)
+    prove(s.items == before)
+}
+
+fun orZero(n: int?): int {
+    return n ?? 0
+}
+
+@Theorem
+fun orZeroOk(n: int?) {
+    if n != null {
+        prove(orZero(n) == n)
+    } else {
+        prove(orZero(n) == 0)
+    }
+}
+
+@Theorem
+fun stringsOk(a: string, b: string, c: string) {
+    requires(a == b && b == c)
+    prove(a == c)
+}
+
+def enum Light {
+    Red,
+    Green,
+    Yellow
+}
+
+fun following(l: Light): Light {
+    return match l {
+        Light.Red => Light.Green,
+        Light.Green => Light.Yellow,
+        Light.Yellow => Light.Red
+    }
+}
+
+@Theorem
+fun lightsGoAround(l: Light) {
+    prove(following(following(following(l))) == l)
+    prove(following(l) != l)
+}
+
+fun squareRoot(n: int): int {
+    var r = 0
+    while (r + 1) * (r + 1) <= n {
+        invariant(r >= 0 && r * r <= n)
+        r += 1
+    }
+    return r
+}
+
+@Theorem
+fun squareRootOk(n: int) {
+    requires(n >= 0 && n <= 1000000000)
+    var r = squareRoot(n)
+    prove(r * r <= n && n < (r + 1) * (r + 1))
+}
+
+fun countOf(xs: [int], v: int): int {
+    var n = 0
+    for x in xs {
+        if x == v {
+            n += 1
+        }
+    }
+    return n
+}
+
+@Theorem
+fun countIsInRange(xs: [int], v: int) {
+    var n = countOf(xs, v)
+    prove(n >= 0)
+}
+
+@Theorem
+fun lowBitIsRest(n: int) {
+    requires(n >= 0)
+    prove((n & 1) == n % 2)
+    prove((n >> 1) == n / 2)
+}
+
+@Theorem
+fun addressesFit(a: uint8, b: uint8) {
+    var n = ((a as int) << 8) + (b as int)
+    prove(n / 256 == (a as int) && n % 256 == (b as int))
+}

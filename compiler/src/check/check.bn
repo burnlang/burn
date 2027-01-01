@@ -599,6 +599,8 @@ pub def struct Checker(loaded: Loaded) {
     {string: int} stringIds = {}
     [string] locs = []
     bool debug = false
+    bool proving = false
+    [SrcSpan] locSpans = []
     [int] debugFns = []
     {string: int} locIds = {}
     {string: int} lambdas = {}
@@ -810,6 +812,9 @@ pub def struct Checker(loaded: Loaded) {
         }
         var i = len(locs)
         locs.push(text)
+        if (proving) {
+            locSpans.push(span)
+        }
         locIds[key] = i
         return i
     }
@@ -2530,6 +2535,10 @@ pub def struct Checker(loaded: Loaded) {
                         cands.push(n)
                     }
                 }
+            }
+            var home = stdAnnotationHome(name)
+            if (home != null && gateStd(self, mi, name, home, nspan)) {
+                return null
             }
             var s = suggest(name, cands)
             if (s != null) {

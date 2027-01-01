@@ -1,0 +1,224 @@
+import "../check/body.bn"
+import "../check/hir.bn"
+import "../check/types.bn"
+
+/** Runtime functions that change the array in their first argument. */
+pub const MUTATORS = ["ArrPush", "ArrPop", "ArrInsert", "ArrRemove", "ArrReverse", "ArrSort", "ArrClear", "ValueSet"]
+const PURE = ["StrEq", "StrLen", "StrConcat", "StrCmp", "ToStr", "Print", "PrintRaw", "PrintErr", "ArrGet", "ArrCopy", "ArrSlice", "ArrConcat", "ArrContains", "IsType", "Box", "Unwrap", "Eq", "ValueGet", "IAbs", "IMin", "IMax", "IPow", "NumFit", "NumConv", "NumWrap", "UAdd", "USub", "UMul", "UDiv", "UMod", "ShiftCheck", "Panic", "Assert", "ErrReturn", "ExcThrow"]
+const FRESH = ["ArrCopy", "ArrSlice", "ArrConcat"]
+
+/** What running a function can do besides giving a result. */
+pub def type Effect {
+    bool pure
+    bool loops
+    bool recursive
+}
+
+/** What a piece of code, without its proof statements (calls of the functions in `skip`), assigns, which arrays and objects it changes, and which functions it calls. */
+pub def struct Scan(skip: {int: bool}) {
+    {int: [HExpr]} sets = {}
+    [HExpr] targets = []
+    [int] grown = []
+    [int] calls = []
+    bool loops = false
+    bool unknown = false
+    /** Whether it has statements of `std/proof`. */
+    bool proofs = false
+
+    fun expr(e: HExpr): void {
+        var k = e.kind
+        if (k is HKind.SetLocal) {
+            var at = sets[k.slot]
+            if (at == null) {
+                sets[k.slot] = [k.value]
+            } else {
+                at.push(k.value)
+            }
+            expr(k.value)
+        } else if (k is HKind.SetGlobal) {
+            unknown = true
+            expr(k.value)
+        } else if (k is HKind.Unary) {
+            expr(k.value)
+        } else if (k is HKind.Binary) {
+            expr(k.left)
+            expr(k.right)
+        } else if (k is HKind.And) {
+            expr(k.left)
+            expr(k.right)
+        } else if (k is HKind.Or) {
+            expr(k.left)
+            expr(k.right)
+        } else if (k is HKind.Conv) {
+            expr(k.value)
+        } else if (k is HKind.Call) {
+            if (!has(skip, k.func)) {
+                calls.push(k.func)
+                all(k.args)
+            } else {
+                proofs = true
+            }
+        } else if (k is HKind.CallIndirect) {
+            unknown = true
+            expr(k.callee)
+            all(k.args)
+        } else if (k is HKind.CallIface) {
+            unknown = true
+            all(k.args)
+        } else if (k is HKind.Spawn) {
+            unknown = true
+            all(k.args)
+        } else if (k is HKind.Rt) {
+            if (contains(MUTATORS, k.name)) {
+                if (k.name != "ValueSet") {
+                    grown.push(len(targets))
+                }
+                targets.push(k.args[0])
+            } else if (!contains(PURE, k.name)) {
+                unknown = true
+            }
+            all(k.args)
+        } else if (k is HKind.FuncRef) {
+            calls.push(k.func)
+        } else if (k is HKind.NewStruct) {
+            all(k.args)
+        } else if (k is HKind.GetField) {
+            expr(k.obj)
+        } else if (k is HKind.SetField) {
+            targets.push(k.obj)
+            expr(k.obj)
+            expr(k.value)
+        } else if (k is HKind.NewArray) {
+            all(k.items)
+        } else if (k is HKind.Index) {
+            expr(k.obj)
+            expr(k.index)
+        } else if (k is HKind.SetIndex) {
+            targets.push(k.obj)
+            expr(k.obj)
+            expr(k.index)
+            expr(k.value)
+        } else if (k is HKind.ArrLen) {
+            expr(k.value)
+        } else if (k is HKind.BoxVal) {
+            expr(k.value)
+        } else if (k is HKind.Seq) {
+            stmts(k.stmts)
+            expr(k.value)
+        } else if (k is HKind.Retain || k is HKind.Release) {
+            unknown = true
+        }
+    }
+
+    fun all(xs: [HExpr]): void {
+        for x in xs {
+            expr(x)
+        }
+    }
+
+    fun stmts(ss: [HStmt]): void {
+        for s in ss {
+            if (s is HStmt.Eval) {
+                expr(s.value)
+            } else if (s is HStmt.If) {
+                expr(s.cond)
+                stmts(s.then)
+                stmts(s.els)
+            } else if (s is HStmt.Loop) {
+                loops = true
+                var c = s.cond
+                if (c != null) {
+                    expr(c)
+                }
+                stmts(s.body)
+                stmts(s.step)
+            } else if (s is HStmt.Return) {
+                var v = s.value
+                if (v != null) {
+                    expr(v)
+                }
+            } else if (s is HStmt.Asm) {
+                unknown = true
+            }
+        }
+    }
+}
+
+/** Whether `e` makes a new array or object, which no one else can see yet. */
+pub fun makesNew(e: HExpr): bool {
+    var k = e.kind
+    return k is HKind.NewArray || k is HKind.NewStruct || (k is HKind.Rt && contains(FRESH, k.name))
+}
+
+/** Works out the effects of functions, once each. */
+pub def struct Effects(program: HProgram, skip: {int: bool}) {
+    {int: Effect} known = {}
+    {int: Scan} scans = {}
+
+    fun scanOf(func: int): Scan {
+        var hit = scans[func]
+        if (hit != null) {
+            return hit
+        }
+        var s = new Scan(skip)
+        s.stmts(program.funcs[func].body)
+        scans[func] = s
+        return s
+    }
+
+    fun of(func: int): Effect {
+        var hit = known[func]
+        if (hit != null) {
+            return hit
+        }
+        var e = Effect { pure: true, loops: false, recursive: false }
+        {int: bool} seen = {}
+        [int] todo = [func]
+        while (len(todo) > 0) {
+            var f = todo.pop()
+            if (has(seen, f)) {
+                continue
+            }
+            seen[f] = true
+            var s = scanOf(f)
+            var fn = program.funcs[f]
+            if (s.unknown || fn.isAsync || fn.external != null || !ownChanges(fn, s)) {
+                e.pure = false
+            }
+            if (s.loops) {
+                e.loops = true
+            }
+            for c in s.calls {
+                if (has(skip, c)) {
+                    continue
+                }
+                if (c == func) {
+                    e.recursive = true
+                }
+                todo.push(c)
+            }
+        }
+        known[func] = e
+        return e
+    }
+
+    /** Whether the function changes only arrays and objects that it made itself. */
+    fun ownChanges(fn: HFunc, s: Scan): bool {
+        for t in s.targets {
+            var k = t.kind
+            if (!(k is HKind.Local) || k.slot < fn.params) {
+                return false
+            }
+            var from = s.sets[k.slot]
+            if (from == null) {
+                return false
+            }
+            for v in from {
+                if (!makesNew(v)) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+}
