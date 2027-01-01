@@ -512,8 +512,11 @@ pub fun toKebabCase(text: string): string {
 /**
  * Capitalizes every word of text.
  *
+ * The other letters stay as they are; {@link titleCase} makes them lowercase.
+ *
  * @param text the text
  * @return the text with the first letter of every word in uppercase
+ * @see titleCase
  * @since 26.1
  * @example
  *     toTitleCase("the old man")  // "The Old Man"
@@ -545,7 +548,7 @@ pub fun toTitleCase(text: string): string {
  * @return the text in title case, or `""` for empty text
  * @see toTitleCase
  * @see capitalize
- * @since 26.1
+ * @since 27.1
  * @example
  *     titleCase("hello wORLD")  // "Hello World"
  */
