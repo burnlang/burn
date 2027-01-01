@@ -9,10 +9,12 @@ Complete programs, each a single file that runs with `burn run` and builds to on
 | [`notes_api.bn`](notes_api.bn) | a JSON web API with `std/http`'s `Server`: routes, path parameters, status codes |
 | [`releases.bn`](releases.bn) | calling a web API with `std/http`, JSON, and `Result` for errors |
 | [`life.bn`](life.bn) | Conway's Game of Life animated in the terminal |
+| [`markdown.bn`](markdown.bn) | a Markdown to HTML converter: headings, paragraphs, lists, code blocks and inline markup |
 
 ```sh
 burn run wordfreq.bn --top 5 README.md
 burn run life.bn
+burn run markdown.bn --title Notes notes.md > notes.html
 burn run notes_api.bn
 burn build notes_api.bn && ./notes_api
 ```
