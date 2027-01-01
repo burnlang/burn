@@ -40,3 +40,37 @@ bench/run.sh
 builds all four versions of every program, checks that they print the same checksums, and times the build and the run
 (best of 5). It needs `burn`, `go`, `rustc`, `clang` and the `goose` compiler (set `BURN` and `GOOSE` to use
 others than the ones on `PATH`).
+
+## Results
+
+The best of 5 runs on one x86-64 Linux machine, the better of two such rounds, measured shortly before Burn 26.1. All four
+languages were measured together, so the numbers compare within a row but not with other runs or machines.
+
+From source to optimized native executables:
+
+| Language | All twelve programs |
+| --- | ---: |
+| **Burn** | **0.38 s** |
+| Go (standard library cached) | 1.24 s |
+| Rust (`-O`) | 1.66 s |
+| Goose (to C, then `clang -O2`) | 2.73 s |
+
+Burn has its own code generator and assembles in parallel; Go uses its own toolchain; Rust and Goose hand their code to
+LLVM or a C compiler.
+
+Running them:
+
+| Benchmark | Rust | Go | Goose | Burn |
+| --- | ---: | ---: | ---: | ---: |
+| sum: build and scan an int array | 75 ms | 130 ms | 73 ms | **68 ms** |
+| push: 16M small records | 94 ms | 107 ms | 92 ms | **69 ms** |
+| strlist: split and scan 2M words | 230 ms | 358 ms | 126 ms | **144 ms** |
+| words: count words in a map | 526 ms | 652 ms | 267 ms | **407 ms** |
+| particles: float32 vector math | 275 ms | 389 ms | 271 ms | **303 ms** |
+| bintrees: build and drop binary trees | 505 ms | 752 ms | 80 ms | **162 ms** |
+| tree: walk a 2M-node tree recursively | 54 ms | 254 ms | 51 ms | **50 ms** |
+| interp: evaluate an expression tree | 12 ms | 41 ms | 10 ms | **13 ms** |
+| graph: breadth-first search, 4M edges | 183 ms | 215 ms | 162 ms | **171 ms** |
+| sieve: primes up to 50M | 254 ms | 229 ms | 257 ms | **242 ms** |
+| intmap: 10M updates of an int-keyed map | 366 ms | 411 ms | 238 ms | **319 ms** |
+| nbody: 5 bodies, 5M steps of `float` math | 176 ms | 407 ms | 250 ms | **272 ms** |
