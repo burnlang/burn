@@ -375,12 +375,14 @@ pub fun httpServersAnswerOnBvmAndNatively() {
     check(vm.code == 0, both(vm))
     same(vm.out, expected, "${dir}/http_server.bn (bvm)")
     check(contains(vm.err, "error: GET /boom: it broke"), vm.err)
+    checkRequestLog(vm.err)
     if (nativeSupported()) {
         var b = burn(".", ["build", "${dir}/http_server.bn", "-o", "${tmp}/http_server"])
         check(b.code == 0, both(b))
         var r = run(tmp, "${tmp}/http_server", [])
         check(r.code == 0, both(r))
         same(r.out, expected, "${dir}/http_server.bn (native)")
+        checkRequestLog(r.err)
     }
     if (has("node", "--version")) {
         writeFile("${tmp}/listen.bn", "import \"std/http\"\n\nfun main() {\n    new Server().listen(0)\n}\n")
@@ -390,6 +392,16 @@ pub fun httpServersAnswerOnBvmAndNatively() {
         check(contains(js, "ServerError: an HTTP server needs a native or bvm program"), js)
     }
     Files.remove(tmp)
+}
+
+/** The server in `tests/native/http_server.bn` sets `logRequests`, so it prints one line per request to standard error. */
+fun checkRequestLog(err: string) {
+    for line in ["GET /users/7 200 ", "POST /echo 200 ", "DELETE /items/3 204 ", "GET /nope 404 ", "DELETE / 405 ", "GET /boom 500 "] {
+        check(contains(err, line), err)
+    }
+    for line in split(trim(err), "\n") {
+        check(startsWith(line, "error: ") || endsWith(line, " ms"), err)
+    }
 }
 
 /** The programs in `examples/apps` compile without warnings, and the ones that need no network give the same output on bvm and natively. */
