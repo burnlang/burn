@@ -5,6 +5,9 @@ chars 13, agent true, length 17
 form: 200 text/plain; charset=utf-8 Ada Lovelace likes burn lang
 files: 200 text/plain; charset=utf-8 file css/site.css
 html: 200 text/html; charset=utf-8 <h1>Hi</h1>
+file: 200 text/css; charset=utf-8 body { color: #222; }
+
+no file: 404 text/plain; charset=utf-8 not found
 redirect: 302 /new
 empty: 204 [] [] []
 missing: 404 text/html; charset=utf-8 <h1>No page at /nope</h1>

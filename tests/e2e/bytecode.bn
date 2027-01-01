@@ -371,6 +371,7 @@ pub fun httpServersAnswerOnBvmAndNatively() {
     var dir = "tests/native"
     var tmp = tempDir("http-server")
     var expected = readFile("${dir}/http_server.out")
+    Files.copy("${dir}/http_server.css", "${tmp}/http_server.css")
     var vm = burn(tmp, ["run", "${root()}/${dir}/http_server.bn"])
     check(vm.code == 0, both(vm))
     same(vm.out, expected, "${dir}/http_server.bn (bvm)")
