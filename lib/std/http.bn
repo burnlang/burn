@@ -298,6 +298,23 @@ pub def struct Request {
     fun json(): any {
         return JSON.parse(body)
     }
+
+    /**
+     * Parses the body as an HTML form (`application/x-www-form-urlencoded`), decoding `+` and `%XX` escapes.
+     *
+     * When a key appears more than once, the last value wins. The `Content-Type` header is not checked.
+     *
+     * @return the form's fields by name; empty if the body is empty
+     * @since 26.1
+     * @example
+     *     server.post("/signup", fun(req: Request): Response {
+     *         var fields = req.form()
+     *         return Response.text("hello ${fields["name"] ?? "stranger"}")
+     *     })
+     */
+    fun form(): {string: string} {
+        return parseQuery(body)
+    }
 }
 
 /**
