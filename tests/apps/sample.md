@@ -7,7 +7,7 @@ and a *friendly* standard library.
 
 1. Install the toolchain.
 2. Run `burn run hello.bn`.
-3. Read the [guides](https://burn.opengl.tech/guides).
+3. Read the [guides](https://burn.s42yt.dev/guides).
 
 Things it can build:
 

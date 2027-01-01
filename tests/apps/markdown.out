@@ -4,7 +4,7 @@
 <ol>
   <li>Install the toolchain.</li>
   <li>Run <code>burn run hello.bn</code>.</li>
-  <li>Read the <a href="https://burn.opengl.tech/guides">guides</a>.</li>
+  <li>Read the <a href="https://burn.s42yt.dev/guides">guides</a>.</li>
 </ol>
 <p>Things it can build:</p>
 <ul>

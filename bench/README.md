@@ -74,3 +74,7 @@ Running them:
 | sieve: primes up to 50M | 254 ms | 229 ms | 257 ms | **242 ms** |
 | intmap: 10M updates of an int-keyed map | 366 ms | 411 ms | 238 ms | **319 ms** |
 | nbody: 5 bodies, 5M steps of `float` math | 176 ms | 407 ms | 250 ms | **272 ms** |
+
+Burn is faster than Go on eleven of the twelve programs, about 1.9 times as fast on average (geometric mean), and faster
+than Rust on nine. Against Goose it is ahead on four. On `bintrees` part of the lead comes from the pool: the
+Go and Rust versions allocate every node by itself.

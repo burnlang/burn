@@ -13,7 +13,7 @@ Burn is spread over several repositories in [burnlang](https://github.com/burnla
 | Repository | Holds |
 | --- | --- |
 | `burn` (this one) | the compiler, bvm, the runtime, the standard library, the formatter, the language server and the tests |
-| `docs` | the documentation at [burn.opengl.tech](https://burn.opengl.tech), including the changelog |
+| `docs` | the documentation at [burn.s42yt.dev](https://burn.s42yt.dev), including the changelog |
 | `burnup` | the installer and toolchain manager |
 | `ash` and `ash-index` | the package manager and the official package index |
 | `vscode-burn`, `zed-burn`, `intellij-burn` | the editor extensions |
