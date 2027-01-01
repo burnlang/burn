@@ -1,0 +1,63 @@
+import "std/proof"
+
+fun half(n: int): int {
+    requires(n % 2 == 0)
+    return n / 2
+}
+
+fun sum(xs: [int]): int {
+    var s = 0
+    var i = 0
+    while i < len(xs) {
+        invariant(i >= 0 && crash())
+        decreases(len(xs) - i)
+        s += xs[i]
+        i += 1
+    }
+    return s
+}
+
+fun crash(): bool {
+    print("must not run")
+    return true
+}
+
+@Theorem
+fun ok(n: int) {
+    print("theorem ran")
+    prove(crash())
+}
+
+fun pick(n: int): int {
+    match n {
+        1 => {
+            prove(crash())
+            return 10
+        },
+        else => {
+            ok(n)
+            return 20
+        }
+    }
+}
+
+fun main() {
+    var k = 3
+    print(half(7))
+    print(sum([1, 2, 3]))
+    print(pick(1))
+    print(pick(2))
+    ok(3)
+    prove(forall(0, 3, fun(i: int): bool {
+        k += 1
+        return crash()
+    }))
+    print(k)
+    if k > 2 {
+        prove(crash())
+    } else {
+        print("no")
+    }
+    prove(false)
+    print("end")
+}

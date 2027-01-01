@@ -1,0 +1,3385 @@
+import "../check/body.bn"
+import "../check/check.bn"
+import "../check/hir.bn"
+import "../check/types.bn"
+import "../syntax/ast.bn"
+import "arith.bn"
+import "big.bn"
+import "effects.bn"
+import "state.bn"
+
+const MAX_PATHS = 6000
+const MAX_EFFORT = 6000000
+const TOTAL_EFFORT = 400000
+const UNROLL = 64
+pub const FALSE_INVARIANT = "this invariant is not always true"
+
+/** The functions of `std/proof` that the prover gives a meaning. */
+pub def type Specs {
+    int requires
+    int prove
+    int invariant
+    int decreases
+    int forall
+    int exists
+    {int: bool} statements
+    {int: bool} theorems
+}
+
+/** Something that could not be proved: what, where, and the state in which it may go wrong. */
+pub def type Failure {
+    string what
+    int loc
+    string help
+    State? st
+}
+
+def type Running {
+    int func
+    int forks
+}
+
+/** A quantity that changes in a loop, which the prover tries to find a rule for: a local variable, or the length of an array. */
+def type Term {
+    int slot
+    int ref
+}
+
+/** A rule about a loop that the prover came up with: `a` (plus or minus `b`) compared to `value`, or the loop's condition not being passed by more than one step. */
+def type Guess {
+    int op
+    Term? a
+    Term? b
+    bool minus
+    Poly value
+    HExpr? left
+    HExpr? right
+    int slack
+}
+
+def type Marks {
+    [HExpr] rules
+    [int] locs
+    HExpr? measure
+    {int: int} same
+    {int: string} tainted
+}
+
+/** Which recursive functions end without an error for all arguments, so a proof can use their results without knowing them. */
+pub def struct Totals(c: Checker, program: HProgram, specs: Specs) {
+    Effects effects = new Effects(program, specs.statements)
+    {int: bool} known = {}
+
+    pub fun always(func: int): bool {
+        var hit = known[func]
+        if (hit != null) {
+            return hit
+        }
+        known[func] = false
+        var fn = program.funcs[func]
+        var scan = effects.scanOf(func)
+        if (scan.proofs || scan.loops || len(fn.name) == 0) {
+            return false
+        }
+        var x = new Exec(c, program, specs, new Arith(), self)
+        x.root = func
+        x.limit = TOTAL_EFFORT
+        x.setup()
+        var st = newState()
+        [Val] args = []
+        for i in 0..fn.params {
+            if (!x.isData(fn.locals[i], {})) {
+                return false
+            }
+            args.push(x.fresh(st, fn.locals[i], "x${i}", -1))
+        }
+        x.begin(args, st)
+        x.runRoot(args, st)
+        var ok = len(x.failures) == 0 && len(x.stuck) == 0
+        known[func] = ok
+        return ok
+    }
+}
+
+/** Runs functions on unknown inputs, one state for every way they can go, and proves what has to hold along the way. */
+pub def struct Exec(c: Checker, program: HProgram, specs: Specs, arith: Arith, totals: Totals) {
+    Effects effects = totals.effects
+    int limit = MAX_EFFORT
+    [int] lazyTy = []
+    [int] lazyParent = []
+    [string] lazyName = []
+    {int: bool} caseOf = {}
+    {int: int} symbolics = {}
+    {int: bool} changed = {}
+    [Failure] failures = []
+    [Failure] stuck = []
+    [Flow] escapes = []
+    [Running] running = []
+    {int: bool} uses = {}
+    {int: HExpr} constants = {}
+    {string: string} notes = {}
+    int counter = 0
+    int mute = 0
+    int assume = 0
+    int checkAt = -1
+    int loc = -1
+    int root = -1
+    int proofs = 0
+    int paths = 0
+    bool concrete = false
+    int fuel = 0
+    bool outOfFuel = false
+    [Val] rootArgs = []
+    [int] measures = []
+    HExpr? measure = null
+    Val? rootMeasure = null
+    int work = 0
+
+    pub fun setup() {
+        for i in c.types.ifaces {
+            for v in i.variants {
+                caseOf[c.types.records[v.record].ty] = true
+            }
+        }
+        for i in program.inits {
+            for s in program.funcs[i.func].body {
+                if (s is HStmt.Eval) {
+                    var k = s.value.kind
+                    if (k is HKind.SetGlobal && c.globals[k.id].isConst) {
+                        constants[k.id] = k.value
+                    }
+                }
+            }
+        }
+    }
+
+    fun next(): int {
+        counter += 1
+        return counter
+    }
+
+    /** Records that the proof cannot go on, because of something outside what the prover understands. */
+    fun giveUp(why: string) {
+        stop("the prover does not understand ${why}")
+    }
+
+    fun stop(why: string) {
+        for s in stuck {
+            if (s.loc == loc && s.what == why) {
+                return
+            }
+        }
+        stuck.push(Failure { what: why, loc: loc, help: "", st: null })
+    }
+
+    fun fail(what: string, help: string, st: State) {
+        for f in failures {
+            if (f.loc == loc && f.what == what) {
+                return
+            }
+        }
+        failures.push(Failure { what: what, loc: loc, help: help, st: st })
+    }
+
+    fun addFact(st: State, f: Claim) {
+        if (decided(f) == 1) {
+            return
+        }
+        [int] vs = []
+        for m in f.p.monos {
+            for v in arith.vars[m] {
+                if (!contains(vs, v)) {
+                    vs.push(v)
+                }
+            }
+        }
+        st.facts = FactNode { f: f, vars: vs, prev: st.facts }
+    }
+
+    /** The facts that share variables with `f`, directly or through other facts, and `f`. */
+    fun relevant(st: State, f: Claim): [Claim] {
+        [Claim] out = [f]
+        {int: bool} near = {}
+        for m in f.p.monos {
+            for v in arith.vars[m] {
+                near[v] = true
+            }
+        }
+        [FactNode] rest = []
+        var n = st.facts
+        while (n != null) {
+            rest.push(n)
+            n = n.prev
+        }
+        var grew = true
+        while (grew) {
+            grew = false
+            [FactNode] later = []
+            for r in rest {
+                var hit = false
+                for v in r.vars {
+                    if (has(near, v)) {
+                        hit = true
+                        break
+                    }
+                }
+                if (hit) {
+                    out.push(r.f)
+                    for v in r.vars {
+                        near[v] = true
+                    }
+                    grew = true
+                } else {
+                    later.push(r)
+                }
+            }
+            rest = later
+        }
+        return out
+    }
+
+    /** The facts that share variables with `f`. */
+    fun around(st: State, f: Claim): [Claim] {
+        var all = relevant(st, f)
+        return slice(all, 1, len(all))
+    }
+
+    pub fun allFacts(st: State): [Claim] {
+        [Claim] out = []
+        var n = st.facts
+        while (n != null) {
+            out.push(n.f)
+            n = n.prev
+        }
+        return out
+    }
+
+    fun entails(st: State, f: Claim): bool {
+        var d = decided(f)
+        if (d >= 0) {
+            return d == 1
+        }
+        if (concrete || tooLong()) {
+            return false
+        }
+        var no = negated(f)
+        return arith.solve(relevant(st, no), 80, true).status == UNSAT
+    }
+
+    fun tooLong(): bool {
+        if (arith.effort > limit) {
+            stop("this has too many cases to check")
+            return true
+        }
+        return false
+    }
+
+    /** Splits a state by whether `f` holds, leaving out a side that cannot happen. */
+    fun test(st: State, f: Claim): Cond {
+        var d = decided(f)
+        if (d == 1) {
+            return Cond { yes: [st], no: [] }
+        }
+        if (d == 0) {
+            return Cond { yes: [], no: [st] }
+        }
+        if (tooLong()) {
+            return Cond { yes: [], no: [] }
+        }
+        var no = negated(f)
+        if (arith.solve(relevant(st, f), 12, false).status == UNSAT) {
+            addFact(st, no)
+            return Cond { yes: [], no: [st] }
+        }
+        if (arith.solve(relevant(st, no), 12, false).status == UNSAT) {
+            addFact(st, f)
+            return Cond { yes: [st], no: [] }
+        }
+        paths += 1
+        if (paths > MAX_PATHS) {
+            stop("this has too many cases to check")
+            return Cond { yes: [], no: [] }
+        }
+        var other = fork(st)
+        st.forks += 1
+        other.forks += 1
+        addFact(st, f)
+        addFact(other, no)
+        return Cond { yes: [st], no: [other] }
+    }
+
+    fun flipped(x: Cond): Cond {
+        return Cond { yes: x.no, no: x.yes }
+    }
+
+    /** The states where a condition holds that has to hold; reports it when it may not. */
+    fun must(x: Cond, what: string, help: string): [State] {
+        if (mute == 0 && assume == 0) {
+            var at = loc
+            for s in x.no {
+                var wrong = concrete || !refute(s)
+                loc = at
+                if (wrong) {
+                    fail(what, help, s)
+                    break
+                }
+            }
+        }
+        return x.yes
+    }
+
+    fun mustFact(st: State, f: Claim, what: string, help: string): [State] {
+        var d = decided(f)
+        if (d == 1) {
+            return [st]
+        }
+        if (d == 0) {
+            return must(Cond { yes: [], no: [st] }, what, help)
+        }
+        if (mute == 0 && assume == 0 && !entails(st, f)) {
+            var bad = fork(st)
+            addFact(bad, negated(f))
+            must(Cond { yes: [], no: [bad] }, what, help)
+        }
+        addFact(st, f)
+        return [st]
+    }
+
+    fun lazy(ty: int, parent: int, name: string): Val {
+        lazyTy.push(ty)
+        lazyParent.push(parent)
+        lazyName.push(name)
+        return Val.Lazy(len(lazyTy) - 1)
+    }
+
+    /** The limits of the numbers of a type, or null for a type that is not a whole number. */
+    fun range(ty: int): [Big]? {
+        var k = c.types.kindOf(ty)
+        if (k is Ty.Int) {
+            return [MIN_INT, MAX_INT]
+        }
+        if (k is Ty.Bool) {
+            return [ZERO, ONE]
+        }
+        if (k is Ty.Enum) {
+            return [ZERO, big(len(c.types.enums[k.index].variants) - 1)]
+        }
+        if (k is Ty.Num) {
+            if (k.code == 6) {
+                return [ZERO, MAX_U64]
+            }
+            if (k.code < 6) {
+                var bits = [8, 16, 32][k.code / 2]
+                if (k.code % 2 == 1) {
+                    return [ZERO, bsub(bpow2(bits), ONE)]
+                }
+                return [bneg(bpow2(bits - 1)), bsub(bpow2(bits - 1), ONE)]
+            }
+        }
+        return null
+    }
+
+    fun unknownInt(name: string, lo: Big?, hi: Big?): Poly {
+        return arith.newVar(name, lo, hi)
+    }
+
+    /** An unknown value of type `ty`, which can be anything of that type. */
+    pub fun fresh(st: State, ty: int, name: string, parent: int): Val {
+        var r = range(ty)
+        if (r != null) {
+            return Val.Num(unknownInt(name, r[0], r[1]))
+        }
+        var k = c.types.kindOf(ty)
+        if (k is Ty.Str || k is Ty.Optional || c.types.variantsOf(ty) != null) {
+            return lazy(ty, parent, name)
+        }
+        if (k is Ty.Array) {
+            noteSymbolic(ty)
+            var size = unknownInt("len(${name})", ZERO, bpow2(60))
+            return place(st, Obj { ty: ty, array: true, dense: false, items: [], base: next(), size: size, puts: [], version: next(), symbolic: true })
+        }
+        if (k is Ty.Record) {
+            var rec = c.types.records[k.index]
+            [Val] items = []
+            if (rec.isValue || has(caseOf, ty)) {
+                for f in rec.fields {
+                    items.push(fresh(st, f.ty, "${name}.${f.name}", parent))
+                }
+                return Val.Tup(ty, items)
+            }
+            if (rec.isAbstract || rec.ctor != null) {
+                return Val.Undef("structs made with a constructor")
+            }
+            noteSymbolic(ty)
+            for f in rec.fields {
+                items.push(fresh(st, f.ty, "${name}.${f.name}", -1))
+            }
+            return place(st, Obj { ty: ty, array: false, dense: true, items: items, base: -1, size: pint(0), puts: [], version: next(), symbolic: true })
+        }
+        return Val.Undef("values of type `${c.show(ty)}`")
+    }
+
+    /** Two unknown arrays or objects of a type could be the same one, so changing one of them is only understood when there is no other. */
+    fun noteSymbolic(ty: int) {
+        symbolics[ty] = (symbolics[ty] ?? 0) + 1
+        if (has(changed, ty)) {
+            giveUp("changing an array or object while there is another `${c.show(ty)}` that may be the same one")
+        }
+    }
+
+    fun noteChange(o: Obj) {
+        if (o.symbolic && !concrete) {
+            changed[o.ty] = true
+            if ((symbolics[o.ty] ?? 0) > 1) {
+                giveUp("changing an array or object while there is another `${c.show(o.ty)}` that may be the same one")
+            }
+        }
+    }
+
+    pub fun place(st: State, o: Obj): Val {
+        st.heap.push(o)
+        return Val.Ref(len(st.heap) - 1)
+    }
+
+    /** A value with what is known about it by now. */
+    pub fun follow(st: State, v: Val): Val {
+        var now = v
+        while (true) {
+            if (!(now is Val.Lazy)) {
+                return now
+            }
+            Val? to = null
+            var b = st.binds
+            while (b != null) {
+                arith.effort += 1
+                if (b.id == now.id) {
+                    to = b.v
+                    break
+                }
+                b = b.prev
+            }
+            if (to == null) {
+                return now
+            }
+            now = to
+        }
+    }
+
+    fun bind(st: State, id: int, v: Val) {
+        st.binds = BindNode { id: id, v: v, prev: st.binds }
+    }
+
+    /** One state for each case an unknown enum or optional can be; a value that is known already gives one. */
+    fun cases(st: State, v: Val): [Res] {
+        var now = follow(st, v)
+        if (!(now is Val.Lazy)) {
+            return [Res { st: st, v: now }]
+        }
+        var ty = lazyTy[now.id]
+        var name = lazyName[now.id]
+        [Res] out = []
+        var k = c.types.kindOf(ty)
+        if (k is Ty.Optional) {
+            var none = fork(st)
+            none.forks += 1
+            bind(none, now.id, Val.Null)
+            out.push(Res { st: none, v: Val.Null })
+            var some = fork(st)
+            some.forks += 1
+            var inner = fresh(some, k.inner, name, now.id)
+            bind(some, now.id, inner)
+            out.push(Res { st: some, v: follow(some, inner) })
+        } else {
+            var vs = c.types.variantsOf(ty)
+            if (vs == null) {
+                return [Res { st: st, v: now }]
+            }
+            for x in vs.variants {
+                var s = fork(st)
+                s.forks += 1
+                var rec = c.types.records[x.record].ty
+                var made = fresh(s, rec, name, now.id)
+                bind(s, now.id, made)
+                out.push(Res { st: s, v: made })
+            }
+        }
+        paths += len(out)
+        [Res] kept = []
+        for r in out {
+            if (!ruledOut(r.st)) {
+                kept.push(r)
+            }
+        }
+        return kept
+    }
+
+    /** Whether two values known to differ turned out the same. */
+    fun ruledOut(st: State): bool {
+        var d = st.dis
+        while (d != null) {
+            if (sameV(deep(st, d.a), deep(st, d.b))) {
+                return true
+            }
+            d = d.prev
+        }
+        return false
+    }
+
+    fun deep(st: State, v: Val): Val {
+        var now = follow(st, v)
+        arith.effort += 2
+        if (arith.effort > limit) {
+            return Val.Undef("")
+        }
+        if (now is Val.Tup) {
+            [Val] items = []
+            for x in now.items {
+                items.push(deep(st, x))
+            }
+            return Val.Tup(now.ty, items)
+        }
+        return now
+    }
+
+    /** Whether `v` is a part of the unknown enum `of`, at any depth but not `of` itself. */
+    fun partOf(v: Val, of: Val): bool {
+        if (!(v is Val.Lazy) || !(of is Val.Lazy)) {
+            return false
+        }
+        var p = lazyParent[v.id]
+        while (p >= 0) {
+            if (p == of.id) {
+                return true
+            }
+            p = lazyParent[p]
+        }
+        return false
+    }
+
+    fun equal(st: State, a0: Val, b0: Val): Cond {
+        var a = follow(st, a0)
+        var b = follow(st, b0)
+        if (a is Val.Undef) {
+            giveUp(a.why)
+            return Cond { yes: [], no: [] }
+        }
+        if (b is Val.Undef) {
+            giveUp(b.why)
+            return Cond { yes: [], no: [] }
+        }
+        if (concrete) {
+            fuel -= 1
+            if (fuel < 0) {
+                outOfFuel = true
+                return Cond { yes: [], no: [] }
+            }
+            if (!(a is Val.Tup) && sameV(a, b)) {
+                return Cond { yes: [st], no: [] }
+            }
+        } else if (tooLong()) {
+            return Cond { yes: [], no: [] }
+        } else if (sameV(deep(st, a), deep(st, b))) {
+            return Cond { yes: [st], no: [] }
+        }
+        if (a is Val.Num && b is Val.Num) {
+            return test(st, factEq(a.p, b.p))
+        }
+        if (a is Val.Lazy && b is Val.Lazy && lazyTy[a.id] == lazyTy[b.id]) {
+            return guessEqual(st, a.id, b, a)
+        }
+        if (a is Val.Lazy) {
+            if (b is Val.Text) {
+                return guessEqual(st, a.id, b, a)
+            }
+            return eachCase(st, a, b)
+        }
+        if (b is Val.Lazy) {
+            return equal(st, b, a)
+        }
+        if (a is Val.Ref && b is Val.Ref) {
+            return equalObjects(st, st.heap[a.id], st.heap[b.id])
+        }
+        if (a is Val.Tup && b is Val.Tup) {
+            if (a.ty != b.ty) {
+                return Cond { yes: [], no: [st] }
+            }
+            return equalAll(st, a.items, b.items)
+        }
+        return Cond { yes: [], no: [st] }
+    }
+
+    fun eachCase(st: State, a: Val, b: Val): Cond {
+        var out = Cond { yes: [], no: [] }
+        for r in cases(st, a) {
+            if (r.v is Val.Lazy) {
+                giveUp("comparing these values")
+                continue
+            }
+            var x = equal(r.st, r.v, b)
+            out = Cond { yes: joined(out.yes, x.yes), no: joined(out.no, x.no) }
+        }
+        return out
+    }
+
+    /** Two unknowns that may be equal: in one state they are the same from now on, in the other they are known to differ. */
+    fun guessEqual(st: State, id: int, b: Val, a: Val): Cond {
+        var other = fork(st)
+        st.forks += 1
+        other.forks += 1
+        bind(st, id, b)
+        other.dis = DisNode { a: a, b: b, prev: other.dis }
+        [State] yes = []
+        if (!ruledOut(st)) {
+            yes.push(st)
+        }
+        return Cond { yes: yes, no: [other] }
+    }
+
+    fun equalAll(st: State, a: [Val], b: [Val]): Cond {
+        var out = Cond { yes: [st], no: [] }
+        for i in 0..len(a) {
+            [State] yes = []
+            for s in out.yes {
+                var x = equal(s, a[i], b[i])
+                yes = joined(yes, x.yes)
+                out.no = joined(out.no, x.no)
+            }
+            out.yes = yes
+        }
+        return out
+    }
+
+    fun equalObjects(st: State, a: Obj, b: Obj): Cond {
+        if (a.version == b.version) {
+            return Cond { yes: [st], no: [] }
+        }
+        if (!a.array || !b.array) {
+            if (a.ty != b.ty || a.array != b.array) {
+                return Cond { yes: [], no: [st] }
+            }
+            return equalAll(st, a.items, b.items)
+        }
+        if (a.dense && b.dense) {
+            if (len(a.items) != len(b.items)) {
+                return Cond { yes: [], no: [st] }
+            }
+            return equalAll(st, a.items, b.items)
+        }
+        var sizes = test(st, factEq(a.size, b.size))
+        [State] yes = []
+        var no = sizes.no
+        for s in sizes.yes {
+            var all = fork(s)
+            all.alls = AllNode { lo: pint(0), hi: a.size, f: Val.Null, neg: false, heap: [], a: a, b: b, offsets: [pint(0)], id: next(), prev: all.alls }
+            yes.push(all)
+            var k = unknownInt("k", ZERO, null)
+            addFact(s, factGt(a.size, k))
+            for x in readFrom(s, a, k) {
+                for y in readFrom(x.st, b, k) {
+                    no = joined(no, equal(y.st, x.v, y.v).no)
+                }
+            }
+        }
+        return Cond { yes: yes, no: no }
+    }
+
+    fun joined(a: [State], b: [State]): [State] {
+        if (len(a) == 0) {
+            return b
+        }
+        [State] out = copy(a)
+        for x in b {
+            out.push(x)
+        }
+        return out
+    }
+
+    /** Whether two values are certainly equal, without splitting any state. */
+    fun surelyEqual(st: State, a0: Val, heapA: [Obj], b0: Val, heapB: [Obj]): bool {
+        arith.effort += 2
+        if (arith.effort > limit) {
+            return false
+        }
+        var a = follow(st, a0)
+        var b = follow(st, b0)
+        if (a is Val.Num && b is Val.Num) {
+            return sameP(a.p, b.p) || entails(st, factEq(a.p, b.p))
+        }
+        if (a is Val.Ref && b is Val.Ref) {
+            var x = heapA[a.id]
+            var y = heapB[b.id]
+            if (x.version == y.version) {
+                return true
+            }
+            if (x.array || y.array || x.ty != y.ty) {
+                return false
+            }
+            for i in 0..len(x.items) {
+                if (!surelyEqual(st, x.items[i], heapA, y.items[i], heapB)) {
+                    return false
+                }
+            }
+            return true
+        }
+        if (a is Val.Tup && b is Val.Tup) {
+            if (a.ty != b.ty || len(a.items) != len(b.items)) {
+                return false
+            }
+            for i in 0..len(a.items) {
+                if (!surelyEqual(st, a.items[i], heapA, b.items[i], heapB)) {
+                    return false
+                }
+            }
+            return true
+        }
+        return sameV(a, b)
+    }
+
+    fun touch(st: State, at: Poly) {
+        var t = st.touches
+        while (t != null) {
+            if (sameP(t.at, at)) {
+                return
+            }
+            t = t.prev
+        }
+        st.touches = TouchNode { at: at, level: st.level, id: next(), prev: st.touches }
+    }
+
+    fun elemOf(ty: int): int {
+        var k = c.types.kindOf(ty)
+        if (k is Ty.Array) {
+            return k.elem
+        }
+        return T_ERROR
+    }
+
+    /** The element of `o` at `at`, which is in bounds: one result for each place it may have been written at. */
+    fun readFrom(st: State, o: Obj, at: Poly): [Res] {
+        if (!concrete) {
+            touch(st, at)
+        }
+        var known = constOf(at)
+        if (o.dense) {
+            if (known != null) {
+                var i = toIntOf(known) ?? -1
+                if (i >= 0 && i < len(o.items)) {
+                    return [Res { st: st, v: o.items[i] }]
+                }
+                return []
+            }
+            [Res] out = []
+            var rest = [st]
+            for i in 0..len(o.items) {
+                [State] left = []
+                for s in rest {
+                    var x = test(s, factEq(at, pint(i)))
+                    for y in x.yes {
+                        out.push(Res { st: y, v: o.items[i] })
+                    }
+                    left = joined(left, x.no)
+                }
+                rest = left
+            }
+            for s in rest {
+                if (!entails(s, factGe(pint(-1), at)) && !entails(s, factGe(at, pint(len(o.items))))) {
+                    out.push(Res { st: s, v: fresh(s, elemOf(o.ty), "element", -1) })
+                }
+            }
+            return out
+        }
+        [Res] out = []
+        var rest = [st]
+        var i = len(o.puts) - 1
+        while (i >= 0 && len(rest) > 0) {
+            [State] left = []
+            for s in rest {
+                var x = test(s, factEq(at, o.puts[i].at))
+                for y in x.yes {
+                    out.push(Res { st: y, v: o.puts[i].v })
+                }
+                left = joined(left, x.no)
+            }
+            rest = left
+            i -= 1
+        }
+        for s in rest {
+            for r in readBase(s, o, at) {
+                out.push(r)
+            }
+        }
+        return out
+    }
+
+    fun readBase(st: State, o: Obj, at: Poly): [Res] {
+        var r = st.reads
+        [ReadNode] maybe = []
+        while (r != null) {
+            if (r.base == o.base) {
+                if (sameP(r.at, at)) {
+                    return [Res { st: st, v: r.v }]
+                }
+                maybe.push(r)
+            }
+            r = r.prev
+        }
+        [Res] out = []
+        var rest = [st]
+        for m in maybe {
+            [State] left = []
+            for s in rest {
+                var x = test(s, factEq(at, m.at))
+                for y in x.yes {
+                    out.push(Res { st: y, v: m.v })
+                }
+                left = joined(left, x.no)
+            }
+            rest = left
+        }
+        for s in rest {
+            var v = fresh(s, elemOf(o.ty), "element ${arith.text(at)}", -1)
+            s.reads = ReadNode { base: o.base, at: at, v: v, prev: s.reads }
+            out.push(Res { st: s, v: v })
+        }
+        return out
+    }
+
+    fun write(st: State, id: int, at: Poly, v: Val) {
+        var o = st.heap[id]
+        noteChange(o)
+        touch(st, at)
+        var known = constOf(at)
+        if (o.dense && known != null) {
+            var items = copy(o.items)
+            var i = toIntOf(known) ?? -1
+            if (i >= 0 && i < len(items)) {
+                items[i] = v
+            }
+            st.heap[id] = Obj { ty: o.ty, array: true, dense: true, items: items, base: -1, size: o.size, puts: [], version: next(), symbolic: o.symbolic }
+            return
+        }
+        [Put] puts = []
+        if (o.dense) {
+            for i in 0..len(o.items) {
+                puts.push(Put { at: pint(i), v: o.items[i] })
+            }
+        } else {
+            puts = copy(o.puts)
+        }
+        puts.push(Put { at: at, v: v })
+        st.heap[id] = Obj { ty: o.ty, array: true, dense: false, items: [], base: o.base, size: o.size, puts: puts, version: next(), symbolic: o.symbolic }
+    }
+
+    fun setSize(st: State, id: int, size: Poly) {
+        var o = st.heap[id]
+        st.heap[id] = Obj { ty: o.ty, array: true, dense: false, items: [], base: o.base, size: size, puts: o.puts, version: next(), symbolic: o.symbolic }
+    }
+
+    fun dense(st: State, ty: int, items: [Val]): Val {
+        return place(st, Obj { ty: ty, array: true, dense: true, items: items, base: -1, size: pint(len(items)), puts: [], version: next(), symbolic: false })
+    }
+
+    fun inBounds(st: State, o: Obj, at: Poly): [State] {
+        [State] out = []
+        for s in mustFact(st, factGe(at, pint(0)), "this index may be negative", "") {
+            for t in mustFact(s, factGt(o.size, at), "this index may be past the end of the array", "") {
+                out.push(t)
+            }
+        }
+        return out
+    }
+
+    fun asPoly(st: State, v0: Val): Poly? {
+        var v = follow(st, v0)
+        if (v is Val.Num) {
+            return v.p
+        }
+        if (v is Val.Undef) {
+            giveUp(v.why)
+        } else {
+            giveUp("this value as a number")
+        }
+        return null
+    }
+
+    fun inRange(st: State, p: Poly, ty: int, what: string): [Res] {
+        var r = range(ty)
+        if (r == null) {
+            giveUp("this kind of number")
+            return []
+        }
+        [Res] out = []
+        for s in mustFact(st, factGe(p, pconst(r[0])), what, "") {
+            for t in mustFact(s, factGe(pconst(r[1]), p), what, "") {
+                out.push(Res { st: t, v: Val.Num(p) })
+            }
+        }
+        return out
+    }
+
+    /** `p` cut down to the bits of `ty`, like the wrapping operators do. */
+    fun wrap(st: State, p: Poly, ty: int): [Res] {
+        var r = range(ty)
+        if (r == null) {
+            giveUp("this kind of number")
+            return []
+        }
+        var size = badd(bsub(r[1], r[0]), ONE)
+        var known = constOf(p)
+        if (known != null) {
+            var k = bfloor(bsub(known, r[0]), size)
+            return [Res { st: st, v: Val.Num(pconst(bsub(known, bmul(k, size)))) }]
+        }
+        if (entails(st, factGe(p, pconst(r[0]))) && entails(st, factGe(pconst(r[1]), p))) {
+            return [Res { st: st, v: Val.Num(p) }]
+        }
+        var out = unknownInt("wrapped", r[0], r[1])
+        var times = unknownInt("wraps", null, null)
+        addFact(st, factEq(p, padd(out, pscale(times, size))))
+        return [Res { st: st, v: Val.Num(out) }]
+    }
+
+    /** `a` split into `b * quotient + remainder` the way `/` and `%` do it, which round toward zero; `b` is not zero. */
+    fun divide(st: State, a: Poly, b: Poly): [Res] {
+        var ka = constOf(a)
+        var kb = constOf(b)
+        if (ka != null && kb != null) {
+            return [Res { st: st, v: Val.Tup(-1, [Val.Num(pconst(bquot(ka, kb))), Val.Num(pconst(brem(ka, kb)))]) }]
+        }
+        var hit = finished(st, -1, [Val.Num(a), Val.Num(b)])
+        if (hit != null) {
+            return [Res { st: st, v: hit }]
+        }
+        if (kb == null) {
+            var exact = divideExactly(st, a, b)
+            if (exact != null) {
+                return [Res { st: st, v: exact }]
+            }
+        }
+        [Res] out = []
+        var signA = test(st, factGe(a, pint(0)))
+        for side in [true, false] {
+            for s in pickSide(signA, side) {
+                var signB = test(s, factGt(b, pint(0)))
+                for bSide in [true, false] {
+                    for t in pickSide(signB, bSide) {
+                        var size = b
+                        if (!bSide) {
+                            size = pneg(b)
+                        }
+                        var q = unknownInt("quotient", null, null)
+                        var r = unknownInt("remainder", null, null)
+                        addFact(t, factEq(a, padd(arith.pmul(b, q), r)))
+                        if (side) {
+                            addFact(t, factGe(r, pint(0)))
+                            addFact(t, factGt(size, r))
+                        } else {
+                            addFact(t, factGe(pint(0), r))
+                            addFact(t, factGt(r, pneg(size)))
+                        }
+                        if (side == bSide) {
+                            addFact(t, factGe(q, pint(0)))
+                            if (side) {
+                                addFact(t, factGe(a, q))
+                            } else {
+                                addFact(t, factGe(pneg(a), q))
+                            }
+                        } else {
+                            addFact(t, factGe(pint(0), q))
+                        }
+                        var v = Val.Tup(-1, [Val.Num(q), Val.Num(r)])
+                        t.apps = AppNode { func: -1, args: [Val.Num(a), Val.Num(b)], heap: [], v: v, assumed: false, id: next(), prev: t.apps }
+                        out.push(Res { st: t, v: v })
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    /** `a` divided by an unknown `b` when what is known makes `a` a multiple of it plus a small rest, such as `b * k + 1`. */
+    fun divideExactly(st: State, a: Poly, b: Poly): Val? {
+        if (len(b.monos) != 1 || !isOne(b.coefs[0]) || len(arith.vars[b.monos[0]]) != 1) {
+            return null
+        }
+        var v = arith.vars[b.monos[0]][0]
+        var now = arith.rewritten(a, around(st, factGe(a, b)), v)
+        var q = pint(0)
+        var r = pint(0)
+        for i in 0..len(now.monos) {
+            var m = arith.without(now.monos[i], v)
+            if (m >= 0) {
+                q = padd(q, Poly { monos: [m], coefs: [now.coefs[i]] })
+            } else {
+                r = padd(r, Poly { monos: [now.monos[i]], coefs: [now.coefs[i]] })
+            }
+        }
+        if (len(q.monos) == 0) {
+            return null
+        }
+        if (entails(st, factEq(r, pint(0)))) {
+            r = pint(0)
+        } else if (!entails(st, factGe(r, pint(0))) || !entails(st, factGt(b, r)) || !entails(st, factGe(a, pint(0)))) {
+            return null
+        }
+        var out = Val.Tup(-1, [Val.Num(q), Val.Num(r)])
+        st.apps = AppNode { func: -1, args: [Val.Num(a), Val.Num(b)], heap: [], v: out, assumed: false, id: next(), prev: st.apps }
+        return out
+    }
+
+    fun pickSide(x: Cond, yes: bool): [State] {
+        if (yes) {
+            return x.yes
+        }
+        return x.no
+    }
+
+    /** `a` divided by 2 to the `k`, rounded down, and what is left over. */
+    fun halves(st: State, a: Poly, k: int): [Poly] {
+        var size = bpow2(k)
+        var known = constOf(a)
+        if (known != null) {
+            var q = bfloor(known, size)
+            return [pconst(q), pconst(bsub(known, bmul(q, size)))]
+        }
+        var q = unknownInt("high bits", null, null)
+        var r = unknownInt("low bits", ZERO, bsub(size, ONE))
+        addFact(st, factEq(a, padd(pscale(q, size), r)))
+        return [q, r]
+    }
+
+    fun binary(st: State, op: HBinOp, a: Poly, b: Poly, ty: int): [Res] {
+        if (op is HBinOp.IAdd) {
+            return whole(st, padd(a, b), ty, op.loc)
+        }
+        if (op is HBinOp.ISub) {
+            return whole(st, psub(a, b), ty, op.loc)
+        }
+        if (op is HBinOp.IMul) {
+            return whole(st, arith.pmul(a, b), ty, op.loc)
+        }
+        if (op is HBinOp.IDiv) {
+            return divided(st, a, b, op.loc, 0)
+        }
+        if (op is HBinOp.IMod) {
+            return divided(st, a, b, op.loc, 1)
+        }
+        if (op is HBinOp.WAdd) {
+            return wrap(st, padd(a, b), wide(ty))
+        }
+        if (op is HBinOp.WSub) {
+            return wrap(st, psub(a, b), wide(ty))
+        }
+        if (op is HBinOp.WMul) {
+            return wrap(st, arith.pmul(a, b), wide(ty))
+        }
+        var ka = constOf(a)
+        var kb = constOf(b)
+        if (op is HBinOp.Shl || op is HBinOp.Shr || op is HBinOp.UShr) {
+            if (kb == null) {
+                giveUp("shifting by a number that is not known")
+                return []
+            }
+            var by = toIntOf(kb) ?? -1
+            if (by < 0 || by > 63) {
+                must(Cond { yes: [], no: [st] }, "this shifts by ${by}, which is not from 0 to 63", "")
+                return []
+            }
+            if (op is HBinOp.Shl) {
+                return wrap(st, pscale(a, bpow2(by)), wide(ty))
+            }
+            return [Res { st: st, v: Val.Num(halves(st, a, by)[0]) }]
+        }
+        if (op is HBinOp.BitAnd || op is HBinOp.BitOr || op is HBinOp.BitXor) {
+            return bits(st, op, a, b, ty)
+        }
+        giveUp("decimal numbers")
+        return []
+    }
+
+    /** The type whose bits a wrapping operator works on; the compiler cuts smaller types down afterwards. */
+    fun wide(ty: int): int {
+        if (ty == T_U64) {
+            return T_U64
+        }
+        return T_INT
+    }
+
+    /** A result that must fit: the compiler checks smaller types on their own, so here they only need to fit in an `int`. */
+    fun whole(st: State, p: Poly, ty: int, at: int): [Res] {
+        if (at == NO_LOC) {
+            return [Res { st: st, v: Val.Num(p) }]
+        }
+        loc = at
+        return inRange(st, p, wide(ty), "this may overflow")
+    }
+
+    fun divided(st: State, a: Poly, b: Poly, at: int, part: int): [Res] {
+        if (at != NO_LOC) {
+            loc = at
+        }
+        [Res] out = []
+        for s in mustFact(st, factNe(b, pint(0)), "this may divide by zero", "") {
+            for r in divide(s, a, b) {
+                var v = r.v
+                if (v is Val.Tup) {
+                    var x = v.items[part]
+                    if (x is Val.Num && part == 0) {
+                        for t in mustFact(r.st, factGe(pconst(MAX_INT), x.p), "this may overflow", "") {
+                            out.push(Res { st: t, v: x })
+                        }
+                    } else {
+                        out.push(Res { st: r.st, v: x })
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    fun bits(st: State, op: HBinOp, a: Poly, b: Poly, ty: int): [Res] {
+        var ka = constOf(a)
+        var kb = constOf(b)
+        if (ka != null && kb != null) {
+            var x = bitsOf(ka)
+            var y = bitsOf(kb)
+            var v = x & y
+            if (op is HBinOp.BitOr) {
+                v = x | y
+            } else if (op is HBinOp.BitXor) {
+                v = x ^ y
+            }
+            var out = big(v)
+            if (ty == T_U64 && v < 0) {
+                out = badd(out, bpow2(64))
+            }
+            return [Res { st: st, v: Val.Num(pconst(out)) }]
+        }
+        if (ka != null) {
+            return bits(st, op, b, a, ty)
+        }
+        if (kb != null) {
+            if (op is HBinOp.BitAnd) {
+                for k in 0..64 {
+                    if (beq(kb, bsub(bpow2(k), ONE))) {
+                        return [Res { st: st, v: Val.Num(halves(st, a, k)[1]) }]
+                    }
+                }
+            }
+            var r = range(ty)
+            if (op is HBinOp.BitXor && r != null && isZero(r[0]) && beq(kb, r[1])) {
+                return [Res { st: st, v: Val.Num(psub(b, a)) }]
+            }
+            if (isZero(kb) && !(op is HBinOp.BitAnd)) {
+                return [Res { st: st, v: Val.Num(a) }]
+            }
+        }
+        giveUp("these bit operators")
+        return []
+    }
+
+    /** The 64 bits of a number, as an `int`. */
+    fun bitsOf(v: Big): int {
+        if (bcmp(v, MAX_INT) > 0) {
+            return toIntOf(bsub(v, bpow2(64))) ?? 0
+        }
+        return toIntOf(v) ?? 0
+    }
+
+    fun evalAll(xs: [HExpr], st: State): [Flow] {
+        [Flow] out = [Flow { st: st, kind: NORMAL, v: Val.Tup(-1, []) }]
+        for x in xs {
+            [Flow] then = []
+            for f in out {
+                for r in eval(x, f.st) {
+                    var got = f.v
+                    if (got is Val.Tup) {
+                        var items = copy(got.items)
+                        items.push(r.v)
+                        then.push(Flow { st: r.st, kind: NORMAL, v: Val.Tup(-1, items) })
+                    }
+                }
+            }
+            out = then
+        }
+        return out
+    }
+
+    fun itemsOf(v: Val): [Val] {
+        if (v is Val.Tup) {
+            return v.items
+        }
+        return []
+    }
+
+    fun asBool(x: Cond): [Res] {
+        [Res] out = []
+        for s in x.yes {
+            out.push(Res { st: s, v: num(1) })
+        }
+        for s in x.no {
+            out.push(Res { st: s, v: num(0) })
+        }
+        return out
+    }
+
+    fun isCondition(e: HExpr): bool {
+        var k = e.kind
+        if (k is HKind.And || k is HKind.Or) {
+            return true
+        }
+        if (k is HKind.Unary) {
+            return k.op is HUnOp.Not
+        }
+        if (k is HKind.Binary) {
+            return k.op is HBinOp.ICmp || k.op is HBinOp.UCmp || k.op is HBinOp.FCmp
+        }
+        if (k is HKind.Rt) {
+            return k.name == "Eq" || k.name == "StrEq" || k.name == "IsType" || k.name == "ArrContains"
+        }
+        return k is HKind.Call && (k.func == specs.forall || k.func == specs.exists)
+    }
+
+    pub fun eval(e: HExpr, st: State): [Res] {
+        if (isCondition(e)) {
+            return asBool(truth(e, st))
+        }
+        var k = e.kind
+        if (k is HKind.Int) {
+            var v = big(k.value)
+            if (e.ty == T_U64 && k.value < 0) {
+                v = badd(v, bpow2(64))
+            }
+            return [Res { st: st, v: Val.Num(pconst(v)) }]
+        }
+        if (k is HKind.TypeId) {
+            return [Res { st: st, v: num(k.id) }]
+        }
+        if (k is HKind.LocId) {
+            return [Res { st: st, v: num(k.id) }]
+        }
+        if (k is HKind.FuncRef) {
+            return [Res { st: st, v: num(k.func) }]
+        }
+        if (k is HKind.Bool) {
+            if (k.value) {
+                return [Res { st: st, v: num(1) }]
+            }
+            return [Res { st: st, v: num(0) }]
+        }
+        if (k is HKind.Str) {
+            return [Res { st: st, v: Val.Text(c.strings[k.id]) }]
+        }
+        if (k is HKind.Null) {
+            return [Res { st: st, v: Val.Null }]
+        }
+        if (k is HKind.Float || k is HKind.Conv) {
+            return [Res { st: st, v: Val.Undef("decimal numbers") }]
+        }
+        if (k is HKind.Local) {
+            return [Res { st: st, v: st.locals[k.slot] }]
+        }
+        if (k is HKind.Global) {
+            var v = constants[k.id]
+            if (v == null) {
+                return [Res { st: st, v: Val.Undef("`${program.globals[k.id].name}`, a global variable that is not a `const`") }]
+            }
+            return eval(v, st)
+        }
+        if (k is HKind.SetLocal) {
+            [Res] out = []
+            for r in eval(k.value, st) {
+                r.st.locals[k.slot] = r.v
+                out.push(r)
+            }
+            return out
+        }
+        if (k is HKind.Unary) {
+            return unary(k.op, k.value, e.ty, st)
+        }
+        if (k is HKind.Binary) {
+            [Res] out = []
+            for f in evalAll([k.left, k.right], st) {
+                var xs = itemsOf(f.v)
+                var a = asPoly(f.st, xs[0])
+                var b = asPoly(f.st, xs[1])
+                if (a != null && b != null) {
+                    for r in binary(f.st, k.op, a, b, e.ty) {
+                        out.push(r)
+                    }
+                }
+            }
+            return out
+        }
+        if (k is HKind.Call && has(specs.statements, k.func) && !has(specs.theorems, k.func)) {
+            [Res] out = []
+            for s in spec(k.func, k.args[0], st) {
+                out.push(Res { st: s, v: Val.Null })
+            }
+            return out
+        }
+        if (k is HKind.Call) {
+            [Res] out = []
+            for f in evalAll(k.args, st) {
+                for r in call(k.func, itemsOf(f.v), f.st) {
+                    out.push(r)
+                }
+            }
+            return out
+        }
+        if (k is HKind.CallIndirect) {
+            [HExpr] all = [k.callee]
+            for a in k.args {
+                all.push(a)
+            }
+            [Res] out = []
+            for f in evalAll(all, st) {
+                var xs = itemsOf(f.v)
+                var target = follow(f.st, xs[0])
+                var id = constInt(target)
+                if (id == null) {
+                    giveUp("calling a function that is not known")
+                    continue
+                }
+                for r in call(id, slice(xs, 1, len(xs)), f.st) {
+                    out.push(r)
+                }
+            }
+            return out
+        }
+        if (k is HKind.Rt) {
+            [Res] out = []
+            for f in evalAll(k.args, st) {
+                for r in runtime(k.name, itemsOf(f.v), f.st, e.ty) {
+                    out.push(r)
+                }
+            }
+            return out
+        }
+        if (k is HKind.NewStruct) {
+            [Res] out = []
+            for f in evalAll(k.args, st) {
+                out.push(Res { st: f.st, v: made(f.st, k.ty, e.ty, itemsOf(f.v)) })
+            }
+            return out
+        }
+        if (k is HKind.GetField) {
+            [Res] out = []
+            for r in eval(k.obj, st) {
+                for x in cases(r.st, r.v) {
+                    var v = x.v
+                    if (v is Val.Tup) {
+                        out.push(Res { st: x.st, v: v.items[k.index] })
+                    } else if (v is Val.Ref) {
+                        out.push(Res { st: x.st, v: x.st.heap[v.id].items[k.index] })
+                    } else if (v is Val.Undef) {
+                        giveUp(v.why)
+                    } else if (v is Val.Null) {
+                        must(Cond { yes: [], no: [x.st] }, "this may be null", "")
+                    } else {
+                        giveUp("reading a field of this value")
+                    }
+                }
+            }
+            return out
+        }
+        if (k is HKind.SetField) {
+            [Res] out = []
+            for f in evalAll([k.obj, k.value], st) {
+                var xs = itemsOf(f.v)
+                var o = follow(f.st, xs[0])
+                if (o is Val.Ref) {
+                    var old = f.st.heap[o.id]
+                    noteChange(old)
+                    var items = copy(old.items)
+                    items[k.index] = xs[1]
+                    f.st.heap[o.id] = Obj { ty: old.ty, array: false, dense: true, items: items, base: -1, size: old.size, puts: [], version: next(), symbolic: old.symbolic }
+                    out.push(Res { st: f.st, v: xs[1] })
+                } else {
+                    giveUp("changing a field of this value")
+                }
+            }
+            return out
+        }
+        if (k is HKind.NewArray) {
+            [Res] out = []
+            for f in evalAll(k.items, st) {
+                out.push(Res { st: f.st, v: dense(f.st, k.ty, itemsOf(f.v)) })
+            }
+            return out
+        }
+        if (k is HKind.Index) {
+            [Res] out = []
+            for f in evalAll([k.obj, k.index], st) {
+                loc = plainLoc(k.loc)
+                var xs = itemsOf(f.v)
+                for r in elementAt(f.st, xs[0], xs[1]) {
+                    out.push(r)
+                }
+            }
+            return out
+        }
+        if (k is HKind.SetIndex) {
+            [Res] out = []
+            for f in evalAll([k.obj, k.index, k.value], st) {
+                loc = plainLoc(k.loc)
+                var xs = itemsOf(f.v)
+                var o = arrayOf(f.st, xs[0])
+                var at = asPoly(f.st, xs[1])
+                if (o < 0 || at == null) {
+                    continue
+                }
+                for s in inBounds(f.st, f.st.heap[o], at) {
+                    write(s, o, at, xs[2])
+                    out.push(Res { st: s, v: xs[2] })
+                }
+            }
+            return out
+        }
+        if (k is HKind.ArrLen) {
+            [Res] out = []
+            for r in eval(k.value, st) {
+                var o = arrayOf(r.st, r.v)
+                if (o >= 0) {
+                    out.push(Res { st: r.st, v: Val.Num(r.st.heap[o].size) })
+                }
+            }
+            return out
+        }
+        if (k is HKind.BoxVal) {
+            [Res] out = []
+            for r in eval(k.value, st) {
+                for x in cases(r.st, r.v) {
+                    if (x.v is Val.Null) {
+                        must(Cond { yes: [], no: [x.st] }, "this may be null", "")
+                    } else {
+                        out.push(x)
+                    }
+                }
+            }
+            return out
+        }
+        if (k is HKind.Seq) {
+            [Res] out = []
+            for f in block(k.stmts, st) {
+                if (f.kind == NORMAL) {
+                    for r in eval(k.value, f.st) {
+                        out.push(r)
+                    }
+                } else {
+                    escapes.push(f)
+                }
+            }
+            return out
+        }
+        if (k is HKind.CallIface) {
+            giveUp("calling a method of an interface")
+        } else if (k is HKind.Spawn) {
+            giveUp("async functions")
+        } else if (k is HKind.SetGlobal) {
+            giveUp("changing a global variable")
+        } else {
+            giveUp("this expression")
+        }
+        return []
+    }
+
+    fun constInt(v: Val): int? {
+        if (v is Val.Num) {
+            var k = constOf(v.p)
+            if (k != null) {
+                return toIntOf(k)
+            }
+        }
+        return null
+    }
+
+    /** The heap position of an array, or -1 after giving up. */
+    fun arrayOf(st: State, v0: Val): int {
+        var v = follow(st, v0)
+        if (v is Val.Ref && st.heap[v.id].array) {
+            return v.id
+        }
+        if (v is Val.Undef) {
+            giveUp(v.why)
+        } else {
+            giveUp("this value as an array")
+        }
+        return -1
+    }
+
+    fun elementAt(st: State, arr: Val, index: Val): [Res] {
+        var o = arrayOf(st, arr)
+        var at = asPoly(st, index)
+        [Res] out = []
+        if (o < 0 || at == null) {
+            return out
+        }
+        for s in inBounds(st, st.heap[o], at) {
+            for r in readFrom(s, s.heap[o], at) {
+                out.push(r)
+            }
+        }
+        return out
+    }
+
+    fun made(st: State, recTy: int, ty: int, items: [Val]): Val {
+        var k = c.types.kindOf(ty)
+        var rec = c.types.recordOf(recTy)
+        if (k is Ty.Func || has(caseOf, recTy) || (rec != null && rec.isValue)) {
+            return Val.Tup(recTy, items)
+        }
+        return place(st, Obj { ty: recTy, array: false, dense: true, items: items, base: -1, size: pint(0), puts: [], version: next(), symbolic: false })
+    }
+
+    fun unary(op: HUnOp, value: HExpr, ty: int, st: State): [Res] {
+        [Res] out = []
+        for r in eval(value, st) {
+            if (op is HUnOp.FNeg) {
+                out.push(Res { st: r.st, v: Val.Undef("decimal numbers") })
+                continue
+            }
+            var p = asPoly(r.st, r.v)
+            if (p == null) {
+                continue
+            }
+            if (op is HUnOp.INeg) {
+                for x in whole(r.st, pneg(p), ty, op.loc) {
+                    out.push(x)
+                }
+            } else if (op is HUnOp.BitNot) {
+                var all = pint(-1)
+                if (ty == T_U64) {
+                    all = pconst(MAX_U64)
+                }
+                out.push(Res { st: r.st, v: Val.Num(psub(all, p)) })
+            }
+        }
+        return out
+    }
+
+    /** Runtime functions: the built-in functions and the checks that the compiler writes out. */
+    fun runtime(name: string, xs: [Val], st: State, ty: int): [Res] {
+        if (len(xs) > 0) {
+            var last = constInt(xs[len(xs) - 1])
+            if (last != null && contains(LOCATED, name)) {
+                loc = last
+            }
+        }
+        if (name == "Box" || name == "Unwrap") {
+            [Res] out = []
+            for r in cases(st, xs[0]) {
+                if (name == "Unwrap" && r.v is Val.Null) {
+                    must(Cond { yes: [], no: [r.st] }, "this may be null", "")
+                } else {
+                    out.push(r)
+                }
+            }
+            return out
+        }
+        if (name == "Print" || name == "PrintRaw" || name == "PrintErr") {
+            return [Res { st: st, v: Val.Null }]
+        }
+        if (name == "ToStr" || name == "StrConcat") {
+            return [Res { st: st, v: Val.Undef("text made from other values") }]
+        }
+        if (name == "NumFit" || name == "NumConv") {
+            var p = asPoly(st, xs[0])
+            var code = (constInt(xs[1]) ?? 0) & 15
+            if (p == null) {
+                return []
+            }
+            var to = T_INT
+            if (code > 0) {
+                to = T_I8 + code - 1
+            }
+            if (name == "NumFit") {
+                return inRange(st, p, to, "this may overflow `${c.show(to)}`")
+            }
+            return inRange(st, p, to, "this may not fit in `${c.show(to)}`")
+        }
+        if (name == "NumWrap") {
+            var p = asPoly(st, xs[0])
+            if (p == null) {
+                return []
+            }
+            return wrap(st, p, T_I8 + (constInt(xs[1]) ?? 1) - 1)
+        }
+        if (name == "UAdd" || name == "USub" || name == "UMul") {
+            var a = asPoly(st, xs[0])
+            var b = asPoly(st, xs[1])
+            if (a == null || b == null) {
+                return []
+            }
+            var p = padd(a, b)
+            if (name == "USub") {
+                p = psub(a, b)
+            } else if (name == "UMul") {
+                p = arith.pmul(a, b)
+            }
+            return inRange(st, p, T_U64, "this may overflow `uint64`")
+        }
+        if (name == "UDiv" || name == "UMod") {
+            var a = asPoly(st, xs[0])
+            var b = asPoly(st, xs[1])
+            if (a == null || b == null) {
+                return []
+            }
+            [Res] out = []
+            for s in mustFact(st, factNe(b, pint(0)), "this may divide by zero", "") {
+                for r in divide(s, a, b) {
+                    var part = 0
+                    if (name == "UMod") {
+                        part = 1
+                    }
+                    out.push(Res { st: r.st, v: itemsOf(r.v)[part] })
+                }
+            }
+            return out
+        }
+        if (name == "IAbs" || name == "IMin" || name == "IMax") {
+            return compared(name, xs, st)
+        }
+        if (name == "IPow") {
+            var p = asPoly(st, xs[0])
+            var n = constInt(follow(st, xs[1]))
+            if (p == null) {
+                return []
+            }
+            if (n == null || n < 0 || n > 64) {
+                giveUp("`pow` with an exponent that is not a known number from 0 to 64")
+                return []
+            }
+            var out = pint(1)
+            for _ in 0..n {
+                out = arith.pmul(out, p)
+            }
+            return inRange(st, out, T_INT, "this may overflow")
+        }
+        if (name == "ArrGet") {
+            return elementAt(st, xs[0], xs[1])
+        }
+        if (name == "ArrCopy") {
+            var o = arrayOf(st, xs[0])
+            if (o < 0) {
+                return []
+            }
+            var from = st.heap[o]
+            return [Res { st: st, v: place(st, Obj { ty: from.ty, array: true, dense: from.dense, items: from.items, base: from.base, size: from.size, puts: from.puts, version: from.version, symbolic: false }) }]
+        }
+        if (name == "ArrPush") {
+            var o = arrayOf(st, xs[0])
+            if (o < 0) {
+                return []
+            }
+            var was = st.heap[o]
+            noteChange(was)
+            if (was.dense) {
+                var items = copy(was.items)
+                items.push(xs[1])
+                st.heap[o] = Obj { ty: was.ty, array: true, dense: true, items: items, base: -1, size: pint(len(items)), puts: [], version: next(), symbolic: was.symbolic }
+            } else {
+                write(st, o, was.size, xs[1])
+                setSize(st, o, padd(was.size, pint(1)))
+            }
+            return [Res { st: st, v: Val.Null }]
+        }
+        if (name == "ArrPop") {
+            var o = arrayOf(st, xs[0])
+            if (o < 0) {
+                return []
+            }
+            [Res] out = []
+            for s in mustFact(st, factGt(st.heap[o].size, pint(0)), "this may take an element from an empty array", "") {
+                var was = s.heap[o]
+                noteChange(was)
+                if (was.dense) {
+                    var n = len(was.items)
+                    if (n > 0) {
+                        s.heap[o] = Obj { ty: was.ty, array: true, dense: true, items: slice(was.items, 0, n - 1), base: -1, size: pint(n - 1), puts: [], version: next(), symbolic: was.symbolic }
+                        out.push(Res { st: s, v: was.items[n - 1] })
+                    }
+                    continue
+                }
+                for r in readFrom(s, was, psub(was.size, pint(1))) {
+                    setSize(r.st, o, psub(was.size, pint(1)))
+                    out.push(r)
+                }
+            }
+            return out
+        }
+        if (name == "ArrConcat" || name == "ArrSlice" || name == "ArrReverse") {
+            var o = arrayOf(st, xs[0])
+            if (o < 0) {
+                return []
+            }
+            var a = st.heap[o]
+            if (a.dense && name == "ArrConcat") {
+                var p = arrayOf(st, xs[1])
+                if (p >= 0 && st.heap[p].dense) {
+                    var items = copy(a.items)
+                    for x in st.heap[p].items {
+                        items.push(x)
+                    }
+                    return [Res { st: st, v: dense(st, a.ty, items) }]
+                }
+            } else if (a.dense && name == "ArrReverse") {
+                noteChange(a)
+                var items = copy(a.items)
+                reverse(items)
+                st.heap[o] = Obj { ty: a.ty, array: true, dense: true, items: items, base: -1, size: a.size, puts: [], version: next(), symbolic: a.symbolic }
+                return [Res { st: st, v: Val.Null }]
+            } else if (a.dense) {
+                var from = constInt(follow(st, xs[1]))
+                var to = constInt(follow(st, xs[2]))
+                if (from != null && to != null && from >= 0 && from <= to && to <= len(a.items)) {
+                    return [Res { st: st, v: dense(st, a.ty, slice(a.items, from, to)) }]
+                }
+            }
+            giveUp("this array function on an array that is not known")
+            return []
+        }
+        if (name == "ValueGet") {
+            [Res] out = []
+            for r in elementAt(st, xs[0], xs[1]) {
+                out.push(Res { st: r.st, v: itemsOf(r.v)[constInt(xs[2]) ?? 0] })
+            }
+            return out
+        }
+        if (name == "ValueSet") {
+            [Res] out = []
+            for r in elementAt(st, xs[0], xs[1]) {
+                var v = r.v
+                var o = arrayOf(r.st, xs[0])
+                var at = asPoly(r.st, xs[1])
+                if (v is Val.Tup && o >= 0 && at != null) {
+                    var items = copy(v.items)
+                    items[constInt(xs[2]) ?? 0] = xs[3]
+                    write(r.st, o, at, Val.Tup(v.ty, items))
+                    out.push(Res { st: r.st, v: xs[3] })
+                }
+            }
+            return out
+        }
+        if (name == "ShiftCheck") {
+            var p = asPoly(st, xs[0])
+            if (p == null) {
+                return []
+            }
+            return inRangeOf(st, p, 0, 63, "this may shift by less than 0 or more than 63")
+        }
+        if (name == "Assert") {
+            [Res] out = []
+            var p = asPoly(st, xs[0])
+            if (p == null) {
+                return []
+            }
+            for s in must(test(st, factNe(p, pint(0))), "this assertion may fail", "") {
+                out.push(Res { st: s, v: Val.Null })
+            }
+            return out
+        }
+        if (name == "Panic") {
+            must(Cond { yes: [], no: [st] }, "this may panic", "")
+            return []
+        }
+        if (name == "ExcThrow") {
+            must(Cond { yes: [], no: [st] }, "this may throw an exception", "")
+            return []
+        }
+        if (name == "ErrReturn") {
+            must(Cond { yes: [], no: [st] }, "this function may end without returning a value", "")
+            return []
+        }
+        if (startsWith(name, "Exc")) {
+            giveUp("`try` and `catch`")
+        } else if (startsWith(name, "Map")) {
+            giveUp("maps")
+        } else if (startsWith(name, "Str")) {
+            giveUp("what is inside a string")
+        } else if (startsWith(name, "F")) {
+            giveUp("decimal numbers")
+        } else if (startsWith(name, "Arr")) {
+            giveUp("this array function")
+        } else {
+            giveUp("this built-in function")
+        }
+        return []
+    }
+
+    fun inRangeOf(st: State, p: Poly, lo: int, hi: int, what: string): [Res] {
+        [Res] out = []
+        for s in mustFact(st, factGe(p, pint(lo)), what, "") {
+            for t in mustFact(s, factGe(pint(hi), p), what, "") {
+                out.push(Res { st: t, v: Val.Num(p) })
+            }
+        }
+        return out
+    }
+
+    /** `abs`, `min` and `max`. The absolute value of the lowest `int` does not fit, and `abs` gives the lowest `int` back. */
+    fun compared(name: string, xs: [Val], st: State): [Res] {
+        var a = asPoly(st, xs[0])
+        if (a == null) {
+            return []
+        }
+        [Res] out = []
+        if (name == "IAbs") {
+            var x = test(st, factGe(a, pint(0)))
+            for s in x.yes {
+                out.push(Res { st: s, v: Val.Num(a) })
+            }
+            for s in x.no {
+                var low = test(s, factEq(a, pconst(MIN_INT)))
+                for t in low.yes {
+                    out.push(Res { st: t, v: Val.Num(pconst(MIN_INT)) })
+                }
+                for t in low.no {
+                    out.push(Res { st: t, v: Val.Num(pneg(a)) })
+                }
+            }
+            return out
+        }
+        var b = asPoly(st, xs[1])
+        if (b == null) {
+            return []
+        }
+        var x = test(st, factGe(b, a))
+        for s in pickSide(x, name == "IMin") {
+            out.push(Res { st: s, v: Val.Num(a) })
+        }
+        for s in pickSide(x, name != "IMin") {
+            out.push(Res { st: s, v: Val.Num(b) })
+        }
+        return out
+    }
+
+    pub fun truth(e: HExpr, st: State): Cond {
+        var k = e.kind
+        if (k is HKind.And || k is HKind.Or) {
+            var stop = k is HKind.Or
+            var left = e
+            var right = e
+            if (k is HKind.And) {
+                left = k.left
+                right = k.right
+            } else if (k is HKind.Or) {
+                left = k.left
+                right = k.right
+            }
+            var x = truth(left, st)
+            var out = Cond { yes: [], no: [] }
+            if (stop) {
+                out.yes = x.yes
+            } else {
+                out.no = x.no
+            }
+            for s in pickSide(x, !stop) {
+                var y = truth(right, s)
+                out = Cond { yes: joined(out.yes, y.yes), no: joined(out.no, y.no) }
+            }
+            return out
+        }
+        if (k is HKind.Unary && k.op is HUnOp.Not) {
+            return flipped(truth(k.value, st))
+        }
+        if (k is HKind.Call && (k.func == specs.forall || k.func == specs.exists)) {
+            var out = Cond { yes: [], no: [] }
+            for f in evalAll(k.args, st) {
+                var x = forEvery(itemsOf(f.v), f.st, k.func == specs.exists)
+                out = Cond { yes: joined(out.yes, x.yes), no: joined(out.no, x.no) }
+            }
+            return out
+        }
+        [HExpr] args = []
+        if (k is HKind.Binary && isCondition(e)) {
+            args = [k.left, k.right]
+        } else if (k is HKind.Rt && isCondition(e)) {
+            args = k.args
+        } else {
+            args = [e]
+        }
+        var out = Cond { yes: [], no: [] }
+        [Flow] flows = []
+        if (isCondition(e)) {
+            flows = evalAll(args, st)
+        } else {
+            for r in eval(e, st) {
+                flows.push(Flow { st: r.st, kind: NORMAL, v: Val.Tup(-1, [r.v]) })
+            }
+        }
+        for f in flows {
+            var x = decide(k, itemsOf(f.v), f.st)
+            out = Cond { yes: joined(out.yes, x.yes), no: joined(out.no, x.no) }
+        }
+        return out
+    }
+
+    fun decide(k: HKind, xs: [Val], st: State): Cond {
+        if (k is HKind.Binary) {
+            var op = k.op
+            Cmp? cmp = null
+            if (op is HBinOp.ICmp) {
+                cmp = op.cmp
+            } else if (op is HBinOp.UCmp) {
+                cmp = op.cmp
+            } else if (op is HBinOp.FCmp) {
+                giveUp("decimal numbers")
+                return Cond { yes: [], no: [] }
+            }
+            if (cmp != null) {
+                if (cmp == Cmp.Eq) {
+                    return equal(st, xs[0], xs[1])
+                }
+                if (cmp == Cmp.Ne) {
+                    return flipped(equal(st, xs[0], xs[1]))
+                }
+                var a = asPoly(st, xs[0])
+                var b = asPoly(st, xs[1])
+                if (a == null || b == null) {
+                    return Cond { yes: [], no: [] }
+                }
+                if (cmp == Cmp.Lt) {
+                    return test(st, factGt(b, a))
+                }
+                if (cmp == Cmp.Le) {
+                    return test(st, factGe(b, a))
+                }
+                if (cmp == Cmp.Gt) {
+                    return test(st, factGt(a, b))
+                }
+                return test(st, factGe(a, b))
+            }
+        }
+        if (k is HKind.Rt) {
+            if (k.name == "Eq" || k.name == "StrEq") {
+                return equal(st, xs[0], xs[1])
+            }
+            if (k.name == "ArrContains") {
+                return containsIn(st, xs[0], xs[1])
+            }
+            if (k.name == "IsType") {
+                var want = constInt(xs[2]) ?? -1
+                var out = Cond { yes: [], no: [] }
+                for r in cases(st, xs[0]) {
+                    var v = r.v
+                    if (v is Val.Tup) {
+                        if (v.ty == want) {
+                            out.yes.push(r.st)
+                        } else {
+                            out.no.push(r.st)
+                        }
+                    } else if (v is Val.Null) {
+                        out.no.push(r.st)
+                    } else {
+                        giveUp("`is` on this value")
+                    }
+                }
+                return out
+            }
+        }
+        var p = asPoly(st, xs[0])
+        if (p == null) {
+            return Cond { yes: [], no: [] }
+        }
+        return test(st, factNe(p, pint(0)))
+    }
+
+    /** `contains(array, v)`: in one state there is an index with the value, in the other none has it. */
+    fun containsIn(st: State, arr: Val, v: Val): Cond {
+        var o = arrayOf(st, arr)
+        if (o < 0) {
+            return Cond { yes: [], no: [] }
+        }
+        var a = st.heap[o]
+        if (!a.dense) {
+            giveUp("`contains` on an array that is not known; use `exists` instead")
+            return Cond { yes: [], no: [] }
+        }
+        var out = Cond { yes: [], no: [st] }
+        for x in a.items {
+            [State] no = []
+            for s in out.no {
+                var e = equal(s, x, v)
+                out.yes = joined(out.yes, e.yes)
+                no = joined(no, e.no)
+            }
+            out.no = no
+        }
+        return out
+    }
+
+    /** Calls the function value `f` with an index, in the arrays and objects as they were in `heap`. */
+    fun applyAt(st: State, f: Val, at: Poly, heap: [Obj]): Cond {
+        var items = itemsOf(f)
+        if (len(items) == 0) {
+            giveUp("calling a function that is not known")
+            return Cond { yes: [], no: [] }
+        }
+        var id = constInt(items[0]) ?? -1
+        if (id < 0) {
+            giveUp("calling a function that is not known")
+            return Cond { yes: [], no: [] }
+        }
+        var now = st.heap
+        st.heap = copy(heap)
+        var out = Cond { yes: [], no: [] }
+        for r in call(id, [Val.Num(at), f], st) {
+            var p = asPoly(r.st, r.v)
+            r.st.heap = copy(now)
+            if (p != null) {
+                var x = test(r.st, factNe(p, pint(0)))
+                out = Cond { yes: joined(out.yes, x.yes), no: joined(out.no, x.no) }
+            }
+        }
+        return out
+    }
+
+    /** `forall` and, with `some`, `exists`. */
+    fun forEvery(xs: [Val], st: State, some: bool): Cond {
+        var lo = asPoly(st, xs[0])
+        var hi = asPoly(st, xs[1])
+        if (lo == null || hi == null) {
+            return Cond { yes: [], no: [] }
+        }
+        var f = xs[2]
+        if (concrete) {
+            var from = toIntOf(constOf(lo) ?? ZERO) ?? 0
+            var to = toIntOf(constOf(hi) ?? ZERO) ?? 0
+            for i in from..to {
+                fuel -= 1
+                if (fuel < 0) {
+                    outOfFuel = true
+                    return Cond { yes: [], no: [] }
+                }
+                var x = applyAt(st, f, pint(i), st.heap)
+                if (len(x.yes) == 0 && len(x.no) == 0) {
+                    return x
+                }
+                if ((len(x.yes) > 0) == some) {
+                    return x
+                }
+            }
+            if (some) {
+                return Cond { yes: [], no: [st] }
+            }
+            return Cond { yes: [st], no: [] }
+        }
+        var every = fork(st)
+        every.alls = AllNode { lo: lo, hi: hi, f: f, neg: some, heap: copy(st.heap), a: null, b: null, offsets: offsetsOf(st, f), id: next(), prev: every.alls }
+        var k = unknownInt("k", null, null)
+        addFact(st, factGe(k, lo))
+        addFact(st, factGt(hi, k))
+        [State] one = []
+        if (arith.solve(relevant(st, factGe(k, lo)), 12, false).status != UNSAT) {
+            one = pickSide(applyAt(st, f, k, st.heap), some)
+        }
+        if (some) {
+            return Cond { yes: one, no: [every] }
+        }
+        return Cond { yes: [every], no: one }
+    }
+
+    /** How far from its argument `f` reads arrays: for `a[k] <= a[k + 1]`, 0 and 1. */
+    fun offsetsOf(st: State, f: Val): [Poly] {
+        var probe = fork(st)
+        probe.touches = null
+        var k = unknownInt("k", null, null)
+        mute += 1
+        assume += 1
+        var x = applyAt(probe, f, k, probe.heap)
+        assume -= 1
+        mute -= 1
+        [Poly] out = []
+        for s in joined(x.yes, x.no) {
+            var t = s.touches
+            while (t != null) {
+                var d = psub(t.at, k)
+                if (!arith.uses(d, arith.vars[k.monos[0]][0]) && len(out) < 3) {
+                    var seen = false
+                    for o in out {
+                        if (sameP(o, d)) {
+                            seen = true
+                        }
+                    }
+                    if (!seen) {
+                        out.push(d)
+                    }
+                }
+                t = t.prev
+            }
+        }
+        if (len(out) == 0) {
+            out.push(pint(0))
+        }
+        return out
+    }
+
+    /** Whether `st` is impossible: its facts contradict each other, possibly with the help of a `forall` or the definition of a function. */
+    fun refute(st: State): bool {
+        work = 0
+        return contradiction(st, {}, 0) && !tooLong()
+    }
+
+    fun clash(st: State): bool {
+        return arith.solve(allFacts(st), 200, true).status == UNSAT
+    }
+
+    fun contradiction(st0: State, used0: {int: bool}, depth: int): bool {
+        var st = st0
+        var used = used0
+        if (clash(st)) {
+            return true
+        }
+        if (depth > 8) {
+            return false
+        }
+        while (true) {
+            [State]? then = null
+            var a = st.alls
+            while (a != null && then == null) {
+                var t = st.touches
+                while (t != null && then == null) {
+                    if (t.level < 3) {
+                        for i in 0..len(a.offsets) {
+                            var key = ((a.id << 32) | (t.id << 2) | i) * -1
+                            if (!has(used, key)) {
+                                var at = psub(t.at, a.offsets[i])
+                                used[key] = true
+                                then = instance(st, a, at, t.level + 1)
+                                break
+                            }
+                        }
+                    }
+                    t = t.prev
+                }
+                a = a.prev
+            }
+            if (then == null) {
+                then = congruent(st, used)
+            }
+            for open in [false, true] {
+                var app = st.apps
+                while (app != null && then == null) {
+                    var key = app.id
+                    if (app.assumed && !has(used, key) && (open || !hasOpen(st, app.args))) {
+                        used[key] = true
+                        then = unfolded(st, app)
+                    }
+                    app = app.prev
+                }
+            }
+            if (then == null) {
+                return false
+            }
+            work += 1
+            if (work > 400 || arith.effort > limit) {
+                return false
+            }
+            if (len(then) == 0) {
+                return true
+            }
+            if (len(then) > 1) {
+                for s in then {
+                    if (!contradiction(s, copyUsed(used), depth + 1)) {
+                        return false
+                    }
+                }
+                return true
+            }
+            st = then[0]
+            if (clash(st)) {
+                return true
+            }
+        }
+    }
+
+    /** Whether an argument is an enum or optional of which nothing is known: a call with it can go in several ways. */
+    fun hasOpen(st: State, args: [Val]): bool {
+        for a in args {
+            if (follow(st, a) is Val.Lazy) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /** Two calls whose arguments turned out equal have equal results. */
+    fun congruent(st: State, used: {int: bool}): [State]? {
+        var a = st.apps
+        while (a != null) {
+            var b = a.prev
+            while (b != null) {
+                if (a.func == b.func && a.func >= 0) {
+                    var key = (a.id << 31) | b.id
+                    if (!has(used, key) && !sameV(deep(st, a.v), deep(st, b.v))) {
+                        var same = true
+                        for i in 0..len(a.args) {
+                            same = same && surelyEqual(st, a.args[i], a.heap, b.args[i], b.heap)
+                        }
+                        if (same) {
+                            used[key] = true
+                            return equal(fork(st), a.v, b.v).yes
+                        }
+                    }
+                }
+                b = b.prev
+            }
+            a = a.prev
+        }
+        return null
+    }
+
+    fun copyUsed(u: {int: bool}): {int: bool} {
+        {int: bool} out = {}
+        for k in keys(u) {
+            out[k] = true
+        }
+        return out
+    }
+
+    /** What the `forall` in `a` says about index `at`. */
+    fun instance(st0: State, a: AllNode, at: Poly, level: int): [State] {
+        var st = fork(st0)
+        var was = st.level
+        st.level = level
+        mute += 1
+        assume += 1
+        [State] out = []
+        var low = test(st, factGe(at, a.lo))
+        out = joined(out, low.no)
+        for s in low.yes {
+            var high = test(s, factGt(a.hi, at))
+            out = joined(out, high.no)
+            for t in high.yes {
+                var x = a.a
+                var y = a.b
+                if (x != null && y != null) {
+                    for r in readFrom(t, x, at) {
+                        for q in readFrom(r.st, y, at) {
+                            out = joined(out, equal(q.st, r.v, q.v).yes)
+                        }
+                    }
+                } else {
+                    out = joined(out, pickSide(applyAt(t, a.f, at, a.heap), !a.neg))
+                }
+            }
+        }
+        assume -= 1
+        mute -= 1
+        for s in out {
+            s.level = was
+        }
+        return out
+    }
+
+    /** The result of a call that was only assumed so far, worked out from the body of the function. */
+    fun unfolded(st0: State, app: AppNode): [State] {
+        var st = fork(st0)
+        var now = st.heap
+        st.heap = copy(app.heap)
+        mute += 1
+        assume += 1
+        [State] out = []
+        for r in runBody(app.func, app.args, st) {
+            r.st.heap = copy(now)
+            out = joined(out, equal(r.st, r.v, app.v).yes)
+        }
+        assume -= 1
+        mute -= 1
+        return out
+    }
+
+    /** Whether values of a type have no parts that code could change. */
+    fun isData(ty: int, seen: {int: bool}): bool {
+        if (range(ty) != null || has(seen, ty)) {
+            return true
+        }
+        seen[ty] = true
+        var k = c.types.kindOf(ty)
+        if (k is Ty.Str) {
+            return true
+        }
+        if (k is Ty.Optional) {
+            return isData(k.inner, seen)
+        }
+        var vs = c.types.variantsOf(ty)
+        if (vs != null) {
+            for v in vs.variants {
+                for f in c.types.records[v.record].fields {
+                    if (!isData(f.ty, seen)) {
+                        return false
+                    }
+                }
+            }
+            return true
+        }
+        var rec = c.types.recordOf(ty)
+        return rec != null && rec.isValue
+    }
+
+    /** The result of an earlier call with the same arguments. */
+    fun finished(st: State, func: int, args: [Val]): Val? {
+        var a = st.apps
+        while (a != null) {
+            if (a.func == func && len(a.args) == len(args)) {
+                var same = true
+                for i in 0..len(args) {
+                    if (!surelyEqual(st, a.args[i], a.heap, args[i], st.heap)) {
+                        same = false
+                        break
+                    }
+                }
+                if (same) {
+                    return a.v
+                }
+            }
+            a = a.prev
+        }
+        return null
+    }
+
+    fun nameOf(func: int): string {
+        return program.funcs[func].name
+    }
+
+    pub fun call(func: int, args: [Val], st: State): [Res] {
+        if (has(specs.theorems, func)) {
+            [Res] out = []
+            for s in useTheorem(func, args, st) {
+                out.push(Res { st: s, v: Val.Null })
+            }
+            return out
+        }
+        var fn = program.funcs[func]
+        if (fn.isAsync) {
+            giveUp("async functions")
+            return []
+        }
+        if (fn.external != null) {
+            giveUp("`${fn.name}`, which is not written in Burn")
+            return []
+        }
+        var e = effects.of(func)
+        var keep = !concrete && e.pure && (e.recursive || e.loops) && isData(fn.ret, {})
+        if (keep) {
+            var hit = finished(st, func, args)
+            if (hit != null) {
+                return [Res { st: st, v: hit }]
+            }
+            if (func == root) {
+                smaller(args, st)
+                return [Res { st: st, v: unopened(func, args, st) }]
+            }
+            if (assume > 0 && e.recursive) {
+                return [Res { st: st, v: unopened(func, args, st) }]
+            }
+        } else if (assume > 0 && e.recursive) {
+            giveUp("`${fn.name}`, a recursive function that changes arrays or objects or returns one")
+            return []
+        }
+        if (concrete) {
+            fuel -= 1
+            if (fuel < 0 || len(running) > 250) {
+                outOfFuel = true
+                return []
+            }
+        } else if (e.recursive) {
+            var levels = 0
+            var depth = 0
+            var last = -1
+            for r in running {
+                if (r.func == func) {
+                    depth += 1
+                    if (r.forks != last) {
+                        levels += 1
+                        last = r.forks
+                    }
+                }
+            }
+            if (levels > 0 && keep && totals.always(func)) {
+                return [Res { st: st, v: unopened(func, args, st) }]
+            }
+            if (levels > 3 || depth > 200) {
+                must(Cond { yes: [], no: [st] }, "cannot tell whether `${fn.name}` finishes here", "`${fn.name}` calls itself, so this needs induction: call the theorem for a smaller input before this line")
+                return []
+            }
+        }
+        var heapThen = st.heap
+        var heapBefore = copy(heapThen)
+        var saved = loc
+        var out = runBody(func, args, st)
+        loc = saved
+        if (keep) {
+            for r in out {
+                r.st.apps = AppNode { func: func, args: args, heap: heapBefore, v: r.v, assumed: false, id: next(), prev: r.st.apps }
+            }
+        }
+        return out
+    }
+
+    /** The result of a call that is known to end well, without looking into the function yet. */
+    fun unopened(func: int, args: [Val], st: State): Val {
+        var fn = program.funcs[func]
+        var v = fresh(st, fn.ret, "${fn.name}(...)", -1)
+        st.apps = AppNode { func: func, args: args, heap: copy(st.heap), v: v, assumed: true, id: next(), prev: st.apps }
+        return v
+    }
+
+    fun enter(func: int, args: [Val], st: State) {
+        var fn = program.funcs[func]
+        st.up = Frame { locals: st.locals, up: st.up }
+        [Val] locals = []
+        for i in 0..len(fn.locals) {
+            if (i < len(args)) {
+                locals.push(args[i])
+            } else {
+                locals.push(Val.Undef("a variable before it has a value"))
+            }
+        }
+        st.locals = locals
+        running.push(Running { func: func, forks: st.forks })
+    }
+
+    fun leave(st: State) {
+        var up = st.up
+        if (up != null) {
+            st.locals = copy(up.locals)
+            st.up = up.up
+        }
+    }
+
+    fun runBody(func: int, args: [Val], st: State): [Res] {
+        enter(func, args, st)
+        var flows = block(program.funcs[func].body, st)
+        running.pop()
+        [Res] out = []
+        for f in flows {
+            leave(f.st)
+            out.push(Res { st: f.st, v: f.v })
+        }
+        return out
+    }
+
+    /** Gets ready to prove the theorem for the unknown arguments `args`: which sizes its induction can go by. */
+    pub fun begin(args: [Val], st: State) {
+        rootArgs = args
+        rootHeap = copy(st.heap)
+        var n = len(args)
+        for s in program.funcs[root].body {
+            if (s is HStmt.Eval) {
+                var k = s.value.kind
+                if (k is HKind.Call && k.func == specs.decreases) {
+                    measure = k.args[0]
+                }
+            }
+        }
+        var own = measure
+        if (own != null) {
+            var s = fork(st)
+            enter(root, args, s)
+            mute += 1
+            var rs = eval(own, s)
+            mute -= 1
+            running.pop()
+            if (len(rs) == 1) {
+                rootMeasure = rs[0].v
+            } else {
+                giveUp("the size in `decreases`")
+            }
+            return
+        }
+        for i in 0..n {
+            if (args[i] is Val.Undef) {
+                continue
+            }
+            measures.push(i * n + i)
+            for j in 0..n {
+                if (i != j && args[i] is Val.Num && args[j] is Val.Num) {
+                    measures.push(i * n + j)
+                }
+            }
+        }
+    }
+
+    /** Runs the theorem and returns in how many ways it can end. */
+    pub fun runRoot(args: [Val], st: State): int {
+        enter(root, args, st)
+        var flows = block(program.funcs[root].body, st)
+        running.pop()
+        return len(flows)
+    }
+
+    /** Uses a theorem that is proved on its own, or the theorem being proved for a smaller input: checks what it requires, then takes what it proves as known. */
+    fun useTheorem(func: int, args: [Val], st: State): [State] {
+        if (concrete || assume > 0) {
+            return [st]
+        }
+        if (func == root) {
+            if (mute == 0) {
+                smaller(args, st)
+            }
+        } else {
+            uses[func] = true
+        }
+        var now = copy(st.heap)
+        var at = loc
+        var outer = checkAt
+        assume += 1
+        enter(func, args, st)
+        checkAt = len(running)
+        var flows = block(program.funcs[func].body, st)
+        running.pop()
+        checkAt = outer
+        assume -= 1
+        loc = at
+        [State] out = []
+        for f in flows {
+            leave(f.st)
+            f.st.heap = copy(now)
+            out.push(f.st)
+        }
+        return out
+    }
+
+    /** Induction is only valid when the theorem is used for a smaller input; this looks for a size that always gets smaller. */
+    fun smaller(args: [Val], st: State) {
+        var own = measure
+        var start = rootMeasure
+        if (own != null && start != null) {
+            var s = fork(st)
+            enter(root, args, s)
+            mute += 1
+            var rs = eval(own, s)
+            mute -= 1
+            running.pop()
+            var ok = len(rs) > 0
+            for r in rs {
+                if (!shrinks(r.st, start, r.v)) {
+                    ok = false
+                }
+            }
+            if (!ok) {
+                fail("this use of `${nameOf(root)}` may not be for a smaller input", "the value of `decreases` must get smaller, and must not be below 0 before this", st)
+            }
+            return
+        }
+        [int] left = []
+        for m in measures {
+            if (sizeShrinks(m, args, st)) {
+                left.push(m)
+            }
+        }
+        if (len(left) == 0) {
+            fail("this use of `${nameOf(root)}` may not be for a smaller input", "a proof by induction uses the theorem for smaller inputs only; `decreases(size)` at the start says what gets smaller", st)
+            return
+        }
+        measures = left
+    }
+
+    fun shrinks(st: State, from: Val, to: Val): bool {
+        if (from is Val.Num && to is Val.Num) {
+            return entails(st, factGe(from.p, pint(0))) && entails(st, factGt(from.p, to.p))
+        }
+        return partOf(to, from)
+    }
+
+    /** Measure `i * n + j` of a theorem with `n` parameters is parameter `i`, its length or its parts for `i == j`, and otherwise parameter `i` minus parameter `j`. */
+    fun sizeShrinks(m: int, args: [Val], st: State): bool {
+        var n = len(rootArgs)
+        var i = m / n
+        var j = m % n
+        if (i == j) {
+            return shrinks(st, sizeOf(st, rootArgs[i], rootHeap), sizeOf(st, args[i], st.heap))
+        }
+        var a = rootArgs[i]
+        var b = rootArgs[j]
+        var x = follow(st, args[i])
+        var y = follow(st, args[j])
+        if (a is Val.Num && b is Val.Num && x is Val.Num && y is Val.Num) {
+            return shrinks(st, Val.Num(psub(a.p, b.p)), Val.Num(psub(x.p, y.p)))
+        }
+        return false
+    }
+
+    [Obj] rootHeap = []
+
+    fun sizeOf(st: State, v: Val, heap: [Obj]): Val {
+        if (v is Val.Ref && heap[v.id].array) {
+            return Val.Num(heap[v.id].size)
+        }
+        return v
+    }
+
+    pub fun block(ss: [HStmt], st: State): [Flow] {
+        [Flow] done = []
+        var live = [st]
+        var at = loc
+        for s in ss {
+            [State] then = []
+            if (s is HStmt.Eval) {
+                var k = s.value.kind
+                if (k is HKind.LocId) {
+                    at = k.id
+                }
+            }
+            for x in live {
+                loc = at
+                for f in stmt(s, x) {
+                    if (f.kind == NORMAL) {
+                        then.push(f.st)
+                    } else {
+                        done.push(f)
+                    }
+                }
+            }
+            live = then
+            if (len(live) == 0) {
+                break
+            }
+        }
+        for x in live {
+            done.push(Flow { st: x, kind: NORMAL, v: Val.Null })
+        }
+        return done
+    }
+
+    fun stmt(s: HStmt, st: State): [Flow] {
+        arith.effort += 10
+        if (!concrete && tooLong()) {
+            return []
+        }
+        var outer = escapes
+        escapes = []
+        var out = run(s, st)
+        for e in escapes {
+            out.push(e)
+        }
+        escapes = outer
+        return out
+    }
+
+    fun going(ss: [State]): [Flow] {
+        [Flow] out = []
+        for s in ss {
+            out.push(Flow { st: s, kind: NORMAL, v: Val.Null })
+        }
+        return out
+    }
+
+    fun run(s: HStmt, st: State): [Flow] {
+        if (s is HStmt.Eval) {
+            var k = s.value.kind
+            if (k is HKind.LocId) {
+                loc = k.id
+                return going([st])
+            }
+            if (k is HKind.Call && has(specs.statements, k.func) && !has(specs.theorems, k.func)) {
+                return going(spec(k.func, k.args[0], st))
+            }
+            [State] out = []
+            for r in eval(s.value, st) {
+                out.push(r.st)
+            }
+            return going(out)
+        }
+        if (s is HStmt.If) {
+            var x = truth(s.cond, st)
+            [Flow] out = []
+            for y in x.yes {
+                for f in block(s.then, y) {
+                    out.push(f)
+                }
+            }
+            for n in x.no {
+                for f in block(s.els, n) {
+                    out.push(f)
+                }
+            }
+            return out
+        }
+        if (s is HStmt.Return) {
+            var v = s.value
+            if (v == null) {
+                return [Flow { st: st, kind: RETURN, v: Val.Null }]
+            }
+            [Flow] out = []
+            for r in eval(v, st) {
+                out.push(Flow { st: r.st, kind: RETURN, v: r.v })
+            }
+            return out
+        }
+        if (s is HStmt.Break) {
+            return [Flow { st: st, kind: BREAK, v: Val.Null }]
+        }
+        if (s is HStmt.Continue) {
+            return [Flow { st: st, kind: CONTINUE, v: Val.Null }]
+        }
+        if (s is HStmt.Loop) {
+            return loop(s.cond, s.body, s.step, st)
+        }
+        giveUp("inline assembly")
+        return []
+    }
+
+    /** The statements of `std/proof`. */
+    fun spec(func: int, arg: HExpr, st: State): [State] {
+        var at = loc
+        if (func == specs.decreases) {
+            return [st]
+        }
+        if (func == specs.invariant) {
+            if (concrete) {
+                var x = truth(arg, st)
+                loc = at
+                return must(x, FALSE_INVARIANT, "")
+            }
+            fail("`invariant` must be at the start of a loop's body", "", st)
+            return [st]
+        }
+        if (func == specs.prove) {
+            var x = truth(arg, st)
+            loc = at
+            if (mute == 0 && assume == 0) {
+                proofs += 1
+            }
+            return must(x, "this may not hold", "")
+        }
+        if (len(running) == 1 && assume == 0) {
+            return truth(arg, st).yes
+        }
+        if (concrete) {
+            return must(truth(arg, st), "`${nameOf(running[len(running) - 1].func)}` requires this, and it may not hold here", "")
+        }
+        if (checkAt == len(running)) {
+            var was = assume
+            assume = 0
+            var x = truth(arg, st)
+            loc = at
+            var out = must(x, "`${nameOf(running[len(running) - 1].func)}` requires this, and it may not hold here", "")
+            assume = was
+            return out
+        }
+        var x = truth(arg, st)
+        loc = at
+        return must(x, "`${nameOf(running[len(running) - 1].func)}` requires this, and it may not hold here", "")
+    }
+
+    fun loop(cond: HExpr?, body: [HStmt], step: [HStmt], st: State): [Flow] {
+        var marks = marksOf(body)
+        var at = loc
+        if (concrete) {
+            return repeat(cond, body, step, st, 1000000) ?? []
+        }
+        if (len(marks.rules) == 0 && marks.measure == null) {
+            var seen = len(failures)
+            var given = len(stuck)
+            var most = UNROLL
+            if (cond == null) {
+                most = 2
+            }
+            var before = paths
+            var out = repeat(cond, body, step, fork(st), most)
+            if (out != null) {
+                return out
+            }
+            paths = before
+            failures = slice(failures, 0, seen)
+            stuck = slice(stuck, 0, given)
+            loc = at
+        }
+        return byRules(cond, body, step, st, marks)
+    }
+
+    /** Runs a loop step by step, if it is known each time whether it goes on; null when it is not. */
+    fun repeat(cond: HExpr?, body: [HStmt], step: [HStmt], st: State, most: int): [Flow]? {
+        [Flow] out = []
+        var live = [st]
+        var n = 0
+        while (len(live) > 0) {
+            n += 1
+            if (n > most || (!concrete && len(live) > 16)) {
+                return null
+            }
+            if (concrete) {
+                fuel -= 1
+                if (fuel < 0) {
+                    outOfFuel = true
+                    return []
+                }
+            }
+            [State] then = []
+            for s in live {
+                var x = Cond { yes: [s], no: [] }
+                if (cond != null) {
+                    x = truth(cond, s)
+                }
+                if (len(x.yes) > 0 && len(x.no) > 0) {
+                    return null
+                }
+                for y in x.no {
+                    out.push(Flow { st: y, kind: NORMAL, v: Val.Null })
+                }
+                for y in x.yes {
+                    for f in block(body, y) {
+                        if (f.kind == NORMAL || f.kind == CONTINUE) {
+                            for g in block(step, f.st) {
+                                then.push(g.st)
+                            }
+                        } else if (f.kind == BREAK) {
+                            out.push(Flow { st: f.st, kind: NORMAL, v: Val.Null })
+                        } else {
+                            out.push(f)
+                        }
+                    }
+                }
+            }
+            live = then
+        }
+        return out
+    }
+
+    /** The `invariant` and `decreases` lines at the start of a loop's body, and the variables the loop sets before them. */
+    fun marksOf(body: [HStmt]): Marks {
+        var m = Marks { rules: [], locs: [], measure: null, same: {}, tainted: {} }
+        var at = loc
+        for s in body {
+            if (!(s is HStmt.Eval)) {
+                break
+            }
+            var k = s.value.kind
+            if (k is HKind.LocId) {
+                at = k.id
+            } else if (k is HKind.SetLocal) {
+                var v = k.value.kind
+                if (v is HKind.Local) {
+                    m.same[k.slot] = v.slot
+                } else if (v is HKind.Index || (v is HKind.Rt && v.name == "ArrGet")) {
+                    m.tainted[k.slot] = "the loop's element in an `invariant`, which also holds when the loop ends and there is no element; use the index"
+                } else {
+                    break
+                }
+            } else if (k is HKind.Call && k.func == specs.invariant) {
+                m.rules.push(k.args[0])
+                m.locs.push(at)
+            } else if (k is HKind.Call && k.func == specs.decreases) {
+                m.measure = k.args[0]
+            } else {
+                break
+            }
+        }
+        return m
+    }
+
+    /** The loop's body without the lines that `marksOf` reads. */
+    fun withoutMarks(body: [HStmt]): [HStmt] {
+        [HStmt] out = []
+        for s in body {
+            if (s is HStmt.Eval) {
+                var k = s.value.kind
+                if (k is HKind.Call && (k.func == specs.invariant || k.func == specs.decreases)) {
+                    continue
+                }
+            }
+            out.push(s)
+        }
+        return out
+    }
+
+    /** `st` the way the invariants see it, with the loop's own variables set from its counters. */
+    fun atHead(st: State, m: Marks): State {
+        var s = fork(st)
+        for k in keys(m.same) {
+            s.locals[k] = s.locals[m.same[k] ?? 0]
+        }
+        for k in keys(m.tainted) {
+            s.locals[k] = Val.Undef(m.tainted[k] ?? "")
+        }
+        return s
+    }
+
+    /** The states that go on from a check made in `atHead`, with the variables as they were. */
+    fun backFrom(ss: [State], st: State): [State] {
+        for s in ss {
+            s.locals = copy(st.locals)
+        }
+        return ss
+    }
+
+    fun termValue(t: Term, st: State): Poly? {
+        if (t.ref >= 0) {
+            return st.heap[t.ref].size
+        }
+        var v = st.locals[t.slot]
+        if (v is Val.Num) {
+            return v.p
+        }
+        return null
+    }
+
+    /** What a guess says in a state, or null when it says nothing there. */
+    fun guessed(g: Guess, st: State): Claim? {
+        var l = g.left
+        var r = g.right
+        if (l != null && r != null) {
+            var a = plain(l, st)
+            var b = plain(r, st)
+            if (a == null || b == null) {
+                return null
+            }
+            return factGe(padd(b, pint(g.slack)), a)
+        }
+        var a = g.a
+        if (a == null) {
+            return null
+        }
+        var p = termValue(a, st)
+        if (p == null) {
+            return null
+        }
+        var b = g.b
+        if (b != null) {
+            var q = termValue(b, st)
+            if (q == null) {
+                return null
+            }
+            if (g.minus) {
+                p = psub(p, q)
+            } else {
+                p = padd(p, q)
+            }
+        }
+        if (g.op == 0) {
+            return factGe(p, g.value)
+        }
+        return factGe(g.value, p)
+    }
+
+    /** The value of an expression that only reads variables and lengths and adds, or null. */
+    fun plain(e: HExpr, st: State): Poly? {
+        var k = e.kind
+        if (k is HKind.Int && e.ty != T_U64) {
+            return pint(k.value)
+        }
+        if (k is HKind.Local) {
+            var v = follow(st, st.locals[k.slot])
+            if (v is Val.Num) {
+                return v.p
+            }
+            return null
+        }
+        if (k is HKind.ArrLen) {
+            var i = k.value.kind
+            if (i is HKind.Local) {
+                var v = follow(st, st.locals[i.slot])
+                if (v is Val.Ref) {
+                    return st.heap[v.id].size
+                }
+            }
+            return null
+        }
+        if (k is HKind.Binary && (k.op is HBinOp.IAdd || k.op is HBinOp.ISub || k.op is HBinOp.IMul)) {
+            var a = plain(k.left, st)
+            var b = plain(k.right, st)
+            if (a == null || b == null) {
+                return null
+            }
+            if (k.op is HBinOp.IAdd) {
+                return padd(a, b)
+            }
+            if (k.op is HBinOp.ISub) {
+                return psub(a, b)
+            }
+            return arith.pmul(a, b)
+        }
+        return null
+    }
+
+    /** The comparisons in a loop's condition as `smaller, larger` pairs, each with how far the loop can pass it in one step of 1. */
+    fun limits(e: HExpr?, out: [Guess]): void {
+        if (e == null) {
+            return
+        }
+        var k = e.kind
+        if (k is HKind.And) {
+            limits(k.left, out)
+            limits(k.right, out)
+        } else if (k is HKind.Binary) {
+            var op = k.op
+            Cmp? cmp = null
+            if (op is HBinOp.ICmp) {
+                cmp = op.cmp
+            } else if (op is HBinOp.UCmp) {
+                cmp = op.cmp
+            }
+            if (cmp == null) {
+                return
+            }
+            if (cmp == Cmp.Lt || cmp == Cmp.Ne) {
+                out.push(Guess { op: 0, a: null, b: null, minus: false, value: pint(0), left: k.left, right: k.right, slack: 0 })
+            }
+            if (cmp == Cmp.Le) {
+                out.push(Guess { op: 0, a: null, b: null, minus: false, value: pint(0), left: k.left, right: k.right, slack: 1 })
+            }
+            if (cmp == Cmp.Gt || cmp == Cmp.Ne) {
+                out.push(Guess { op: 0, a: null, b: null, minus: false, value: pint(0), left: k.right, right: k.left, slack: 0 })
+            }
+            if (cmp == Cmp.Ge) {
+                out.push(Guess { op: 0, a: null, b: null, minus: false, value: pint(0), left: k.right, right: k.left, slack: 1 })
+            }
+        }
+    }
+
+    /** The heap position of the array or object that `e` stands for, when the loop does not change which one it is; -1 for one the loop makes itself, -2 when it is not known. */
+    fun targetOf(e: HExpr, scan: Scan, st: State, depth: int): int {
+        var k = e.kind
+        if (makesNew(e)) {
+            return -1
+        }
+        if (k is HKind.Local) {
+            var sets = scan.sets[k.slot]
+            if (sets == null) {
+                var v = follow(st, st.locals[k.slot])
+                if (v is Val.Ref) {
+                    return v.id
+                }
+                return -2
+            }
+            var all = -1
+            for s in sets {
+                if (depth > 4) {
+                    return -2
+                }
+                var t = targetOf(s, scan, st, depth + 1)
+                if (t == -2 || (t >= 0 && len(sets) > 1)) {
+                    return -2
+                }
+                all = t
+            }
+            return all
+        }
+        if (k is HKind.GetField) {
+            for t in scan.targets {
+                if (!isArray(t.ty)) {
+                    return -2
+                }
+            }
+            var o = targetOf(k.obj, scan, st, depth + 1)
+            if (o >= 0) {
+                var v = follow(st, st.heap[o].items[k.index])
+                if (v is Val.Ref) {
+                    return v.id
+                }
+            }
+        }
+        return -2
+    }
+
+    fun isArray(ty: int): bool {
+        return c.types.kindOf(ty) is Ty.Array
+    }
+
+    /**
+     * A loop that runs an unknown number of times. It is proved like an induction: the invariants hold at the start,
+     * and one pass from any state where they hold keeps them. What follows the loop then knows only the invariants.
+     */
+    fun byRules(cond: HExpr?, body0: [HStmt], step: [HStmt], st: State, marks: Marks): [Flow] {
+        var at = loc
+        var body = withoutMarks(body0)
+        var scan = new Scan(specs.statements)
+        if (cond != null) {
+            scan.expr(cond)
+        }
+        scan.stmts(body)
+        scan.stmts(step)
+        if (scan.unknown) {
+            giveUp("something in this loop")
+            return []
+        }
+        for f in scan.calls {
+            if (!has(specs.statements, f) && !effects.of(f).pure) {
+                giveUp("a loop that calls `${nameOf(f)}`, which changes arrays, objects or global variables")
+                return []
+            }
+        }
+        for i in 0..len(marks.rules) {
+            loc = marks.locs[i]
+            var x = truth(marks.rules[i], atHead(st, marks))
+            loc = marks.locs[i]
+            must(x, "this invariant may not hold when the loop starts", "")
+        }
+        var head = fork(st)
+        [Term] terms = []
+        for slot in keys(scan.sets) {
+            var ty = program.funcs[running[len(running) - 1].func].locals[slot]
+            var was = st.locals[slot]
+            if (isData(ty, {})) {
+                head.locals[slot] = fresh(head, ty, nameOfSlot(slot), -1)
+                if (was is Val.Num && head.locals[slot] is Val.Num) {
+                    terms.push(Term { slot: slot, ref: -1 })
+                }
+            } else {
+                head.locals[slot] = Val.Undef("a variable that is set inside a loop and holds an array or object")
+            }
+        }
+        for i in 0..len(scan.targets) {
+            var id = targetOf(scan.targets[i], scan, st, 0)
+            if (id == -1) {
+                continue
+            }
+            if (id == -2) {
+                loc = at
+                giveUp("which array or object this loop changes")
+                return []
+            }
+            var o = head.heap[id]
+            noteChange(o)
+            if (!o.array) {
+                [Val] items = []
+                var rec = c.types.recordOf(o.ty)
+                if (rec == null) {
+                    giveUp("this object")
+                    return []
+                }
+                for f in rec.fields {
+                    if (isData(f.ty, {})) {
+                        items.push(fresh(head, f.ty, f.name, -1))
+                    } else {
+                        items.push(Val.Undef("an object whose fields change in a loop"))
+                    }
+                }
+                head.heap[id] = Obj { ty: o.ty, array: false, dense: true, items: items, base: -1, size: o.size, puts: [], version: next(), symbolic: o.symbolic }
+                continue
+            }
+            var size = o.size
+            if (contains(scan.grown, i)) {
+                size = unknownInt("length", ZERO, bpow2(60))
+                terms.push(Term { slot: -1, ref: id })
+            }
+            head.heap[id] = Obj { ty: o.ty, array: true, dense: false, items: [], base: next(), size: size, puts: [], version: next(), symbolic: o.symbolic }
+        }
+        [Guess] ends = []
+        limits(cond, ends)
+        var guesses = guessRules(terms, ends, st)
+        [State] heads = []
+        while (true) {
+            heads = headStates(head, marks, guesses)
+            mute += 1
+            var was = loc
+            var passed = onePass(cond, body, step, heads)
+            loc = was
+            mute -= 1
+            [Guess] kept = []
+            for g in guesses {
+                var ok = true
+                for f in passed {
+                    if (f.kind != NORMAL) {
+                        continue
+                    }
+                    var fact = guessed(g, f.st)
+                    if (fact == null || !entails(f.st, fact)) {
+                        ok = false
+                        break
+                    }
+                }
+                if (ok) {
+                    kept.push(g)
+                }
+            }
+            if (len(kept) == len(guesses)) {
+                break
+            }
+            guesses = kept
+        }
+        loc = at
+        [Flow] out = []
+        [bool] fits = []
+        var sizes = len(terms) + len(ends)
+        for _ in 0..sizes {
+            fits.push(true)
+        }
+        var measured = true
+        for h in headStates(head, marks, guesses) {
+            var start = fork(h)
+            for f in onePass(cond, body, step, [h]) {
+                if (f.kind == RETURN) {
+                    out.push(f)
+                } else if (f.kind == BREAK) {
+                    out.push(Flow { st: f.st, kind: NORMAL, v: Val.Null })
+                } else {
+                    for i in 0..len(marks.rules) {
+                        loc = marks.locs[i]
+                        var x = truth(marks.rules[i], atHead(f.st, marks))
+                        loc = marks.locs[i]
+                        must(x, "this invariant may not hold after a pass through the loop", "")
+                    }
+                    if (mute == 0 && assume == 0) {
+                        var m = marks.measure
+                        if (m != null) {
+                            measured = measured && measureShrinks(m, marks, start, f.st)
+                        } else {
+                            for i in 0..sizes {
+                                fits[i] = fits[i] && loopShrinks(i, terms, ends, start, f.st)
+                            }
+                        }
+                    }
+                }
+            }
+            loc = at
+            if (cond != null) {
+                mute += 1
+                var x = truth(cond, start)
+                mute -= 1
+                for s in x.no {
+                    out.push(Flow { st: s, kind: NORMAL, v: Val.Null })
+                }
+            }
+        }
+        loc = at
+        if (mute == 0 && assume == 0) {
+            if (marks.measure != null) {
+                if (!measured) {
+                    fail("the value of `decreases` may not get smaller in this loop", "it must get smaller with every pass, and must not be below 0 while the loop runs", st)
+                }
+            } else {
+                var any = false
+                for f in fits {
+                    any = any || f
+                }
+                if (!any) {
+                    fail("cannot tell whether this loop ends", "add `decreases(size)` at the start of its body, with a number that gets smaller with every pass and is not below 0", st)
+                }
+            }
+        }
+        return out
+    }
+
+    fun nameOfSlot(slot: int): string {
+        return "v${slot}"
+    }
+
+    /** The states at the start of a pass: anything that the guesses and the invariants allow. */
+    fun headStates(head: State, marks: Marks, guesses: [Guess]): [State] {
+        var s = fork(head)
+        for g in guesses {
+            var f = guessed(g, s)
+            if (f != null) {
+                addFact(s, f)
+            }
+        }
+        var live = [s]
+        assume += 1
+        for r in marks.rules {
+            [State] then = []
+            for x in live {
+                then = joined(then, backFrom(truth(r, atHead(x, marks)).yes, x))
+            }
+            live = then
+        }
+        assume -= 1
+        return live
+    }
+
+    /** Runs the condition, body and step once. `NORMAL` results are ready for the next pass. */
+    fun onePass(cond: HExpr?, body: [HStmt], step: [HStmt], heads: [State]): [Flow] {
+        [Flow] out = []
+        for h in heads {
+            var live = [h]
+            if (cond != null) {
+                live = truth(cond, h).yes
+            }
+            for s in live {
+                for f in block(body, s) {
+                    if (f.kind == NORMAL || f.kind == CONTINUE) {
+                        for g in block(step, f.st) {
+                            out.push(g)
+                        }
+                    } else {
+                        out.push(f)
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    /** Rules that often hold in loops: a variable only grows or only shrinks, two move together, and the condition is not passed by more than a step. */
+    fun guessRules(terms: [Term], ends: [Guess], st: State): [Guess] {
+        [Guess] out = []
+        for i in 0..len(terms) {
+            var v = termValue(terms[i], st)
+            if (v == null) {
+                continue
+            }
+            out.push(Guess { op: 0, a: terms[i], b: null, minus: false, value: v, left: null, right: null, slack: 0 })
+            out.push(Guess { op: 1, a: terms[i], b: null, minus: false, value: v, left: null, right: null, slack: 0 })
+            if (len(terms) > 5) {
+                continue
+            }
+            for j in i + 1..len(terms) {
+                var w = termValue(terms[j], st)
+                if (w != null) {
+                    for op in 0..2 {
+                        out.push(Guess { op: op, a: terms[i], b: terms[j], minus: true, value: psub(v, w), left: null, right: null, slack: 0 })
+                        out.push(Guess { op: op, a: terms[i], b: terms[j], minus: false, value: padd(v, w), left: null, right: null, slack: 0 })
+                    }
+                }
+            }
+        }
+        for e in ends {
+            var f = guessed(e, st)
+            if (f != null && entails(st, f)) {
+                out.push(e)
+            }
+        }
+        return out
+    }
+
+    fun measureShrinks(m: HExpr, marks: Marks, before: State, after: State): bool {
+        mute += 1
+        var a = eval(m, atHead(before, marks))
+        var b = eval(m, atHead(after, marks))
+        mute -= 1
+        if (len(a) == 0 || len(b) == 0) {
+            return false
+        }
+        for x in a {
+            for y in b {
+                if (!sizeDown(x.v, y.v, y.st)) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    fun sizeDown(a: Val, b: Val, st: State): bool {
+        return a is Val.Num && b is Val.Num && entails(st, factGe(a.p, pint(0))) && entails(st, factGt(a.p, b.p))
+    }
+
+    /** Whether size `i` gets smaller in a pass: one of the variables, or the room left until the condition ends the loop. */
+    fun loopShrinks(i: int, terms: [Term], ends: [Guess], before: State, after: State): bool {
+        if (i < len(terms)) {
+            var a = termValue(terms[i], before)
+            var b = termValue(terms[i], after)
+            return a != null && b != null && sizeDown(Val.Num(a), Val.Num(b), after)
+        }
+        var e = ends[i - len(terms)]
+        var l = e.left
+        var r = e.right
+        if (l == null || r == null) {
+            return false
+        }
+        var la = plain(l, before)
+        var ra = plain(r, before)
+        var lb = plain(l, after)
+        var rb = plain(r, after)
+        if (la == null || ra == null || lb == null || rb == null) {
+            return false
+        }
+        return sizeDown(Val.Num(psub(ra, la)), Val.Num(psub(rb, lb)), after)
+    }
+}
+
+/** Runtime functions whose last argument is a source location. */
+const LOCATED = ["NumFit", "NumConv", "UAdd", "USub", "UMul", "UDiv", "UMod", "ArrGet", "ArrPop", "Unwrap", "ValueGet", "ValueSet", "ShiftCheck", "Panic", "Assert", "ErrReturn", "ExcThrow", "IPow"]

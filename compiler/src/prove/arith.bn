@@ -1,0 +1,1285 @@
+import "big.bn"
+
+/** A sum of products of variables with integer coefficients. `monos` are ids from `Arith`, in order; id 0 is the constant 1. */
+pub def type Poly {
+    [int] monos
+    [Big] coefs
+}
+
+/** What a fact says about its polynomial: at least zero, zero, or not zero. */
+pub const GE = 0
+pub const EQ = 1
+pub const NE = 2
+
+pub def type Claim {
+    int op
+    Poly p
+}
+
+/** The answers of `Arith.solve`: no values satisfy the facts, the model does, or it could not tell. */
+pub const UNSAT = 0
+pub const SAT = 1
+pub const UNKNOWN = 2
+
+pub fun pconst(v: Big): Poly {
+    if (isZero(v)) {
+        return Poly { monos: [], coefs: [] }
+    }
+    return Poly { monos: [0], coefs: [v] }
+}
+
+pub fun pint(v: int): Poly {
+    return pconst(big(v))
+}
+
+/** The value of a polynomial without variables, or null. */
+pub fun constOf(p: Poly): Big? {
+    if (len(p.monos) == 0) {
+        return ZERO
+    }
+    if (len(p.monos) == 1 && p.monos[0] == 0) {
+        return p.coefs[0]
+    }
+    return null
+}
+
+/** `a + k * b`. */
+pub fun pcombine(a: Poly, k: Big, b: Poly): Poly {
+    [int] ms = []
+    [Big] cs = []
+    var i = 0
+    var j = 0
+    while (i < len(a.monos) || j < len(b.monos)) {
+        if (j >= len(b.monos) || (i < len(a.monos) && a.monos[i] < b.monos[j])) {
+            ms.push(a.monos[i])
+            cs.push(a.coefs[i])
+            i += 1
+        } else if (i >= len(a.monos) || b.monos[j] < a.monos[i]) {
+            var c = bmul(k, b.coefs[j])
+            if (!isZero(c)) {
+                ms.push(b.monos[j])
+                cs.push(c)
+            }
+            j += 1
+        } else {
+            var c = badd(a.coefs[i], bmul(k, b.coefs[j]))
+            if (!isZero(c)) {
+                ms.push(a.monos[i])
+                cs.push(c)
+            }
+            i += 1
+            j += 1
+        }
+    }
+    return Poly { monos: ms, coefs: cs }
+}
+
+pub fun padd(a: Poly, b: Poly): Poly {
+    return pcombine(a, ONE, b)
+}
+
+pub fun psub(a: Poly, b: Poly): Poly {
+    return pcombine(a, MINUS_ONE, b)
+}
+
+pub fun pneg(a: Poly): Poly {
+    return pcombine(pconst(ZERO), MINUS_ONE, a)
+}
+
+pub fun pscale(a: Poly, k: Big): Poly {
+    return pcombine(pconst(ZERO), k, a)
+}
+
+pub fun sameP(a: Poly, b: Poly): bool {
+    if (len(a.monos) != len(b.monos)) {
+        return false
+    }
+    for i in 0..len(a.monos) {
+        if (a.monos[i] != b.monos[i] || !beq(a.coefs[i], b.coefs[i])) {
+            return false
+        }
+    }
+    return true
+}
+
+/** `a >= b`, `a > b`, `a == b` and `a != b` as facts. */
+pub fun factGe(a: Poly, b: Poly): Claim {
+    return Claim { op: GE, p: psub(a, b) }
+}
+
+pub fun factGt(a: Poly, b: Poly): Claim {
+    return Claim { op: GE, p: padd(psub(a, b), pint(-1)) }
+}
+
+pub fun factEq(a: Poly, b: Poly): Claim {
+    return Claim { op: EQ, p: psub(a, b) }
+}
+
+pub fun factNe(a: Poly, b: Poly): Claim {
+    return Claim { op: NE, p: psub(a, b) }
+}
+
+/** The fact that holds exactly when `f` does not. */
+pub fun negated(f: Claim): Claim {
+    if (f.op == GE) {
+        return Claim { op: GE, p: padd(pneg(f.p), pint(-1)) }
+    }
+    return Claim { op: 3 - f.op, p: f.p }
+}
+
+/** Whether a fact without variables holds: 1 yes, 0 no, -1 when it has variables. */
+pub fun decided(f: Claim): int {
+    var c = constOf(f.p)
+    if (c == null) {
+        return -1
+    }
+    var s = bsign(c)
+    if ((f.op == GE && s >= 0) || (f.op == EQ && s == 0) || (f.op == NE && s != 0)) {
+        return 1
+    }
+    return 0
+}
+
+pub def type Answer {
+    int status
+    [Big] model
+}
+
+def type Subst {
+    int v
+    Poly value
+}
+
+/** The variables of a proof and the products of them that occur, and the solver for facts about them. */
+pub def struct Arith() {
+    [[int]] vars = [[]]
+    {string: int} ids = {}
+    [Big?] low = []
+    [Big?] high = []
+    [string] names = []
+    /** The product that is just a variable, for each variable, and the products of two products. */
+    [int] single = []
+    {int: int} times = {}
+    /** How much work all calls of `solve` did together, and how much one may do before it answers `UNKNOWN`. */
+    int effort = 0
+    int most = 300000
+
+    /** A new variable for an integer from `lo` to `hi`. */
+    fun newVar(name: string, lo: Big?, hi: Big?): Poly {
+        low.push(lo)
+        high.push(hi)
+        names.push(name)
+        var v = len(low) - 1
+        vars.push([v])
+        single.push(len(vars) - 1)
+        return Poly { monos: [single[v]], coefs: [ONE] }
+    }
+
+    fun mono(vs: [int]): int {
+        if (len(vs) == 1) {
+            return single[vs[0]]
+        }
+        var key = join(vs, "*")
+        var hit = ids[key]
+        if (hit != null) {
+            return hit
+        }
+        vars.push(vs)
+        ids[key] = len(vars) - 1
+        return len(vars) - 1
+    }
+
+    fun monoMul(a: int, b: int): int {
+        if (a == 0) {
+            return b
+        }
+        if (b == 0) {
+            return a
+        }
+        var key = a * 4294967296 + b
+        var hit = times[key]
+        if (hit != null) {
+            return hit
+        }
+        var x = vars[a]
+        var y = vars[b]
+        [int] out = []
+        var i = 0
+        var j = 0
+        while (i < len(x) || j < len(y)) {
+            if (j >= len(y) || (i < len(x) && x[i] <= y[j])) {
+                out.push(x[i])
+                i += 1
+            } else {
+                out.push(y[j])
+                j += 1
+            }
+        }
+        var m = mono(out)
+        times[key] = m
+        return m
+    }
+
+    /** `p` times the single term `k * m`. */
+    fun timesTerm(p: Poly, m: int, k: Big): Poly {
+        if (m == 0) {
+            return pscale(p, k)
+        }
+        var out = pconst(ZERO)
+        for i in 0..len(p.monos) {
+            out = padd(out, Poly { monos: [monoMul(p.monos[i], m)], coefs: [bmul(p.coefs[i], k)] })
+        }
+        return out
+    }
+
+    fun pmul(a: Poly, b: Poly): Poly {
+        var out = pconst(ZERO)
+        for i in 0..len(b.monos) {
+            out = padd(out, timesTerm(a, b.monos[i], b.coefs[i]))
+        }
+        return out
+    }
+
+    fun text(p: Poly): string {
+        if (len(p.monos) == 0) {
+            return "0"
+        }
+        var out = ""
+        var i = len(p.monos) - 1
+        while (i >= 0) {
+            var c = p.coefs[i]
+            if (out != "") {
+                if (bsign(c) < 0) {
+                    out += " - "
+                    c = bneg(c)
+                } else {
+                    out += " + "
+                }
+            }
+            [string] parts = []
+            for v in vars[p.monos[i]] {
+                parts.push(names[v])
+            }
+            if (len(parts) == 0) {
+                out += bigText(c)
+            } else if (isOne(c)) {
+                out += join(parts, " * ")
+            } else {
+                out += bigText(c) + " * " + join(parts, " * ")
+            }
+            i -= 1
+        }
+        return out
+    }
+
+    fun uses(p: Poly, v: int): bool {
+        for m in p.monos {
+            if (contains(vars[m], v)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /** `p` with variable `v` replaced by `value`. */
+    fun replaceIn(p: Poly, v: int, value: Poly): Poly {
+        if (!uses(p, v)) {
+            return p
+        }
+        effort += len(p.monos) * (2 + len(value.monos))
+        var out = pconst(ZERO)
+        for i in 0..len(p.monos) {
+            [int] rest = []
+            var times = 0
+            for x in vars[p.monos[i]] {
+                if (x == v) {
+                    times += 1
+                } else {
+                    rest.push(x)
+                }
+            }
+            var m = 0
+            if (len(rest) > 0) {
+                m = mono(rest)
+            }
+            var term = Poly { monos: [m], coefs: [p.coefs[i]] }
+            for _ in 0..times {
+                term = pmul(term, value)
+            }
+            out = padd(out, term)
+        }
+        return out
+    }
+
+    /** The product `m` without one factor `v`, or -1 when it has none. */
+    fun without(m: int, v: int): int {
+        [int] rest = []
+        var found = false
+        for x in vars[m] {
+            if (x == v && !found) {
+                found = true
+            } else {
+                rest.push(x)
+            }
+        }
+        if (!found) {
+            return -1
+        }
+        if (len(rest) == 0) {
+            return 0
+        }
+        return mono(rest)
+    }
+
+    /** `p` with variables replaced by what the equations among `facts` say they are; `keep` stays. */
+    fun rewritten(p: Poly, facts: [Claim], keep: int): Poly {
+        [Poly] eqs = []
+        for f in facts {
+            if (f.op == EQ) {
+                eqs.push(f.p)
+            }
+        }
+        var out = p
+        for _ in 0..40 {
+            var at = -1
+            var v = 0
+            var coef = ONE
+            for i in 0..len(eqs) {
+                if (at >= 0 && len(eqs[i].monos) >= len(eqs[at].monos)) {
+                    continue
+                }
+                for j in 0..len(eqs[i].monos) {
+                    var vs = vars[eqs[i].monos[j]]
+                    if (len(vs) == 1 && vs[0] != keep && isOne(babs(eqs[i].coefs[j])) && occurrences(eqs[i], vs[0]) == 1 && uses(out, vs[0])) {
+                        at = i
+                        v = vs[0]
+                        coef = eqs[i].coefs[j]
+                        break
+                    }
+                }
+            }
+            if (at < 0) {
+                break
+            }
+            var value = pscale(psub(eqs[at], Poly { monos: [mono([v])], coefs: [coef] }), bneg(coef))
+            out = replaceIn(out, v, value)
+            [Poly] rest = []
+            for i in 0..len(eqs) {
+                if (i != at) {
+                    rest.push(replaceIn(eqs[i], v, value))
+                }
+            }
+            eqs = rest
+        }
+        return out
+    }
+
+    /** `f` divided by what its coefficients have in common, with the constant rounded to what integers allow; null when no integers satisfy it. */
+    fun tidy(f: Claim): Claim? {
+        var g = ZERO
+        for i in 0..len(f.p.monos) {
+            if (f.p.monos[i] != 0) {
+                g = bgcd(g, f.p.coefs[i])
+            }
+        }
+        if (isZero(g) || isOne(g)) {
+            return f
+        }
+        [int] ms = []
+        [Big] cs = []
+        for i in 0..len(f.p.monos) {
+            var c = f.p.coefs[i]
+            if (f.p.monos[i] == 0 && !isZero(brem(c, g))) {
+                if (f.op == EQ) {
+                    return null
+                }
+                if (f.op == NE) {
+                    return Claim { op: GE, p: pint(0) }
+                }
+            }
+            c = bfloor(c, g)
+            if (!isZero(c)) {
+                ms.push(f.p.monos[i])
+                cs.push(c)
+            }
+        }
+        return Claim { op: f.op, p: Poly { monos: ms, coefs: cs } }
+    }
+
+    /**
+     * Looks for integers that satisfy all `facts`. `UNSAT` is a proof that there are none. `budget` limits how many
+     * cases it tries; `deep` also multiplies facts with each other, which products of variables need.
+     */
+    fun solve(facts: [Claim], budget: int, deep: bool): Answer {
+        effort += 20
+        [Claim] work = []
+        for f in facts {
+            work.push(f)
+        }
+        [Subst] done = []
+        while (true) {
+            [Claim] next = []
+            var pick = -1
+            var pickVar = 0
+            var pickCoef = ONE
+            effort += 2 * len(work)
+            for f0 in work {
+                var f = tidy(f0)
+                if (f == null) {
+                    return Answer { status: UNSAT, model: [] }
+                }
+                var d = decided(f)
+                if (d == 0) {
+                    return Answer { status: UNSAT, model: [] }
+                }
+                if (d == 1) {
+                    continue
+                }
+                if (f.op == EQ && (pick < 0 || len(f.p.monos) < len(next[pick].p.monos))) {
+                    var i = len(f.p.monos) - 1
+                    while (i >= 0) {
+                        var vs = vars[f.p.monos[i]]
+                        if (len(vs) == 1 && isOne(babs(f.p.coefs[i])) && occurrences(f.p, vs[0]) == 1) {
+                            pick = len(next)
+                            pickVar = vs[0]
+                            pickCoef = f.p.coefs[i]
+                            break
+                        }
+                        i -= 1
+                    }
+                }
+                next.push(f)
+            }
+            if (pick < 0) {
+                work = next
+                break
+            }
+            var v = Poly { monos: [mono([pickVar])], coefs: [pickCoef] }
+            var value = pscale(psub(next[pick].p, v), bneg(pickCoef))
+            done.push(Subst { v: pickVar, value: value })
+            work = []
+            for i in 0..len(next) {
+                if (i != pick) {
+                    work.push(Claim { op: next[i].op, p: replaceIn(next[i].p, pickVar, value) })
+                }
+            }
+            var lo = low[pickVar]
+            if (lo != null) {
+                work.push(factGe(value, pconst(lo)))
+            }
+            var hi = high[pickVar]
+            if (hi != null) {
+                work.push(factGe(pconst(hi), value))
+            }
+        }
+        var s = new Simplex(self, budget)
+        var status = s.run(work, deep)
+        if (status != SAT) {
+            return Answer { status: status, model: [] }
+        }
+        [Big] model = []
+        for v in 0..len(low) {
+            model.push(s.valueOf(v))
+        }
+        var k = len(done) - 1
+        while (k >= 0) {
+            model[done[k].v] = evaluate(done[k].value, model)
+            k -= 1
+        }
+        return Answer { status: SAT, model: model }
+    }
+
+    fun occurrences(p: Poly, v: int): int {
+        var n = 0
+        for m in p.monos {
+            if (contains(vars[m], v)) {
+                n += 1
+            }
+        }
+        return n
+    }
+
+    fun evaluate(p: Poly, model: [Big]): Big {
+        var out = ZERO
+        for i in 0..len(p.monos) {
+            var t = p.coefs[i]
+            for v in vars[p.monos[i]] {
+                t = bmul(t, model[v])
+            }
+            out = badd(out, t)
+        }
+        return out
+    }
+}
+
+/** A product of variables `m` and the two parts it is made of, as columns of the tableau. */
+def type Product {
+    int m
+    int x
+    int y
+}
+
+def type Unequal {
+    int col
+    Big value
+}
+
+/** A linear sum over columns, which a slack column stands for. */
+def type Sum {
+    int col
+    [int] cols
+    [Big] coefs
+}
+
+/** The simplex tableau for one call of `Arith.solve`: the products of variables are its columns, and every longer sum gets a slack column. */
+def struct Simplex(arith: Arith, budget: int) {
+    int stop = arith.effort + arith.most
+    [Big?] lower = []
+    [Big?] upper = []
+    [Rat] value = []
+    [int] rowOf = []
+    [[Rat]] rows = []
+    [int] basic = []
+    {int: int} colOf = {}
+    [int] monoOf = []
+    [Sum] sums = []
+    {string: int} sumIds = {}
+    [Product] products = []
+    [Unequal] unequal = []
+
+    fun column(): int {
+        lower.push(null)
+        upper.push(null)
+        value.push(R0)
+        rowOf.push(-1)
+        monoOf.push(-1)
+        for r in rows {
+            r.push(R0)
+        }
+        return len(value) - 1
+    }
+
+    /** The column of a product of variables, with the columns of its parts. */
+    fun atom(m: int): int {
+        var hit = colOf[m]
+        if (hit != null) {
+            return hit
+        }
+        var c = column()
+        colOf[m] = c
+        monoOf[c] = m
+        var vs = arith.vars[m]
+        if (len(vs) == 1) {
+            var lo = arith.low[vs[0]]
+            lower[c] = lo
+            upper[c] = arith.high[vs[0]]
+        } else {
+            var x = atom(arith.mono([vs[0]]))
+            var y = atom(arith.mono(slice(vs, 1, len(vs))))
+            products.push(Product { m: c, x: x, y: y })
+            if (len(vs) == 2 && vs[0] == vs[1]) {
+                lower[c] = ZERO
+            }
+        }
+        return c
+    }
+
+    fun valueOf(v: int): Big {
+        var c = colOf[arith.single[v]]
+        if (c != null) {
+            return value[c].n
+        }
+        var lo = arith.low[v]
+        var hi = arith.high[v]
+        if (lo != null && bsign(lo) > 0) {
+            return lo
+        }
+        if (hi != null && bsign(hi) < 0) {
+            return hi
+        }
+        return ZERO
+    }
+
+    /** The column whose value is the sum `cols * coefs`. */
+    fun sumColumn(cols: [int], coefs: [Big]): int {
+        if (len(cols) == 1 && isOne(coefs[0])) {
+            return cols[0]
+        }
+        var key = ""
+        for i in 0..len(cols) {
+            key += "${cols[i]}:${bigText(coefs[i])} "
+        }
+        var hit = sumIds[key]
+        if (hit != null) {
+            return hit
+        }
+        var c = column()
+        [Rat] row = []
+        for _ in 0..len(value) {
+            row.push(R0)
+        }
+        var total = R0
+        for i in 0..len(cols) {
+            var k = rat(coefs[i])
+            total = radd(total, rmul(k, value[cols[i]]))
+            var r = rowOf[cols[i]]
+            if (r < 0) {
+                row[cols[i]] = radd(row[cols[i]], k)
+            } else {
+                var from = rows[r]
+                for j in 0..len(from) {
+                    if (rsign(from[j]) != 0) {
+                        row[j] = radd(row[j], rmul(k, from[j]))
+                    }
+                }
+            }
+        }
+        rowOf[c] = len(rows)
+        rows.push(row)
+        basic.push(c)
+        value[c] = total
+        sums.push(Sum { col: c, cols: cols, coefs: coefs })
+        sumIds[key] = c
+        return c
+    }
+
+    /** Adds `f`; false when it contradicts a bound already known. */
+    fun assertFact(f: Claim): bool {
+        var k = ZERO
+        [int] cols = []
+        [Big] coefs = []
+        for i in 0..len(f.p.monos) {
+            if (f.p.monos[i] == 0) {
+                k = f.p.coefs[i]
+            } else {
+                cols.push(atom(f.p.monos[i]))
+                coefs.push(f.p.coefs[i])
+            }
+        }
+        if (len(cols) == 0) {
+            return decided(f) == 1
+        }
+        var flip = bsign(coefs[0]) < 0
+        if (flip) {
+            for i in 0..len(coefs) {
+                coefs[i] = bneg(coefs[i])
+            }
+            k = bneg(k)
+        }
+        var g = ZERO
+        for c in coefs {
+            g = bgcd(g, c)
+        }
+        var whole = isZero(brem(k, g))
+        for i in 0..len(coefs) {
+            coefs[i] = bquot(coefs[i], g)
+        }
+        var col = sumColumn(cols, coefs)
+        if (f.op == NE) {
+            if (whole) {
+                unequal.push(Unequal { col: col, value: bneg(bquot(k, g)) })
+            }
+            return true
+        }
+        if (f.op == EQ) {
+            if (!whole) {
+                return false
+            }
+            var v = bneg(bquot(k, g))
+            return raise(col, v) && reduce(col, v)
+        }
+        if (flip) {
+            return reduce(col, bfloor(bneg(k), g))
+        }
+        return raise(col, bneg(bfloor(k, g)))
+    }
+
+    /** Sets the lower bound of a column if `v` is higher; false when it passes the upper bound. */
+    fun raise(col: int, v: Big): bool {
+        var lo = lower[col]
+        if (lo == null || bcmp(v, lo) > 0) {
+            lower[col] = v
+        }
+        var hi = upper[col]
+        return hi == null || bcmp(v, hi) <= 0
+    }
+
+    fun reduce(col: int, v: Big): bool {
+        var hi = upper[col]
+        if (hi == null || bcmp(v, hi) < 0) {
+            upper[col] = v
+        }
+        var lo = lower[col]
+        return lo == null || bcmp(v, lo) >= 0
+    }
+
+    fun run(facts: [Claim], deep: bool): int {
+        for f in facts {
+            if (!assertFact(f)) {
+                return UNSAT
+            }
+        }
+        real = len(products)
+        if (deep && real > 0 && !multiply(facts)) {
+            return UNSAT
+        }
+        return search()
+    }
+
+    /**
+     * Products of two facts are facts too: from `a >= 0` and `b >= 0` follows `a * b >= 0`. Only those that are about
+     * products already in the problem are added.
+     */
+    fun multiply(facts: [Claim]): bool {
+        [Poly] ge = []
+        [Poly] eq = []
+        {int: bool} inProduct = {}
+        for p in products {
+            for v in arith.vars[monoOf[p.m]] {
+                inProduct[v] = true
+            }
+        }
+        for f in facts {
+            var near = false
+            for m in f.p.monos {
+                for v in arith.vars[m] {
+                    if (has(inProduct, v)) {
+                        near = true
+                    }
+                }
+            }
+            if (near && len(f.p.monos) <= 8) {
+                if (f.op == GE && len(ge) < 24) {
+                    ge.push(f.p)
+                } else if (f.op == EQ && len(eq) < 12) {
+                    eq.push(f.p)
+                }
+            }
+        }
+        for v in keys(inProduct) {
+            var x = Poly { monos: [arith.mono([v])], coefs: [ONE] }
+            var lo = arith.low[v]
+            if (lo != null && len(ge) < 32) {
+                ge.push(psub(x, pconst(lo)))
+            }
+            var hi = arith.high[v]
+            if (hi != null && len(ge) < 32) {
+                ge.push(psub(pconst(hi), x))
+            }
+        }
+        for i in 0..len(ge) {
+            for j in i..len(ge) {
+                if (!addKnown(Claim { op: GE, p: arith.pmul(ge[i], ge[j]) })) {
+                    return false
+                }
+            }
+        }
+        for i in 0..real {
+            var vs = arith.vars[monoOf[products[i].m]]
+            if (len(vs) == 2 && vs[0] != vs[1]) {
+                var x = Poly { monos: [arith.mono([vs[0]])], coefs: [ONE] }
+                var y = Poly { monos: [arith.mono([vs[1]])], coefs: [ONE] }
+                for d in [psub(x, y), padd(x, y)] {
+                    if (!addKnown(Claim { op: GE, p: arith.pmul(d, d) })) {
+                        return false
+                    }
+                }
+            }
+        }
+        for e in eq {
+            for v in keys(inProduct) {
+                if (!addKnown(Claim { op: EQ, p: arith.timesTerm(e, arith.mono([v]), ONE) })) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    /** Adds a fact about products. Products of two variables that no fact is about yet may appear in it, up to a limit. */
+    fun addKnown(f: Claim): bool {
+        var extra = 0
+        for m in f.p.monos {
+            if (m != 0 && !has(colOf, m)) {
+                if (len(arith.vars[m]) > 2) {
+                    return true
+                }
+                extra += 1
+            }
+        }
+        if (extra > 1 || helpers + extra > 12) {
+            return true
+        }
+        helpers += extra
+        return assertFact(f)
+    }
+
+    int helpers = 0
+    /** How many products the facts themselves are about; the rest only help to find contradictions. */
+    int real = 0
+
+    /** Works out tighter bounds from the sums and products; false when a column has none left. */
+    fun tighten(): bool {
+        for _ in 0..4 {
+            var before = changes
+            for s in sums {
+                if (!tightenSum(s)) {
+                    return false
+                }
+            }
+            for p in products {
+                if (!tightenProduct(p)) {
+                    return false
+                }
+            }
+            if (changes == before) {
+                break
+            }
+        }
+        return true
+    }
+
+    int changes = 0
+
+    fun narrowLow(col: int, v: Big): bool {
+        var lo = lower[col]
+        if (lo == null || bcmp(v, lo) > 0) {
+            changes += 1
+            return raise(col, v)
+        }
+        return true
+    }
+
+    fun narrowHigh(col: int, v: Big): bool {
+        var hi = upper[col]
+        if (hi == null || bcmp(v, hi) < 0) {
+            changes += 1
+            return reduce(col, v)
+        }
+        return true
+    }
+
+    /** The smallest (`top` false) or largest value of `k * column`, or null when it has no limit. */
+    fun extreme(col: int, k: Big, top: bool): Big? {
+        var b = lower[col]
+        if ((bsign(k) > 0) == top) {
+            b = upper[col]
+        }
+        if (b == null) {
+            return null
+        }
+        return bmul(k, b)
+    }
+
+    fun tightenSum(s: Sum): bool {
+        arith.effort += 4 * len(s.cols)
+        for top in [false, true] {
+            var total = ZERO
+            var open = 0
+            var openAt = -1
+            for i in 0..len(s.cols) {
+                var e = extreme(s.cols[i], s.coefs[i], top)
+                if (e == null) {
+                    open += 1
+                    openAt = i
+                } else {
+                    total = badd(total, e)
+                }
+            }
+            if (open == 0) {
+                if (top) {
+                    if (!narrowHigh(s.col, total)) {
+                        return false
+                    }
+                } else if (!narrowLow(s.col, total)) {
+                    return false
+                }
+            }
+            if (open > 1) {
+                continue
+            }
+            var limit = upper[s.col]
+            if (top) {
+                limit = lower[s.col]
+            }
+            if (limit == null) {
+                continue
+            }
+            for i in 0..len(s.cols) {
+                if (open == 1 && i != openAt) {
+                    continue
+                }
+                var others = total
+                if (open == 0) {
+                    var own = extreme(s.cols[i], s.coefs[i], top)
+                    if (own == null) {
+                        continue
+                    }
+                    others = bsub(total, own)
+                }
+                var room = bsub(limit, others)
+                var k = s.coefs[i]
+                if (bsign(k) < 0) {
+                    k = bneg(k)
+                    room = bneg(room)
+                }
+                var ok = true
+                if ((bsign(s.coefs[i]) > 0) != top) {
+                    ok = narrowHigh(s.cols[i], bfloor(room, k))
+                } else {
+                    ok = narrowLow(s.cols[i], bneg(bfloor(bneg(room), k)))
+                }
+                if (!ok) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    fun tightenProduct(p: Product): bool {
+        var xl = lower[p.x]
+        var xh = upper[p.x]
+        var yl = lower[p.y]
+        var yh = upper[p.y]
+        if (xl != null && xh != null && yl != null && yh != null) {
+            var lo = bmul(xl, yl)
+            var hi = lo
+            for c in [bmul(xl, yh), bmul(xh, yl), bmul(xh, yh)] {
+                if (bcmp(c, lo) < 0) {
+                    lo = c
+                }
+                if (bcmp(c, hi) > 0) {
+                    hi = c
+                }
+            }
+            if (!narrowLow(p.m, lo) || !narrowHigh(p.m, hi)) {
+                return false
+            }
+        }
+        if (xl != null && yl != null && bsign(xl) >= 0 && bsign(yl) >= 0) {
+            if (!narrowLow(p.m, bmul(xl, yl))) {
+                return false
+            }
+            var mh = upper[p.m]
+            if (mh != null) {
+                if (bsign(yl) > 0 && !narrowHigh(p.x, bfloor(mh, yl))) {
+                    return false
+                }
+                if (bsign(xl) > 0 && !narrowHigh(p.y, bfloor(mh, xl))) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    /** Moves the values of the columns within their bounds: `SAT` when they fit, `UNSAT` when they cannot, `UNKNOWN` when it takes too long. */
+    fun fit(): int {
+        for c in 0..len(value) {
+            if (rowOf[c] < 0) {
+                var lo = lower[c]
+                var hi = upper[c]
+                if (lo != null && rcmp(value[c], rat(lo)) < 0) {
+                    shift(c, rat(lo))
+                } else if (hi != null && rcmp(value[c], rat(hi)) > 0) {
+                    shift(c, rat(hi))
+                }
+            }
+        }
+        while (arith.effort <= stop) {
+            arith.effort += len(rows) + len(value)
+            var bad = -1
+            var goal = ZERO
+            var up = false
+            for r in 0..len(rows) {
+                var b = basic[r]
+                if (bad >= 0 && b > basic[bad]) {
+                    continue
+                }
+                var lo = lower[b]
+                var hi = upper[b]
+                if (lo != null && rcmp(value[b], rat(lo)) < 0) {
+                    bad = r
+                    goal = lo
+                    up = true
+                } else if (hi != null && rcmp(value[b], rat(hi)) > 0) {
+                    bad = r
+                    goal = hi
+                    up = false
+                }
+            }
+            if (bad < 0) {
+                return SAT
+            }
+            var row = rows[bad]
+            var with = -1
+            for c in 0..len(row) {
+                var s = rsign(row[c])
+                if (s == 0 || rowOf[c] >= 0) {
+                    continue
+                }
+                if ((s > 0) == up) {
+                    var hi = upper[c]
+                    if (hi == null || rcmp(value[c], rat(hi)) < 0) {
+                        with = c
+                        break
+                    }
+                } else {
+                    var lo = lower[c]
+                    if (lo == null || rcmp(value[c], rat(lo)) > 0) {
+                        with = c
+                        break
+                    }
+                }
+            }
+            if (with < 0) {
+                return UNSAT
+            }
+            var move = rdiv(rsub(rat(goal), value[basic[bad]]), row[with])
+            shift(with, radd(value[with], move))
+            pivot(bad, with)
+        }
+        return UNKNOWN
+    }
+
+    /** Gives column `c`, which has no row, the value `to`, and updates the columns that depend on it. */
+    fun shift(c: int, to: Rat) {
+        var by = rsub(to, value[c])
+        value[c] = to
+        for r in 0..len(rows) {
+            if (rsign(rows[r][c]) != 0) {
+                value[basic[r]] = radd(value[basic[r]], rmul(rows[r][c], by))
+            }
+        }
+    }
+
+    /** Solves row `r` for column `c`, so `c` gets the row and the row's column becomes free. */
+    fun pivot(r: int, c: int) {
+        var old = basic[r]
+        var row = rows[r]
+        var inv = rdiv(R1, row[c])
+        var minus = rsub(R0, inv)
+        for j in 0..len(row) {
+            if (j != c && rsign(row[j]) != 0) {
+                row[j] = rmul(row[j], minus)
+            }
+        }
+        row[c] = R0
+        row[old] = inv
+        basic[r] = c
+        rowOf[c] = r
+        rowOf[old] = -1
+        for i in 0..len(rows) {
+            if (i == r) {
+                continue
+            }
+            var other = rows[i]
+            var k = other[c]
+            if (rsign(k) == 0) {
+                continue
+            }
+            other[c] = R0
+            arith.effort += len(row)
+            for j in 0..len(row) {
+                if (rsign(row[j]) != 0) {
+                    other[j] = radd(other[j], rmul(k, row[j]))
+                }
+            }
+        }
+    }
+
+    /** Whether a column has a lower bound above its upper bound. */
+    fun crossed(): bool {
+        for c in 0..len(lower) {
+            var lo = lower[c]
+            var hi = upper[c]
+            if (lo != null && hi != null && bcmp(lo, hi) > 0) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /** Tries both halves of a case split on column `c`: at most `at`, or more. */
+    fun split(c: int, at: Big): int {
+        var lo = copy(lower)
+        var hi = copy(upper)
+        var first = UNSAT
+        if (reduce(c, at)) {
+            first = search()
+        }
+        if (first != UNSAT) {
+            return first
+        }
+        for i in 0..len(lower) {
+            if (i < len(lo)) {
+                lower[i] = lo[i]
+                upper[i] = hi[i]
+            } else {
+                lower[i] = null
+                upper[i] = null
+            }
+        }
+        if (raise(c, badd(at, ONE))) {
+            return search()
+        }
+        return UNSAT
+    }
+
+    fun search(): int {
+        while (true) {
+            budget -= 1
+            if (budget < 0 || arith.effort > stop) {
+                return UNKNOWN
+            }
+            if (!tighten() || crossed()) {
+                return UNSAT
+            }
+            var s = fit()
+            if (s != SAT) {
+                return s
+            }
+            for u in unequal {
+                if (isWhole(value[u.col]) && beq(value[u.col].n, u.value)) {
+                    var lo = lower[u.col]
+                    if (lo != null && beq(lo, u.value)) {
+                        var hi = upper[u.col]
+                        if (hi != null && beq(hi, u.value)) {
+                            return UNSAT
+                        }
+                        return split(u.col, u.value)
+                    }
+                    return splitUnequal(u)
+                }
+            }
+            for c in 0..len(value) {
+                if (monoOf[c] >= 0 && !isWhole(value[c])) {
+                    return split(c, rfloor(value[c]))
+                }
+            }
+            var again = false
+            for i in 0..real {
+                var p = products[i]
+                var x = value[p.x]
+                var y = value[p.y]
+                if (rcmp(value[p.m], rmul(x, y)) == 0) {
+                    continue
+                }
+                if (addPlanes(p)) {
+                    again = true
+                    break
+                }
+                var by = p.x
+                if (fixed(p.x) || (!fixed(p.y) && narrower(p.y, p.x))) {
+                    by = p.y
+                }
+                var at = rfloor(value[by])
+                var hi = upper[by]
+                if (hi != null && beq(hi, at)) {
+                    at = bsub(at, ONE)
+                }
+                return split(by, at)
+            }
+            if (!again) {
+                return SAT
+            }
+        }
+    }
+
+    /** Both sides of a value the column must not have; the value itself is left out by the bounds on each side. */
+    fun splitUnequal(u: Unequal): int {
+        var lo = copy(lower)
+        var hi = copy(upper)
+        var first = UNSAT
+        if (reduce(u.col, bsub(u.value, ONE))) {
+            first = search()
+        }
+        if (first != UNSAT) {
+            return first
+        }
+        for i in 0..len(lower) {
+            if (i < len(lo)) {
+                lower[i] = lo[i]
+                upper[i] = hi[i]
+            } else {
+                lower[i] = null
+                upper[i] = null
+            }
+        }
+        if (raise(u.col, badd(u.value, ONE))) {
+            return search()
+        }
+        return UNSAT
+    }
+
+    fun fixed(c: int): bool {
+        var lo = lower[c]
+        var hi = upper[c]
+        return lo != null && hi != null && beq(lo, hi)
+    }
+
+    fun narrower(a: int, b: int): bool {
+        var al = lower[a]
+        var ah = upper[a]
+        var bl = lower[b]
+        var bh = upper[b]
+        if (al == null || ah == null) {
+            return false
+        }
+        if (bl == null || bh == null) {
+            return true
+        }
+        return bcmp(bsub(ah, al), bsub(bh, bl)) < 0
+    }
+
+    /**
+     * Adds the planes around the surface `m = x * y` that hold for the current bounds of `x` and `y`, such as
+     * `(x - low) * (y - low) >= 0`; false when they were all added before.
+     */
+    fun addPlanes(p: Product): bool {
+        var added = false
+        for xTop in [false, true] {
+            for yTop in [false, true] {
+                var a = lower[p.x]
+                if (xTop) {
+                    a = upper[p.x]
+                }
+                var b = lower[p.y]
+                if (yTop) {
+                    b = upper[p.y]
+                }
+                if (a == null || b == null) {
+                    continue
+                }
+                [int] cols = [p.m]
+                [Big] coefs = [ONE]
+                if (p.x == p.y) {
+                    addTerm(cols, coefs, p.x, bneg(badd(a, b)))
+                } else {
+                    addTerm(cols, coefs, p.x, bneg(b))
+                    addTerm(cols, coefs, p.y, bneg(a))
+                }
+                var c = sumColumn(cols, coefs)
+                var at = bneg(bmul(a, b))
+                var before = changes
+                if (xTop == yTop) {
+                    narrowLow(c, at)
+                } else {
+                    narrowHigh(c, at)
+                }
+                if (changes != before) {
+                    added = true
+                }
+            }
+        }
+        return added
+    }
+
+    fun addTerm(cols: [int], coefs: [Big], c: int, k: Big) {
+        if (!isZero(k)) {
+            cols.push(c)
+            coefs.push(k)
+        }
+    }
+}

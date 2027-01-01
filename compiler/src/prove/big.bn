@@ -1,0 +1,517 @@
+/**
+ * Exact integers and fractions for the prover. A wrong digit here could prove something false, so numbers never
+ * overflow: small ones are an `int`, larger ones a list of 30-bit limbs.
+ */
+pub def type Big {
+    int small
+    [int] mag
+    bool neg
+}
+
+const LIMB = 1073741824
+const SMALL_MAX = 4611686018427387903
+const [int] NO_LIMBS = []
+
+pub fun big(v: int): Big {
+    if (v > SMALL_MAX || v < -SMALL_MAX) {
+        return fromLimbs(limbsOf(v), v < 0)
+    }
+    return Big { small: v, mag: NO_LIMBS, neg: false }
+}
+
+pub const ZERO = Big { small: 0, mag: NO_LIMBS, neg: false }
+pub const ONE = Big { small: 1, mag: NO_LIMBS, neg: false }
+pub const MINUS_ONE = Big { small: -1, mag: NO_LIMBS, neg: false }
+
+fun isSmall(a: Big): bool {
+    return len(a.mag) == 0
+}
+
+/** The limbs of the absolute value of `v`, lowest first. It works on negative numbers, because the lowest `int` has no positive counterpart. */
+fun limbsOf(v: int): [int] {
+    var n = v
+    if (n > 0) {
+        n = -n
+    }
+    [int] out = []
+    while (n != 0) {
+        out.push(- (n % LIMB))
+        n = n / LIMB
+    }
+    return out
+}
+
+fun magOf(a: Big): [int] {
+    if (isSmall(a)) {
+        return limbsOf(a.small)
+    }
+    return a.mag
+}
+
+fun isNeg(a: Big): bool {
+    if (isSmall(a)) {
+        return a.small < 0
+    }
+    return a.neg
+}
+
+fun fromLimbs(m: [int], neg: bool): Big {
+    var n = len(m)
+    while (n > 0 && m[n - 1] == 0) {
+        n -= 1
+    }
+    if (n <= 2 || (n == 3 && m[2] < 4)) {
+        var v = 0
+        var i = n - 1
+        while (i >= 0) {
+            v = v * LIMB + m[i]
+            i -= 1
+        }
+        if (neg) {
+            v = -v
+        }
+        return Big { small: v, mag: NO_LIMBS, neg: false }
+    }
+    return Big { small: 0, mag: slice(m, 0, n), neg: neg }
+}
+
+fun cmpMag(a: [int], b: [int]): int {
+    if (len(a) != len(b)) {
+        return len(a) - len(b)
+    }
+    var i = len(a) - 1
+    while (i >= 0) {
+        if (a[i] != b[i]) {
+            return a[i] - b[i]
+        }
+        i -= 1
+    }
+    return 0
+}
+
+fun addMag(a: [int], b: [int]): [int] {
+    [int] out = []
+    var carry = 0
+    for i in 0..max2(len(a), len(b)) {
+        var t = carry
+        if (i < len(a)) {
+            t += a[i]
+        }
+        if (i < len(b)) {
+            t += b[i]
+        }
+        out.push(t % LIMB)
+        carry = t / LIMB
+    }
+    if (carry > 0) {
+        out.push(carry)
+    }
+    return out
+}
+
+/** `a - b` for `a >= b`. */
+fun subMag(a: [int], b: [int]): [int] {
+    [int] out = []
+    var borrow = 0
+    for i in 0..len(a) {
+        var t = a[i] - borrow
+        if (i < len(b)) {
+            t -= b[i]
+        }
+        borrow = 0
+        if (t < 0) {
+            t += LIMB
+            borrow = 1
+        }
+        out.push(t)
+    }
+    return out
+}
+
+fun max2(a: int, b: int): int {
+    if (a > b) {
+        return a
+    }
+    return b
+}
+
+pub fun bneg(a: Big): Big {
+    if (isSmall(a)) {
+        return Big { small: -a.small, mag: NO_LIMBS, neg: false }
+    }
+    return Big { small: 0, mag: a.mag, neg: !a.neg }
+}
+
+pub fun badd(a: Big, b: Big): Big {
+    if (isSmall(a) && isSmall(b)) {
+        return big(a.small + b.small)
+    }
+    var x = magOf(a)
+    var y = magOf(b)
+    if (isNeg(a) == isNeg(b)) {
+        return fromLimbs(addMag(x, y), isNeg(a))
+    }
+    if (cmpMag(x, y) >= 0) {
+        return fromLimbs(subMag(x, y), isNeg(a))
+    }
+    return fromLimbs(subMag(y, x), isNeg(b))
+}
+
+pub fun bsub(a: Big, b: Big): Big {
+    return badd(a, bneg(b))
+}
+
+pub fun bmul(a: Big, b: Big): Big {
+    if (isSmall(a) && isSmall(b)) {
+        var x = a.small
+        var y = b.small
+        if (x > -2147483648 && x < 2147483648 && y > -2147483648 && y < 2147483648) {
+            return Big { small: x * y, mag: NO_LIMBS, neg: false }
+        }
+    }
+    var x = magOf(a)
+    var y = magOf(b)
+    [int] out = []
+    for _ in 0..len(x) + len(y) {
+        out.push(0)
+    }
+    for i in 0..len(x) {
+        var carry = 0
+        for j in 0..len(y) {
+            var t = x[i] * y[j] + out[i + j] + carry
+            out[i + j] = t % LIMB
+            carry = t / LIMB
+        }
+        out[i + len(y)] = carry
+    }
+    return fromLimbs(out, isNeg(a) != isNeg(b))
+}
+
+pub fun bsign(a: Big): int {
+    if (isSmall(a)) {
+        if (a.small > 0) {
+            return 1
+        }
+        if (a.small < 0) {
+            return -1
+        }
+        return 0
+    }
+    if (a.neg) {
+        return -1
+    }
+    return 1
+}
+
+pub fun bcmp(a: Big, b: Big): int {
+    if (isSmall(a) && isSmall(b)) {
+        if (a.small < b.small) {
+            return -1
+        }
+        if (a.small > b.small) {
+            return 1
+        }
+        return 0
+    }
+    return bsign(bsub(a, b))
+}
+
+pub fun beq(a: Big, b: Big): bool {
+    return bcmp(a, b) == 0
+}
+
+pub fun isZero(a: Big): bool {
+    return isSmall(a) && a.small == 0
+}
+
+pub fun isOne(a: Big): bool {
+    return isSmall(a) && a.small == 1
+}
+
+/** The quotient and remainder of two magnitudes, by long division one bit-group at a time. */
+fun divMag(a: [int], b: [int]): [[int]] {
+    if (cmpMag(a, b) < 0) {
+        return [[], a]
+    }
+    if (len(b) == 1) {
+        [int] q = []
+        for _ in 0..len(a) {
+            q.push(0)
+        }
+        var rem = 0
+        var i = len(a) - 1
+        while (i >= 0) {
+            var t = rem * LIMB + a[i]
+            q[i] = t / b[0]
+            rem = t % b[0]
+            i -= 1
+        }
+        if (rem == 0) {
+            return [q, []]
+        }
+        return [q, [rem]]
+    }
+    var shift = 1
+    while (b[len(b) - 1] * shift < LIMB / 2) {
+        shift *= 2
+    }
+    var u = scaleMag(a, shift)
+    if (len(u) == len(a)) {
+        u.push(0)
+    }
+    var v = scaleMag(b, shift)
+    var n = len(v)
+    [int] q = []
+    for _ in 0..len(u) - n {
+        q.push(0)
+    }
+    var j = len(u) - n - 1
+    while (j >= 0) {
+        var top = u[j + n] * LIMB + u[j + n - 1]
+        var guess = top / v[n - 1]
+        var rest = top % v[n - 1]
+        while (guess >= LIMB || guess * v[n - 2] > rest * LIMB + u[j + n - 2]) {
+            guess -= 1
+            rest += v[n - 1]
+            if (rest >= LIMB) {
+                break
+            }
+        }
+        var borrow = 0
+        var carry = 0
+        for i in 0..n {
+            var p = guess * v[i] + carry
+            carry = p / LIMB
+            var t = u[i + j] - borrow - p % LIMB
+            borrow = 0
+            if (t < 0) {
+                t += LIMB
+                borrow = 1
+            }
+            u[i + j] = t
+        }
+        var last = u[j + n] - borrow - carry
+        if (last < 0) {
+            guess -= 1
+            var c = 0
+            for i in 0..n {
+                var t = u[i + j] + v[i] + c
+                u[i + j] = t % LIMB
+                c = t / LIMB
+            }
+            last += c
+        }
+        u[j + n] = last
+        q[j] = guess
+        j -= 1
+    }
+    [int] r = []
+    var carryDown = 0
+    var i = n - 1
+    while (i >= 0) {
+        var t = carryDown * LIMB + u[i]
+        r.push(t / shift)
+        carryDown = t % shift
+        i -= 1
+    }
+    reverse(r)
+    var k = len(r)
+    while (k > 0 && r[k - 1] == 0) {
+        k -= 1
+    }
+    return [q, slice(r, 0, k)]
+}
+
+fun scaleMag(a: [int], by: int): [int] {
+    [int] out = []
+    var carry = 0
+    for x in a {
+        var t = x * by + carry
+        out.push(t % LIMB)
+        carry = t / LIMB
+    }
+    if (carry > 0) {
+        out.push(carry)
+    }
+    return out
+}
+
+/** `a / b` rounded toward zero, like `/` in Burn. */
+pub fun bquot(a: Big, b: Big): Big {
+    if (isSmall(a) && isSmall(b)) {
+        return big(a.small / b.small)
+    }
+    return fromLimbs(divMag(magOf(a), magOf(b))[0], isNeg(a) != isNeg(b))
+}
+
+/** `a - b * bquot(a, b)`, like `%` in Burn. */
+pub fun brem(a: Big, b: Big): Big {
+    if (isSmall(a) && isSmall(b)) {
+        return big(a.small % b.small)
+    }
+    return fromLimbs(divMag(magOf(a), magOf(b))[1], isNeg(a))
+}
+
+/** The largest integer that is at most `a / b`, for a positive `b`. */
+pub fun bfloor(a: Big, b: Big): Big {
+    var q = bquot(a, b)
+    if (bsign(a) < 0 && !isZero(brem(a, b))) {
+        return bsub(q, ONE)
+    }
+    return q
+}
+
+pub fun babs(a: Big): Big {
+    if (bsign(a) < 0) {
+        return bneg(a)
+    }
+    return a
+}
+
+pub fun bgcd(a: Big, b: Big): Big {
+    var x = babs(a)
+    var y = babs(b)
+    while (!isZero(y)) {
+        if (isSmall(x) && isSmall(y)) {
+            var p = x.small
+            var q = y.small
+            while (q != 0) {
+                var t = p % q
+                p = q
+                q = t
+            }
+            return big(p)
+        }
+        var t = brem(x, y)
+        x = y
+        y = t
+    }
+    return x
+}
+
+/** The value as an `int`, or null when it does not fit. */
+pub fun toIntOf(a: Big): int? {
+    if (isSmall(a)) {
+        return a.small
+    }
+    if (bcmp(a, MIN_INT) < 0 || bcmp(a, MAX_INT) > 0) {
+        return null
+    }
+    var v = 0
+    var i = len(a.mag) - 1
+    while (i >= 0) {
+        v = v * LIMB - a.mag[i]
+        i -= 1
+    }
+    if (a.neg) {
+        return v
+    }
+    return -v
+}
+
+pub fun bigText(a: Big): string {
+    if (isSmall(a)) {
+        return "${a.small}"
+    }
+    var rest = babs(a)
+    var billion = big(1000000000)
+    var out = ""
+    while (!isZero(rest)) {
+        var part = "${brem(rest, billion).small}"
+        rest = bquot(rest, billion)
+        while (len(part) < 9 && !isZero(rest)) {
+            part = "0" + part
+        }
+        out = part + out
+    }
+    if (a.neg) {
+        return "-" + out
+    }
+    return out
+}
+
+/** 2 to the power of `n`. */
+pub fun bpow2(n: int): Big {
+    var out = ONE
+    var two = big(2)
+    for _ in 0..n {
+        out = bmul(out, two)
+    }
+    return out
+}
+
+pub const MAX_INT = big(9223372036854775807)
+pub const MIN_INT = bsub(bneg(MAX_INT), ONE)
+pub const MAX_U64 = badd(badd(MAX_INT, MAX_INT), ONE)
+
+/** A fraction in lowest terms with a positive denominator. */
+pub def type Rat {
+    Big n
+    Big d
+}
+
+pub const R0 = Rat { n: ZERO, d: ONE }
+pub const R1 = Rat { n: ONE, d: ONE }
+
+pub fun rat(n: Big): Rat {
+    return Rat { n: n, d: ONE }
+}
+
+fun lowest(n: Big, d: Big): Rat {
+    if (isOne(d)) {
+        return Rat { n: n, d: d }
+    }
+    var x = n
+    var y = d
+    if (bsign(y) < 0) {
+        x = bneg(x)
+        y = bneg(y)
+    }
+    var g = bgcd(x, y)
+    if (isOne(g)) {
+        return Rat { n: x, d: y }
+    }
+    return Rat { n: bquot(x, g), d: bquot(y, g) }
+}
+
+pub fun radd(a: Rat, b: Rat): Rat {
+    if (isOne(a.d) && isOne(b.d)) {
+        return Rat { n: badd(a.n, b.n), d: ONE }
+    }
+    return lowest(badd(bmul(a.n, b.d), bmul(b.n, a.d)), bmul(a.d, b.d))
+}
+
+pub fun rsub(a: Rat, b: Rat): Rat {
+    return radd(a, Rat { n: bneg(b.n), d: b.d })
+}
+
+pub fun rmul(a: Rat, b: Rat): Rat {
+    if (isOne(a.d) && isOne(b.d)) {
+        return Rat { n: bmul(a.n, b.n), d: ONE }
+    }
+    return lowest(bmul(a.n, b.n), bmul(a.d, b.d))
+}
+
+/** `a / b` for a `b` that is not zero. */
+pub fun rdiv(a: Rat, b: Rat): Rat {
+    return lowest(bmul(a.n, b.d), bmul(a.d, b.n))
+}
+
+pub fun rsign(a: Rat): int {
+    return bsign(a.n)
+}
+
+pub fun rcmp(a: Rat, b: Rat): int {
+    if (isOne(a.d) && isOne(b.d)) {
+        return bcmp(a.n, b.n)
+    }
+    return bcmp(bmul(a.n, b.d), bmul(b.n, a.d))
+}
+
+pub fun isWhole(a: Rat): bool {
+    return isOne(a.d)
+}
+
+pub fun rfloor(a: Rat): Big {
+    return bfloor(a.n, a.d)
+}

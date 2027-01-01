@@ -149,8 +149,11 @@ fun visibleValues(c: Checker, at: SrcSpan): HExpr {
     return text
 }
 
-/** The check before statement `s`: whether the debugger stops there, and if so, what it is shown. */
+/** For `burn prove`, where statement `s` is; for `burn debug`, the check before statement `s`: whether the debugger stops there, and if so, what it is shown. */
 pub fun debugLine(c: Checker, s: Span): HStmt? {
+    if (c.proving) {
+        return HStmt.Eval(c.locExpr(c.sp(s)))
+    }
     if (!debugged(c) || c.ctx().debugSlot < 0) {
         return null
     }

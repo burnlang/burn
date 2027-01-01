@@ -1,0 +1,24 @@
+import "std/proof"
+@Theorem
+fun a() { prove(1 + 1 == 2) }
+@Theorem
+fun b(n: int?) {
+    match n { null => prove(n == null), else => prove(n != null) }
+}
+
+@Theorem
+fun c(x: float) { prove(x * 2.0 == x + x) }
+@Theorem
+fun d(s: string) { prove(len(s) >= 0) }
+@Theorem
+fun e(m: {string: int}) { prove(len(m) >= 0) }
+@Theorem
+fun g(xs: [string]) {
+    requires(len(xs) > 0)
+    prove(xs[0] == xs[0])
+}
+
+@Theorem
+fun h(f: fun(int): int, x: int) { prove(f(x) == f(x)) }
+@Theorem
+fun i(n: int) { try { throw new Exception("x") } catch (e) { prove(true) } }

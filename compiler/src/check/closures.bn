@@ -9,6 +9,18 @@ def type Names {
     {string: bool} inLambda
     {string: bool} assigned
     {string: bool} fieldAssigned = {}
+    {string: bool} proofs = {}
+    {string: bool} declared = {}
+}
+
+/** Whether `s` calls a statement of `std/proof`, which programs run without: what its lambdas use does not need a cell. */
+fun isProof(s: Expr, n: Names): bool {
+    var k = s.kind
+    if (k is ExprKind.Call) {
+        var f = k.callee.kind
+        return f is ExprKind.Ident && has(n.proofs, f.name)
+    }
+    return false
 }
 
 fun walkBlock(b: [Stmt], depth: int, n: Names): void {
@@ -26,12 +38,15 @@ fun walkAll(xs: [Expr], depth: int, n: Names): void {
 fun walkStmt(s: Stmt, depth: int, n: Names): void {
     var k = s.kind
     if (k is StmtKind.Var) {
+        n.declared[k.name.name] = true
         var init = k.init
         if (init != null) {
             walk(init, depth, n)
         }
     } else if (k is StmtKind.Eval) {
-        walk(k.value, depth, n)
+        if (!isProof(k.value, n)) {
+            walk(k.value, depth, n)
+        }
     } else if (k is StmtKind.If) {
         walk(k.cond, depth, n)
         walkBlock(k.then.stmts, depth, n)
@@ -184,6 +199,9 @@ fun walk(e: Expr, depth: int, n: Names): void {
             walk(p.value, depth, n)
         }
     } else if (k is ExprKind.Lambda) {
+        for p in k.decl.params {
+            n.declared[p.name.name] = true
+        }
         walkBlock(k.decl.body.stmts, depth + 1, n)
     } else if (k is ExprKind.New) {
         walkAll(k.args, depth, n)
@@ -220,9 +238,14 @@ fun walk(e: Expr, depth: int, n: Names): void {
  * one assigned as a whole, `false` for one only assigned field by field, which needs a cell only when it is a
  * `def value` (see `needsCell`).
  */
-pub fun cellNames(body: [Stmt]): {string: bool} {
-    var n = Names { inLambda: {}, assigned: {} }
+pub fun cellNames(body: [Stmt], proofs: {string: bool}): {string: bool} {
+    var n = Names { inLambda: {}, assigned: {}, proofs: proofs }
     walkBlock(body, 0, n)
+    for name in keys(proofs) {
+        if (has(n.declared, name)) {
+            return cellNames(body, {})
+        }
+    }
     {string: bool} out = {}
     for name in keys(n.inLambda) {
         if (has(n.assigned, name)) {

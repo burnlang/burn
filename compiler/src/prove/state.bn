@@ -1,0 +1,188 @@
+import "arith.bn"
+import "big.bn"
+
+/**
+ * A value during a proof. Numbers and bools are polynomials over unknown integers, so one value stands for every input.
+ * `Tup` is a `def value`, a closure or a case of an enum with fields; `Lazy` is an enum, optional or string that is not
+ * known yet; `Undef` is something the prover cannot reason about, with the reason.
+ */
+pub def enum Val {
+    Num(p: Poly),
+    Ref(id: int),
+    Tup(ty: int, items: [Val]),
+    Lazy(id: int),
+    Text(text: string),
+    Null,
+    Undef(why: string)
+}
+
+/** An element written to an array at a position that may not be known. */
+pub def type Put {
+    Poly at
+    Val v
+}
+
+/**
+ * An array or object. A `dense` one has known `items`. Any other array starts as the unknown array `base`, or as
+ * nothing known for -1, and has the changes `puts` on top. Equal `version`s have equal contents.
+ */
+pub def type Obj {
+    int ty
+    bool array
+    bool dense
+    [Val] items
+    int base
+    Poly size
+    [Put] puts
+    int version
+    bool symbolic
+}
+
+pub def type Frame {
+    [Val] locals
+    Frame? up
+}
+
+pub def type FactNode {
+    Claim f
+    [int] vars
+    FactNode? prev
+}
+
+/** What is known to be at a position of the unknown array `base`. */
+pub def type ReadNode {
+    int base
+    Poly at
+    Val v
+    ReadNode? prev
+}
+
+pub def type BindNode {
+    int id
+    Val v
+    BindNode? prev
+}
+
+/** A finished call of a recursive function or one with a loop, whose result later calls with the same arguments reuse. */
+pub def type AppNode {
+    int func
+    [Val] args
+    [Obj] heap
+    Val v
+    bool assumed
+    int id
+    AppNode? prev
+}
+
+/** A `forall` that holds (or an `exists` that does not, with `neg`): `f` for every index from `lo` up to `hi`. Without `f` the arrays `a` and `b` are equal there. */
+pub def type AllNode {
+    Poly lo
+    Poly hi
+    Val f
+    bool neg
+    [Obj] heap
+    Obj? a
+    Obj? b
+    [Poly] offsets
+    int id
+    AllNode? prev
+}
+
+/** Two values known to differ. */
+pub def type DisNode {
+    Val a
+    Val b
+    DisNode? prev
+}
+
+/** An index that an array was used at; `level` is how many facts about all indexes it took to get there. */
+pub def type TouchNode {
+    Poly at
+    int level
+    int id
+    TouchNode? prev
+}
+
+/** One way a function can have run up to some point, with everything known about it. */
+pub def type State {
+    [Val] locals
+    Frame? up
+    FactNode? facts
+    [Obj] heap
+    ReadNode? reads
+    BindNode? binds
+    AppNode? apps
+    AllNode? alls
+    DisNode? dis
+    TouchNode? touches
+    int forks
+    int level
+}
+
+pub fun newState(): State {
+    return State { locals: [], up: null, facts: null, heap: [], reads: null, binds: null, apps: null, alls: null, dis: null, touches: null, forks: 0, level: 0 }
+}
+
+pub fun fork(s: State): State {
+    return State {
+        locals: copy(s.locals), up: s.up, facts: s.facts, heap: copy(s.heap), reads: s.reads, binds: s.binds,
+        apps: s.apps, alls: s.alls, dis: s.dis, touches: s.touches, forks: s.forks, level: s.level
+    }
+}
+
+pub def type Res {
+    State st
+    Val v
+}
+
+/** The ways a condition can turn out. */
+pub def type Cond {
+    [State] yes
+    [State] no
+}
+
+pub const NORMAL = 0
+pub const RETURN = 1
+pub const BREAK = 2
+pub const CONTINUE = 3
+
+pub def type Flow {
+    State st
+    int kind
+    Val v
+}
+
+pub fun num(v: int): Val {
+    return Val.Num(pint(v))
+}
+
+/** Whether two values are the same text, without looking at what is known about the unknowns. */
+pub fun sameV(a: Val, b: Val): bool {
+    if (a is Val.Num && b is Val.Num) {
+        return sameP(a.p, b.p)
+    }
+    if (a is Val.Ref && b is Val.Ref) {
+        return a.id == b.id
+    }
+    if (a is Val.Lazy && b is Val.Lazy) {
+        return a.id == b.id
+    }
+    if (a is Val.Text && b is Val.Text) {
+        return a.text == b.text
+    }
+    if (a is Val.Null && b is Val.Null) {
+        return true
+    }
+    if (a is Val.Tup && b is Val.Tup) {
+        if (a.ty != b.ty || len(a.items) != len(b.items)) {
+            return false
+        }
+        for i in 0..len(a.items) {
+            if (!sameV(a.items[i], b.items[i])) {
+                return false
+            }
+        }
+        return true
+    }
+    return false
+}

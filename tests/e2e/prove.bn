@@ -1,0 +1,55 @@
+import "std/fs"
+import "harness.bn"
+
+/** The names after `prefix` at the start of the lines of an answer of `burn prove`. */
+fun named(text: string, prefix: string): [string] {
+    [string] out = []
+    for line in split(text, "\n") {
+        if startsWith(line, prefix) {
+            out.push(trim(substring(line, len(prefix), len(line))))
+        }
+    }
+    return out
+}
+
+fun theoremsIn(path: string): int {
+    return count(readFile(path), "\n@Theorem\n")
+}
+
+fun proves(file: string): Ran {
+    return burn(root(), ["prove", "tests/prove/${file}"])
+}
+
+pub fun proveAcceptsTrueTheorems() {
+    var r = proves("true.bn")
+    check(r.code == 0, "true.bn: exit code ${r.code}\n${both(r)}")
+    same("${len(named(r.out, "ok "))}", "${theoremsIn("${root()}/tests/prove/true.bn")}", "theorems proved in true.bn")
+}
+
+pub fun proveRejectsFalseTheorems() {
+    var r = proves("false.bn")
+    check(r.code == 1, "false.bn: exit code ${r.code}")
+    same(join(named(r.out, "ok "), " "), "onlySmall", "theorems proved in false.bn")
+    same("${len(named(r.out, "FAIL "))}", "${theoremsIn("${root()}/tests/prove/false.bn") - 1}", "theorems rejected in false.bn")
+    check(!contains(both(r), "this is a bug"), "false.bn: a false theorem was proved first\n${both(r)}")
+    check(contains(r.err, "`changesTheArray` is false"), "false.bn: no counterexample for changesTheArray")
+    check(contains(r.err, "it is false for xs = [3"), "false.bn: the counterexample is not shown\n${r.err}")
+}
+
+pub fun proveSaysWhatItCannotDo() {
+    var r = proves("unsupported.bn")
+    check(r.code == 1, "unsupported.bn: exit code ${r.code}")
+    same(join(named(r.out, "ok "), " "), "a b g", "theorems proved in unsupported.bn")
+    for part in ["values of type `float`", "what is inside a string", "maps"] {
+        check(contains(r.err, "the prover does not understand ${part}"), "unsupported.bn: nothing about ${part}\n${r.err}")
+    }
+    r = proves("errors.bn")
+    check(r.code == 1, "errors.bn: exit code ${r.code}")
+    for part in ["not a method", "cannot have type parameters", "must be a normal function", "does not return a value"] {
+        check(contains(r.err, part), "errors.bn: nothing about `${part}`\n${r.err}")
+    }
+    var dir = tempDir("prove")
+    put("${dir}/main.bn", "print(1)\n")
+    r = burn(dir, ["prove", "main.bn"])
+    check(r.code == 0 && contains(r.out, "no theorems found"), "a program without theorems\n${both(r)}")
+}

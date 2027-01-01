@@ -10,6 +10,7 @@ import "../lsp/sources.bn"
 import "../project/loader.bn"
 import "../project/paths.bn"
 import "../project/project.bn"
+import "../prove/prove.bn"
 import "../vm/asm.bn"
 import "compile.bn"
 import "debug.bn"
@@ -55,6 +56,7 @@ priv fun usage() {
         "      --no-std                        build without the standard library (same as `std = false` in burn.toml)",
         "  burn check [files...]               type-check without running (default: the whole project)",
         "  burn test [filter...]               run every test in the project's tests/ folder",
+        "  burn prove [file...]                prove the theorems written with std/proof",
         "  burn fix [--dry-run] [paths...]     apply the compiler's suggested fixes (default: the whole project)",
         "  burn fmt [-w] [--check] [paths...]  format files and folders (default: the whole project)",
         "  burn eval '<code>'                  evaluate code from the command line",
@@ -937,6 +939,78 @@ priv fun cmdTest(rest: [string]): int {
     return 1
 }
 
+/** `burn prove`: proves the theorems in the given files, or in all programs and tests of the project. */
+priv fun cmdProve(rest: [string], opts: Options): int {
+    string? package = null
+    [string] files = []
+    var i = 0
+    while (i < len(rest)) {
+        if (rest[i] == "-p" || rest[i] == "--package") {
+            if (i + 1 >= len(rest)) {
+                return fail("`${rest[i]}` needs the name of a workspace member", 2)
+            }
+            package = rest[i + 1]
+            i += 2
+            continue
+        }
+        if (startsWith(rest[i], "-")) {
+            return fail("`burn prove` has no option `${rest[i]}`", 2)
+        }
+        files.push(rest[i])
+        i += 1
+    }
+    if (len(files) == 0) {
+        var err = new Problem()
+        var projects = selectedProjects(package, err)
+        if (projects == null) {
+            return fail(err.message, 2)
+        }
+        for p in projects {
+            for e in allEntries(p) {
+                files.push(e.path)
+            }
+            for t in tests(p) {
+                files.push(t.path)
+            }
+        }
+    }
+    {string: bool} seen = {}
+    var proved = 0
+    var failed = 0
+    for f in files {
+        var c = compileProofs(f, opts)
+        if (c == null) {
+            return 1
+        }
+        var prover = newProver(c.checker, c.program)
+        var ids = prover.theorems()
+        var verdicts = prover.proveAll(ids)
+        for v in verdicts {
+            if (has(seen, v.key)) {
+                continue
+            }
+            seen[v.key] = true
+            if (v.ok) {
+                proved += 1
+                print("ok   ${v.name}")
+            } else {
+                failed += 1
+                print("FAIL ${v.name}")
+                report(c.loaded.files, v.diags)
+            }
+        }
+    }
+    if (proved + failed == 0) {
+        print("no theorems found; mark a function with `@Theorem` from std/proof to write one")
+        return 0
+    }
+    print("${proved} proved, ${failed} not proved")
+    if (failed > 0) {
+        return 1
+    }
+    return 0
+}
+
 priv fun burni(args: [string], opts: Options): int {
     if (len(args) == 0) {
         return cmdRepl()
@@ -1030,6 +1104,9 @@ pub fun cliMain(argv: [string]): int {
     }
     if (first == "test") {
         return cmdTest(rest)
+    }
+    if (first == "prove") {
+        return cmdProve(rest, opts)
     }
     if (first == "init" || first == "new") {
         return cmdInit(rest)
