@@ -2,6 +2,7 @@ import "json"
 import "std/exception"
 import "encoding"
 import "url"
+import "std/fs"
 
 /**
  * The response to an HTTP request.
@@ -21,13 +22,13 @@ pub def type HTTPResponse {
 /**
  * The header lines sent with every request.
  *
- * Starts with a `BurnLang/26.1` user agent and an `Accept` header that
+ * Starts with a `BurnLang/27.1` user agent and an `Accept` header that
  * accepts any content type. Change it with {@link HTTP.setHeaders} and
  * {@link HTTP.addHeader}.
  *
  * @since 26.1
  */
-priv var defaultHeaders: [string] = ["User-Agent: BurnLang/26.1", "Accept: */*"]
+priv var defaultHeaders: [string] = ["User-Agent: BurnLang/27.1", "Accept: */*"]
 
 /**
  * A simple HTTP client.
@@ -223,7 +224,7 @@ pub def static struct HTTP {
  * @param headers the header lines in the form `Name: value`
  * @param body the body, as text
  * @param params the parts of the path that `:name` and `*` in the route matched
- * @since 26.1
+ * @since 27.1
  */
 pub def struct Request {
     string method = "GET"
@@ -238,7 +239,7 @@ pub def struct Request {
      *
      * @param name the header's name, for example `"Content-Type"`
      * @return the value, or `null` if the request has no such header
-     * @since 26.1
+     * @since 27.1
      * @example
      *     var agent = req.header("User-Agent") ?? "unknown"
      */
@@ -258,7 +259,7 @@ pub def struct Request {
      *
      * @param name the name after `:` in the route, or `"*"`
      * @return the matched text, or `""` if the route has no such part
-     * @since 26.1
+     * @since 27.1
      * @example
      *     server.get("/users/:id", fun(req: Request): Response {
      *         return Response.text("user ${req.param("id")}")
@@ -273,7 +274,7 @@ pub def struct Request {
      *
      * @param name the key, for example `"page"` for `?page=2`
      * @return the value, or `null` if the query has no such key
-     * @since 26.1
+     * @since 27.1
      * @example
      *     var page = toInt(req.queryParam("page") ?? "1")
      */
@@ -290,7 +291,7 @@ pub def struct Request {
      *
      * @return the parsed value
      * @throws JsonError when the body is not valid JSON
-     * @since 26.1
+     * @since 27.1
      * @example
      *     var data = req.json()
      *     var name = JSON.get(data, "name")
@@ -298,18 +299,36 @@ pub def struct Request {
     fun json(): any {
         return JSON.parse(body)
     }
+
+    /**
+     * Parses the body as an HTML form (`application/x-www-form-urlencoded`), decoding `+` and `%XX` escapes.
+     *
+     * When a key appears more than once, the last value wins. The `Content-Type` header is not checked.
+     *
+     * @return the form's fields by name; empty if the body is empty
+     * @since 27.1
+     * @example
+     *     server.post("/signup", fun(req: Request): Response {
+     *         var fields = req.form()
+     *         return Response.text("hello ${fields["name"] ?? "stranger"}")
+     *     })
+     */
+    fun form(): {string: string} {
+        return parseQuery(body)
+    }
 }
 
 /**
  * The answer a {@link Server} handler gives.
  *
- * Make one with {@link Response.text}, {@link Response.json}, {@link Response.html} or {@link Response.status}, and add
- * headers with {@link Response.withHeader}. The server adds `Content-Length` and `Connection: close` itself.
+ * Make one with {@link Response.text}, {@link Response.json}, {@link Response.html}, {@link Response.file} or
+ * {@link Response.status}, and add headers with {@link Response.withHeader}. The server adds `Content-Length` and
+ * `Connection: close` itself.
  *
  * @param statusCode the HTTP status code
  * @param body the body
  * @param headers header lines in the form `Name: value`
- * @since 26.1
+ * @since 27.1
  */
 pub def struct Response(statusCode: int, body: string, headers: [string]) {
 
@@ -318,7 +337,7 @@ pub def struct Response(statusCode: int, body: string, headers: [string]) {
      *
      * @param body the text
      * @return a `200` response with `Content-Type: text/plain; charset=utf-8`
-     * @since 26.1
+     * @since 27.1
      * @example
      *     return Response.text("hello")
      */
@@ -331,7 +350,7 @@ pub def struct Response(statusCode: int, body: string, headers: [string]) {
      *
      * @param value the value to send, turned into JSON with `toJSON`
      * @return a `200` response with `Content-Type: application/json`
-     * @since 26.1
+     * @since 27.1
      * @example
      *     return Response.json({"id": 7, "name": "Ada"})
      */
@@ -344,7 +363,7 @@ pub def struct Response(statusCode: int, body: string, headers: [string]) {
      *
      * @param body the HTML
      * @return a `200` response with `Content-Type: text/html; charset=utf-8`
-     * @since 26.1
+     * @since 27.1
      * @example
      *     return Response.html("<h1>Hello</h1>")
      */
@@ -353,12 +372,35 @@ pub def struct Response(statusCode: int, body: string, headers: [string]) {
     }
 
     /**
+     * Makes a response from a text file on disk.
+     *
+     * `Content-Type` comes from the file's extension: `.html`, `.css`, `.js`, `.json`, `.svg`, `.txt` and `.md` are
+     * known, and any other file is sent as plain text. Bodies are text, so binary files such as images can't be served
+     * this way. The server refuses requests whose path has a `..` part, so a path built from a `*` route part, such as
+     * `"public/" + req.param("*")`, stays inside `public`.
+     *
+     * @param path the file to send
+     * @return a `200` response with the file's contents, or `404 Not Found` when there is no file at `path`
+     * @since 27.1
+     * @example
+     *     server.get("/", fun(req: Request): Response {
+     *         return Response.file("public/index.html")
+     *     })
+     */
+    static fun file(path: string): Response {
+        if (!Files.isFile(path)) {
+            return Response.status(404, "not found")
+        }
+        return new Response(200, readFile(path), ["Content-Type: ${contentTypeOf(path)}"])
+    }
+
+    /**
      * Makes a plain text response with a status code.
      *
      * @param code the status code, for example `404`
      * @param body the text, or `""` for none, as for `204 No Content`
      * @return the response, with `Content-Type: text/plain` when it has a body
-     * @since 26.1
+     * @since 27.1
      * @example
      *     return Response.status(404, "no such user")
      */
@@ -375,7 +417,7 @@ pub def struct Response(statusCode: int, body: string, headers: [string]) {
      *
      * @param location where to send the client
      * @return a `302 Found` response with a `Location` header
-     * @since 26.1
+     * @since 27.1
      * @example
      *     return Response.redirect("/login")
      */
@@ -389,7 +431,7 @@ pub def struct Response(statusCode: int, body: string, headers: [string]) {
      * @param name the header's name
      * @param value its value
      * @return this response
-     * @since 26.1
+     * @since 27.1
      * @example
      *     return Response.text("hi").withHeader("Cache-Control", "no-store")
      */
@@ -404,7 +446,7 @@ pub def struct Response(statusCode: int, body: string, headers: [string]) {
  *
  * @param code the status code
  * @return the phrase, for example `"Not Found"` for `404`, or `""` for an unknown code
- * @since 26.1
+ * @since 27.1
  * @example
  *     statusText(404)  // "Not Found"
  */
@@ -416,7 +458,7 @@ pub fun statusText(code: int): string {
 /**
  * Raised by {@link Server.listen} when the server cannot listen, for example because the port is taken.
  *
- * @since 26.1
+ * @since 27.1
  */
 pub def struct ServerError(message: string) : Exception(message) {}
 
@@ -438,6 +480,16 @@ priv fun pathParts(path: string): [string] {
     return out
 }
 
+/** Whether a decoded request path has a `..` part, between `/` or `\` separators; the server refuses those. */
+priv fun hasDotDot(path: string): bool {
+    for p in split(replace(path, "\\", "/"), "/") {
+        if (p == "..") {
+            return true
+        }
+    }
+    return false
+}
+
 /** The byte length of text, as `Content-Length` counts it. */
 priv fun byteLength(text: string): int {
     return len(bytes(text))
@@ -454,7 +506,10 @@ priv fun byteLength(text: string): int {
  * response. A handler that throws gets a `500` response, and the error is printed to standard error. It works in
  * native executables and on bvm; JavaScript output cannot listen for connections.
  *
- * @since 26.1
+ * Set `logRequests` to `true` to print one line per request to standard error after answering it: the method, the
+ * path, the status and the time taken, for example `GET /notes/2 200 0.4 ms`.
+ *
+ * @since 27.1
  * @example
  *     import "std/http"
  *
@@ -477,6 +532,8 @@ pub def struct Server {
     bool stopping = false
     int boundPort = 0
     int listener = -1
+    bool logRequests = false
+    Route? fallback = null
 
     /**
      * Adds a route for any method.
@@ -484,7 +541,7 @@ pub def struct Server {
      * @param method the method, for example `"PUT"`, or `"*"` for any
      * @param path the route, for example `"/users/:id"`
      * @param handler the function that answers matching requests
-     * @since 26.1
+     * @since 27.1
      * @example
      *     server.route("OPTIONS", "*", fun(req: Request): Response {
      *         return Response.status(204, "")
@@ -499,7 +556,7 @@ pub def struct Server {
      *
      * @param path the route
      * @param handler the function that answers matching requests
-     * @since 26.1
+     * @since 27.1
      */
     fun get(path: string, handler: fun(Request): Response) {
         route("GET", path, handler)
@@ -510,7 +567,7 @@ pub def struct Server {
      *
      * @param path the route
      * @param handler the function that answers matching requests
-     * @since 26.1
+     * @since 27.1
      */
     fun post(path: string, handler: fun(Request): Response) {
         route("POST", path, handler)
@@ -521,7 +578,7 @@ pub def struct Server {
      *
      * @param path the route
      * @param handler the function that answers matching requests
-     * @since 26.1
+     * @since 27.1
      */
     fun put(path: string, handler: fun(Request): Response) {
         route("PUT", path, handler)
@@ -532,7 +589,7 @@ pub def struct Server {
      *
      * @param path the route
      * @param handler the function that answers matching requests
-     * @since 26.1
+     * @since 27.1
      */
     fun patch(path: string, handler: fun(Request): Response) {
         route("PATCH", path, handler)
@@ -543,10 +600,27 @@ pub def struct Server {
      *
      * @param path the route
      * @param handler the function that answers matching requests
-     * @since 26.1
+     * @since 27.1
      */
     fun delete(path: string, handler: fun(Request): Response) {
         route("DELETE", path, handler)
+    }
+
+    /**
+     * Sets the function that answers requests whose path matches no route, instead of the built-in `404 not found` in
+     * plain text. Requests whose path matches a route but not its method still get `405`. A handler that throws gets a
+     * `500` response, like a route's.
+     *
+     * @param handler the function that answers unmatched requests
+     * @since 27.1
+     * @example
+     *     server.notFound(fun(req: Request): Response {
+     *         return new Response(404, "<h1>No page at ${req.path}</h1>", ["Content-Type: text/html; charset=utf-8"])
+     *     })
+     */
+    fun notFound(handler: fun(Request): Response) {
+        [string] anyPath = []
+        fallback = Route { method: "*", parts: anyPath, handler: handler }
     }
 
     /**
@@ -557,7 +631,7 @@ pub def struct Server {
      *
      * @param port the port, or `0` to let the system pick a free one (see {@link Server.port})
      * @throws ServerError when it cannot listen, for example because the port is taken
-     * @since 26.1
+     * @since 27.1
      * @example
      *     var server = new Server()
      *     server.host = "127.0.0.1"
@@ -574,7 +648,7 @@ pub def struct Server {
      *
      * @param port the port, or `0` to let the system pick one
      * @throws ServerError when it cannot listen
-     * @since 26.1
+     * @since 27.1
      * @example
      *     server.open(0)
      *     print("listening on http://localhost:${server.port()}")
@@ -594,7 +668,7 @@ pub def struct Server {
      * Returns the port the server listens on, once {@link Server.open} or {@link Server.listen} has bound it.
      *
      * @return the port, or `0` before that
-     * @since 26.1
+     * @since 27.1
      */
     fun port(): int {
         return boundPort
@@ -603,7 +677,7 @@ pub def struct Server {
     /**
      * Answers requests on the port that {@link Server.open} bound, until {@link Server.stop} is called.
      *
-     * @since 26.1
+     * @since 27.1
      */
     fun serve() {
         while (!stopping && listener >= 0) {
@@ -624,7 +698,7 @@ pub def struct Server {
     /**
      * Stops the server after the response it is working on. Call it from a handler.
      *
-     * @since 26.1
+     * @since 27.1
      * @example
      *     server.post("/quit", fun(req: Request): Response {
      *         server.stop()
@@ -637,6 +711,7 @@ pub def struct Server {
 
     /** Reads one request from connection `fd`, answers it, and reports problems on standard error. */
     priv fun handle(fd: int) {
+        var started = clock()
         __netOp("timeout", fd, "${timeoutMs}")
         var text = ""
         var headEnd = -1
@@ -669,6 +744,10 @@ pub def struct Server {
             target = substring(target, 0, q)
         }
         req.path = urlDecode(target, false) ?? target
+        if (hasDotDot(req.path)) {
+            send(fd, Response.status(400, "the path has a `..` part"), false)
+            return
+        }
         for i in 1..len(lines) {
             if (trim(lines[i]) != "") {
                 req.headers.push(lines[i])
@@ -676,16 +755,16 @@ pub def struct Server {
         }
         var lengthText = req.header("Content-Length") ?? "0"
         if (!isInt(lengthText) || toInt(lengthText) < 0) {
-            send(fd, Response.status(400, "Content-Length is not a number"), false)
+            reply(fd, req, Response.status(400, "Content-Length is not a number"), false, started)
             return
         }
         if (req.header("Transfer-Encoding") != null) {
-            send(fd, Response.status(501, "chunked request bodies are not supported; send Content-Length"), false)
+            reply(fd, req, Response.status(501, "chunked request bodies are not supported; send Content-Length"), false, started)
             return
         }
         var want = toInt(lengthText)
         if (want > maxBodyBytes) {
-            send(fd, Response.status(413, "the body is larger than ${maxBodyBytes} bytes"), false)
+            reply(fd, req, Response.status(413, "the body is larger than ${maxBodyBytes} bytes"), false, started)
             return
         }
         var have = byteLength(body)
@@ -698,10 +777,22 @@ pub def struct Server {
             have += toInt(r[0])
         }
         req.body = body
-        send(fd, answer(req), req.method == "HEAD")
+        reply(fd, req, answer(req), req.method == "HEAD", started)
     }
 
-    /** The response of the first route that matches `req`: `404` when none matches the path, `405` when only the method differs. */
+    /** Sends `res` to connection `fd`, then logs it with `req` when `logRequests` is set; `started` is the `clock()` time the connection was accepted. */
+    priv fun reply(fd: int, req: Request, res: Response, headOnly: bool, started: int) {
+        send(fd, res, headOnly)
+        if (logRequests) {
+            var tenths = (clock() - started + 50000) / 100000
+            eprint("${req.method} ${req.path} ${res.statusCode} ${tenths / 10}.${tenths % 10} ms")
+        }
+    }
+
+    /**
+     * The response of the first route that matches `req`: the {@link Server.notFound} handler's, or `404`, when none
+     * matches the path, and `405` when only the method differs.
+     */
     priv fun answer(req: Request): Response {
         var parts = pathParts(req.path)
         var pathMatched = false
@@ -715,17 +806,25 @@ pub def struct Server {
                 continue
             }
             req.params = params
-            try {
-                return r.handler(req)
-            } catch (e: Exception) {
-                eprint("error: ${req.method} ${req.path}: ${e.message}")
-                return Response.status(500, "internal server error")
-            }
+            return run(r.handler, req)
         }
         if (pathMatched) {
             return Response.status(405, "method not allowed")
         }
+        if (fallback != null) {
+            return run(fallback!!.handler, req)
+        }
         return Response.status(404, "not found")
+    }
+
+    /** The response of `handler` to `req`, or `500` when it throws, with the error printed to standard error. */
+    priv fun run(handler: fun(Request): Response, req: Request): Response {
+        try {
+            return handler(req)
+        } catch (e: Exception) {
+            eprint("error: ${req.method} ${req.path}: ${e.message}")
+            return Response.status(500, "internal server error")
+        }
     }
 
     /** Writes `res` to connection `fd`, without the body for a `HEAD` request. */
@@ -751,6 +850,19 @@ pub def struct Server {
         }
         __netOp("write", fd, out)
     }
+}
+
+/** The `Content-Type` that {@link Response.file} sends for `path`, from its extension. */
+priv fun contentTypeOf(path: string): string {
+    var types: {string: string} = {"html": "text/html; charset=utf-8", "css": "text/css; charset=utf-8", "js": "text/javascript; charset=utf-8", "json": "application/json", "svg": "image/svg+xml", "txt": "text/plain; charset=utf-8", "md": "text/markdown; charset=utf-8"}
+    var i = len(path) - 1
+    while (i >= 0 && charAt(path, i) != "." && charAt(path, i) != "/") {
+        i -= 1
+    }
+    if (i < 0 || charAt(path, i) == "/") {
+        return "text/plain; charset=utf-8"
+    }
+    return types[lower(substring(path, i + 1, len(path)))] ?? "text/plain; charset=utf-8"
 }
 
 /** The values that `:name` and `*` parts of `route` match in `path`, or `null` if it does not match. */

@@ -5,6 +5,7 @@ import "std/time"
 async fun runServer(portFile: string): int {
     var server = new Server()
     server.host = "127.0.0.1"
+    server.logRequests = true
     var count = 0
     server.get("/", fun(req: Request): Response {
         count += 1
@@ -17,11 +18,21 @@ async fun runServer(portFile: string): int {
         var agent = req.header("user-agent") ?? ""
         return Response.text(req.body).withHeader("X-Chars", "${len(req.body)}").withHeader("X-Agent", "${startsWith(agent, "BurnLang/")}")
     })
+    server.post("/form", fun(req: Request): Response {
+        var fields = req.form()
+        return Response.text("${fields["name"] ?? "?"} likes ${fields["lang"] ?? "?"}")
+    })
     server.get("/files/*", fun(req: Request): Response {
         return Response.text("file ${req.param("*")}")
     })
     server.get("/page", fun(req: Request): Response {
         return Response.html("<h1>Hi</h1>")
+    })
+    server.get("/style", fun(req: Request): Response {
+        return Response.file("http_server.css")
+    })
+    server.get("/gone", fun(req: Request): Response {
+        return Response.file("missing.html")
     })
     server.delete("/items/:id", fun(req: Request): Response {
         return Response.status(204, "")
@@ -31,6 +42,9 @@ async fun runServer(portFile: string): int {
     })
     server.get("/boom", fun(req: Request): Response {
         throw new Exception("it broke")
+    })
+    server.notFound(fun(req: Request): Response {
+        return new Response(404, "<h1>No page at ${req.path}</h1>", ["Content-Type: text/html; charset=utf-8"])
     })
     server.post("/quit", fun(req: Request): Response {
         server.stop()
@@ -61,8 +75,13 @@ fun main() {
     var echo = HTTP.post(base + "/echo", "héllo wörld ✓")
     show("echo", echo)
     print("chars ${HTTP.getHeader(echo, "X-Chars")}, agent ${HTTP.getHeader(echo, "X-Agent")}, length ${HTTP.getHeader(echo, "Content-Length")}")
+    show("form", HTTP.post(base + "/form", "name=Ada+Lovelace&lang=burn%20lang"))
     show("files", HTTP.get(base + "/files/css/site.css"))
     show("html", HTTP.get(base + "/page"))
+    show("file", HTTP.get(base + "/style"))
+    show("no file", HTTP.get(base + "/gone"))
+    show("dot dot", HTTP.get(base + "/files/%2e%2e/secret"))
+    show("backslash", HTTP.get(base + "/files/a%5c..%5csecret"))
     var moved = HTTP.get(base + "/old")
     print("redirect: ${moved.statusCode} ${HTTP.getHeader(moved, "Location")}")
     var empty = HTTP.delete(base + "/items/3")

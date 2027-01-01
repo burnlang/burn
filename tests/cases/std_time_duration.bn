@@ -1,0 +1,17 @@
+import "std/time"
+
+print(formatDuration(0))
+print(formatDuration(950))
+print(formatDuration(999))
+print(formatDuration(1000))
+print(formatDuration(4200))
+print(formatDuration(59999))
+print(formatDuration(60000))
+print(formatDuration(125000))
+print(formatDuration(3600000))
+print(formatDuration(3605000))
+print(formatDuration(3725000))
+print(formatDuration(90061000))
+print(formatDuration(-950))
+print(formatDuration(-4200))
+print(formatDuration(-3725000))

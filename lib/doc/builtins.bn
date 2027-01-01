@@ -1757,7 +1757,7 @@ fun __cwd(): string
  * @param data the operation's text, or `""`
  * @return `[number, text]`: the number is `-1` and the text the error if it failed
  * @group Network
- * @since 26.1
+ * @since 27.1
  * @example
  *     var l = __netOp("listen", 0, "127.0.0.1:0")
  *     l[1]  // the port, for example "41231"

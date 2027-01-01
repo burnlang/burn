@@ -889,7 +889,7 @@ pub fun identExpr(c: Checker, name: string, span: SrcSpan): HExpr {
             c.errorFix(span, "cannot find `${name}` in this scope", via)
             return errExpr()
         }
-        var home = stdFunHome(name)
+        var home = stdValueHome(name)
         if (home != null && gateStd(c, m, name, home, span)) {
             return errExpr()
         }

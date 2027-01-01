@@ -137,6 +137,7 @@ jobs:
         run: |
           B="$PWD/burn-windows/bin/burn.exe"
           mkdir srv
+          cp tests/native/http_server.css srv/
           "$B" build tests/native/http_server.bn -o srv/http_server
           (cd srv && ./http_server.exe) | tr -d '\r' | diff - tests/native/http_server.out
           (cd srv && "$B" run ../tests/native/http_server.bn) | tr -d '\r' | diff - tests/native/http_server.out

@@ -371,16 +371,19 @@ pub fun httpServersAnswerOnBvmAndNatively() {
     var dir = "tests/native"
     var tmp = tempDir("http-server")
     var expected = readFile("${dir}/http_server.out")
+    Files.copy("${dir}/http_server.css", "${tmp}/http_server.css")
     var vm = burn(tmp, ["run", "${root()}/${dir}/http_server.bn"])
     check(vm.code == 0, both(vm))
     same(vm.out, expected, "${dir}/http_server.bn (bvm)")
     check(contains(vm.err, "error: GET /boom: it broke"), vm.err)
+    checkRequestLog(vm.err)
     if (nativeSupported()) {
         var b = burn(".", ["build", "${dir}/http_server.bn", "-o", "${tmp}/http_server"])
         check(b.code == 0, both(b))
         var r = run(tmp, "${tmp}/http_server", [])
         check(r.code == 0, both(r))
         same(r.out, expected, "${dir}/http_server.bn (native)")
+        checkRequestLog(r.err)
     }
     if (has("node", "--version")) {
         writeFile("${tmp}/listen.bn", "import \"std/http\"\n\nfun main() {\n    new Server().listen(0)\n}\n")
@@ -392,17 +395,29 @@ pub fun httpServersAnswerOnBvmAndNatively() {
     Files.remove(tmp)
 }
 
+/** The server in `tests/native/http_server.bn` sets `logRequests`, so it prints one line per request to standard error. */
+fun checkRequestLog(err: string) {
+    for line in ["GET /users/7 200 ", "POST /echo 200 ", "DELETE /items/3 204 ", "GET /nope 404 ", "DELETE / 405 ", "GET /boom 500 "] {
+        check(contains(err, line), err)
+    }
+    for line in split(trim(err), "\n") {
+        check(startsWith(line, "error: ") || endsWith(line, " ms"), err)
+    }
+}
+
 /** The programs in `examples/apps` compile without warnings, and the ones that need no network give the same output on bvm and natively. */
 pub fun exampleAppsBuildAndRun() {
     var tmp = tempDir("apps")
-    for name in ["wordfreq", "todo", "notes_api", "releases", "life"] {
+    for name in ["wordfreq", "todo", "notes_api", "releases", "life", "markdown"] {
         var c = burn(".", ["check", "examples/apps/${name}.bn"])
         check(c.code == 0 && both(c) == "", "examples/apps/${name}.bn: ${both(c)}")
     }
     var wordfreq = ["examples/apps/wordfreq.bn", "--top", "5", "tests/apps/sample.txt"]
     var life = ["examples/apps/life.bn", "--plain", "--generations", "90"]
+    var markdown = ["examples/apps/markdown.bn", "tests/apps/sample.md"]
     same(both(burn(".", ["run", wordfreq[0], wordfreq[1], wordfreq[2], wordfreq[3]])), readFile("tests/apps/wordfreq.out"), "examples/apps/wordfreq.bn (bvm)")
     same(both(burn(".", ["run", life[0], life[1], life[2], life[3]])), readFile("tests/apps/life.out"), "examples/apps/life.bn (bvm)")
+    same(both(burn(".", ["run", markdown[0], markdown[1]])), readFile("tests/apps/markdown.out"), "examples/apps/markdown.bn (bvm)")
     var list = "${tmp}/todo.txt"
     burn(".", ["run", "examples/apps/todo.bn", "--file", list, "add", "buy", "milk"])
     burn(".", ["run", "examples/apps/todo.bn", "--file", list, "add", "call", "Ada"])
@@ -416,6 +431,9 @@ pub fun exampleAppsBuildAndRun() {
         b = burn(".", ["build", life[0], "-o", "${tmp}/life"])
         check(b.code == 0, both(b))
         same(both(run(".", "${tmp}/life", ["--plain", "--generations", "90"])), readFile("tests/apps/life.out"), "examples/apps/life.bn (native)")
+        b = burn(".", ["build", markdown[0], "-o", "${tmp}/markdown"])
+        check(b.code == 0, both(b))
+        same(both(run(".", "${tmp}/markdown", [markdown[1]])), readFile("tests/apps/markdown.out"), "examples/apps/markdown.bn (native)")
     }
     Files.remove(tmp)
 }

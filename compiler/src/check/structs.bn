@@ -1,6 +1,7 @@
 import "../diag/diag.bn"
 import "../syntax/ast.bn"
 import "body.bn"
+import "builtins.bn"
 import "calls.bn"
 import "check.bn"
 import "expr.bn"
@@ -679,12 +680,18 @@ pub fun newExpr(c: Checker, ty: Ident, targs: [TypeExpr], args: [Expr], span: Sr
     var m = c.curModule()
     var nspan = c.sp(ty.span)
     var generic = genericTargetCall(c, ty, targs, expected, args)
-    if (generic == null && len(targs) > 0) {
-        c.error(nspan, "`${ty.name}` has no type parameters")
-    }
     var found = generic
     if (found == null) {
         found = c.lookupTypeName(m, ty.name, nspan)
+        if (found == null) {
+            var home = stdTypeHome(ty.name)
+            if (home != null && gateStd(c, m, ty.name, home, nspan)) {
+                return evalArgs(c, args)
+            }
+        }
+    }
+    if (generic == null && len(targs) > 0) {
+        c.error(nspan, "`${ty.name}` has no type parameters")
     }
     if (found == null) {
         c.error(nspan, "unknown struct `${ty.name}`")
